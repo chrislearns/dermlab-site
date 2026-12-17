@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DermLab — Open-weight AI for dermatology</title>
+<meta name="description" content="Explore DermLab’s open-weight dermatology research, model previews and interactive skin atlas.">
+<meta name="theme-color" content="#080707"><link rel="icon" href="assets/mark.svg">
+<link rel="preload" href="assets/sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/0.webp" as="image">
+<link rel="stylesheet" href="style.css?v=2"><script src="lab.js?v=2" defer></script>
+</head>
+<body>
+<svg aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+<symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M3 12h18M12 3v18"/></symbol>
+<symbol id="scope" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/><circle cx="12" cy="12" r="4"/></symbol>
+</defs></svg>
+<a href="#models" class="skip">Skip to models</a>
+<main>
+<section class="hero" id="home" aria-label="DermLab">
+<div class="scene">
+<div id="slides">
+<img src="assets/0.webp" class="active" alt="Illustrated cluster of luminous orange epidermal cells" fetchpriority="high">
+<img src="assets/1.webp" alt="Illustration of a branching golden melanocyte" fetchpriority="low">
+<img src="assets/2.webp" alt="Illustrated strands of coral collagen" fetchpriority="low">
+</div>
+<canvas id="dust" aria-hidden="true"></canvas>
+<button id="inspect" aria-label="Open interactive image viewer"><svg><use href="#plus"/></svg><span>Inspect</span></button>
+</div>
+<header>
+<a class="wordmark" href="#home"><img src="assets/mark.svg" alt="">DermLab</a>
+<nav id="menu"><a href="#models">Models</a><a href="#approach">Approach</a><a href="#about">About</a></nav>
+<button class="outline guide">Release guide <svg><use href="#out"/></svg></button>
+<button aria-label="Navigation" id="hamburger" aria-expanded="false" aria-controls="menu"><i></i><i></i></button>
+</header>
+<div class="intro">
+<div class="micro kicker"><b></b> Dermatology Research Lab</div>
+<h1>Open-weight AI<br>for <em>dermatology<span>.</span></em></h1>
+<p>We’re building models that researchers can download, study and adapt for dermatology.</p>
+<a class="primary" href="#models">Explore models <svg class="down"><use href="#arrow"/></svg></a>
+</div>
+<div class="rail">
+<div class="controls"><button class="circle prev" aria-label="Previous illustration"><svg class="left"><use href="#arrow"/></svg></button><button class="circle next" aria-label="Next illustration"><svg><use href="#arrow"/></svg></button>
+<div class="counter micro"><span id="num">01</span><div><i></i></div>03</div></div>
+<button class="caption" aria-label="Explore the current illustration"><svg><use href="#scope"/></svg><span aria-live="polite">Keratinocytes</span></button>
+<button class="circle" id="pause" aria-label="Pause motion"><i></i></button>
+</div>
+</section>
+<section id="models" class="paper block">
+<div class="micro sectiontag">01 / Models</div>
+<div class="heading"><h2>Model <em>index</em></h2><p>Our first weights are forthcoming. Explore example model cards to see how each release will be documented.</p></div>
+<div class="list" id="index"></div>
+<noscript>Enable JavaScript to browse the preview cards and operate the image viewer.</noscript>
+</section>
+<section id="approach" class="block">
+<div class="micro sectiontag">02 / Approach</div>
+<h2>Look <em>closer.</em></h2>
+<div class="lab">
+<button class="plate" aria-label="Inspect the melanocyte illustration"><img loading="lazy" src="assets/1.webp" alt="Golden branching cell illustration"><span class="outline"><svg><use href="#scope"/></svg>Image explorer</span></button>
+<div class="essay"><h3>What does a model see?</h3>
+<p>Two skin images can look alike because they share a texture, a pattern of pigment, or simply the same lighting. A researcher needs a way to tell those signals apart.</p>
+<p>With the weights in hand, you can run the model locally, inspect its representations and test what happens when the camera or setting changes.</p>
+<p>Try the image explorer to isolate edges and texture in our illustrations. These are local image filters, independent of any model.</p>
+<button class="textlink viewer">Open image explorer <svg><use href="#out"/></svg></button></div></div>
+</section>
+<section id="about" class="paper block">
+<div class="micro sectiontag">03 / About</div>
+<div class="about"><h2>Inside <em>DermLab</em></h2><div>
+<p>DermLab is a research lab focused on open-weight AI for dermatology. We want teams to be able to study the same model, question its assumptions and reproduce each other’s work.</p>
+<details><summary>What will a release include?</summary><p>We plan to publish versioned weights, a model card, evaluation notes, a license and a minimal example for local inference. Each card will describe the inputs and outputs and where testing falls short.</p></details>
+<details><summary>Can I download the models now?</summary><p>The current cards are examples. When the first weights are published, the corresponding card will link to the files and their license. You can already download the example documentation.</p></details>
+<details><summary>Can I use these for patient care?</summary><p>The previews are for research planning only. DermLab does not provide clinical advice or a diagnostic service. The illustrated atlas contains no patient photographs.</p></details>
+<details><summary>Does open weight mean unrestricted use?</summary><p>Each release will have its own terms. Check that model’s license before adapting the weights, sharing a derivative or using it commercially.</p></details>
+</div></div>
+</section>
+</main>
+<footer><a class="wordmark" href="#home"><img src="assets/mark.svg" alt="">DermLab</a><button class="guide">Release guide ↗</button><a href="#home">Back to top ↑</a></footer>
+<dialog id="drawer" aria-labelledby="detailTitle"><div class="sheet"><button class="circle close" aria-label="Close panel"><svg><use href="#plus"/></svg></button><div id="detail"></div></div></dialog>
+<dialog id="atlas" aria-labelledby="specimen"><div class="atlas-wrap">
+<div class="atlas-head"><span class="micro">DermLab / Image explorer</span><button class="circle close" aria-label="Close image explorer"><svg><use href="#plus"/></svg></button></div>
+<div class="field"><canvas id="lens" aria-label="Magnifying lens. Move with arrow keys or drag over the illustration." tabindex="0"></canvas><span id="hint">Move or drag to inspect</span></div>
+<div class="panel"><div class="micro" id="figure"></div><h2 id="specimen" aria-live="polite"></h2><p id="note"></p>
+<div class="modes"><button>Color</button><button>Edges</button><button>Texture</button></div>
+<label for="zoom">Magnification <output id="level">2×</output></label><input type="range" min="1" max="5" step=".25" value="2" id="zoom">
+<p class="fine">AI-generated illustration with local image filters. No clinical data or model inference.</p>
+<div class="controls"><button class="circle prev" aria-label="Previous illustration"><svg class="left"><use href="#arrow"/></svg></button><button class="circle next" aria-label="Next illustration"><svg><use href="#arrow"/></svg></button></div></div>
+</div></dialog>
+</body></html>
