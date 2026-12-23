@@ -3,7 +3,7 @@
 For each user-facing change, add or update a test in the same pull request. For bug fixes, exercise the failing case. Keep the tests in sync with the routes as new pages ship.
 
 - site.spec.js checks public navigation, static artwork, cards, downloads, the release guide and FAQs.
-- account.spec.js loads the actual account page and configuration. Playwright replaces only the remote Firebase SDK modules with test doubles. No Google popup, email delivery or production database is involved. Check real OAuth separately with a test account when provider settings change.
+- account.spec.js loads the actual account page with simulated Firebase responses. The separate bootstrap test loads the public SDK and the hosted configuration, then stops at the sign-in button. No Google popup, email delivery or production database is involved. Check real OAuth separately with a test account when provider settings change.
 - firestore.test.cjs uses the Firestore emulator with a demo project to exercise the repository rules.
 
 ## Run from the repository root

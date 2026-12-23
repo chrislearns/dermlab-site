@@ -20,7 +20,9 @@ test('artwork stays decorative and all local images load', async ({ page }) => {
     await image.scrollIntoViewIfNeeded();
     await expect.poll(() => image.evaluate(el => el.complete && el.naturalWidth > 0)).toBe(true);
   }
-  for (const image of await page.locator('.scene img, .plate img, .row img').all()) {
+  await expect(hero).toHaveCSS('pointer-events', 'none');
+  await expect(hero).toHaveCSS('transform', 'none');
+  for (const image of await page.locator('.plate img, .row img').all()) {
     await image.hover();
     await expect(image).toHaveCSS('transform', 'none');
   }

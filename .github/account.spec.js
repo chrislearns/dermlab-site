@@ -9,12 +9,28 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     window.fakeFirebase = { verified: true, reads: [], writes: [], sent: [] };
   });
+  await page.route('https://www.gstatic.com/firebasejs/*/firebase-app-compat.js', route =>
+    route.fulfill({ contentType: 'text/javascript', body: 'window.firebase = {};' }));
+  await page.route('https://dermlab-223b5.firebaseapp.com/__/firebase/init.js', route =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: "window.firebase.app = () => ({ options: { projectId: 'dermlab-223b5', authDomain: 'example.test', appId: 'test', apiKey: 'test' } });",
+    }));
   await page.route(/^https:\/\/www\.gstatic\.com\/firebasejs\/[^/]+\/firebase-(app|auth|firestore)\.js$/, route =>
     route.fulfill({
       path: path.join(__dirname, 'firebase-double.js'),
       contentType: 'text/javascript',
       headers: { 'Access-Control-Allow-Origin': '*' },
     }));
+});
+
+test('missing runtime configuration fails closed with a clear message', async ({ page }) => {
+  await page.route('https://dermlab-223b5.firebaseapp.com/__/firebase/init.js', route =>
+    route.fulfill({ contentType: 'text/javascript', body: '' }));
+  await page.goto('/account/');
+  await expect(page.locator('#message')).toContainText('temporarily unavailable');
+  await expect(page.locator('#sign-in')).toBeHidden();
+  await expect(page.locator('#profile')).toBeHidden();
 });
 
 async function signIn(page, options = {}) {
