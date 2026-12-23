@@ -31,7 +31,7 @@ jobs:
   build:
     name: Website tests
     timeout-minutes: 10
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -45,6 +45,16 @@ jobs:
           test -s dist/client/account/index.html
           node --input-type=module --check < dist/client/account/account.js
           node --check dist/client/lab.js
+      - name: Check availability of public Firebase runtime configuration
+        run: |
+          node --input-type=module <<'NODE'
+          const response = await fetch('https://dermlab-223b5.firebaseapp.com/__/firebase/init.json', {
+            headers: { Origin: 'https://dermlab.ai' }
+          });
+          const config = await response.json().catch(() => ({}));
+          console.log('Response status', response.status, 'Allowed origin', response.headers.get('access-control-allow-origin'));
+          console.log('Correct project', config.projectId === 'dermlab-223b5', 'Valid app', Boolean(config.apiKey && config.appId && config.authDomain));
+          NODE
       - name: Install Playwright and Chromium
         run: |
           npm install --no-save --no-package-lock --ignore-scripts @playwright/test@1.58.2
