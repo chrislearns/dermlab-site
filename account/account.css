@@ -1,0 +1,12 @@
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #24201f; background: #faf8f4; }
+.account a { color: #9a3f1f; }
+.account { max-width: 640px; margin: 0 auto; padding: 36px 20px; }
+.account h1 { margin: 24px 0 8px; }
+.account form { display: grid; gap: 16px; margin-top: 24px; padding: 20px; border: 1px solid #cbd6d0; border-radius: 12px; background: #fff; }
+.account label, .account-names { display: grid; gap: 8px; }
+.account-names { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.account input { box-sizing: border-box; min-width: 0; width: 100%; padding: 10px; border: 1px solid #81918a; border-radius: 6px; font: inherit; }
+.account input[readonly] { background: #f1f4f2; }
+.account button { width: fit-content; max-width: 100%; padding: 8px 12px; font: inherit; cursor: pointer; }
+.account [hidden] { display: none !important; }
+@media (max-width: 480px) { .account-names { grid-template-columns: 1fr; } }

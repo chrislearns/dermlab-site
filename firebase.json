@@ -1,0 +1,14 @@
+{
+  "hosting": {
+    "site": "dermlab-223b5",
+    "public": "dist/client",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ]
+  },
+  "firestore": {
+    "rules": "firestore.rules"
+  }
+}
