@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Your profile · DermLab</title>
+  <link rel="stylesheet" href="./account.css">
+  <script type="module" src="./account.js"></script>
+</head>
+<body>
+  <main class="account">
+    <a href="/">← Back to the main site</a>
+    <h1 id="heading">Sign in to DermLab</h1>
+    <p id="message" role="status">Connecting to DermLab…</p>
+    <button type="button" id="sign-in" hidden>Continue with Google</button>
+    <button type="button" id="sign-out" hidden>Sign out</button>
+    <form id="profile" hidden>
+      <label>Verified email <input id="email" type="email" required readonly autocomplete="email"></label>
+      <div class="account-names">
+        <label>First name <input id="firstName" required maxlength="80" autocomplete="given-name"></label>
+        <label>Last name <input id="lastName" required maxlength="80" autocomplete="family-name"></label>
+      </div>
+      <label>Institution <input id="institution" required maxlength="160" autocomplete="organization"></label>
+      <button type="submit" id="save-profile">Save profile</button>
+    </form>
+    <form id="change-email" hidden>
+      <h2>Change email</h2>
+      <label>New email address <input id="new-email" type="email" required autocomplete="email"></label>
+      <button type="submit">Send verification link</button>
+      <button type="button" id="refresh-email">Refresh verified email</button>
+      <p id="email-message" role="status"></p>
+    </form>
+  </main>
+</body>
+</html>

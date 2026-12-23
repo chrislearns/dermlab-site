@@ -1,0 +1,59 @@
+name: Firebase Hosting
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build and check assets
+        run: |
+          mkdir -p dist/client
+          cp -R index.html style.css lab.js assets account dist/client/
+          test -s dist/client/index.html
+          test -s dist/client/account/index.html
+          node --input-type=module --check < dist/client/account/account.js
+          node --check dist/client/lab.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosting
+          path: dist/client
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DERMLAB_HOSTING_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: dermlab-production
+    concurrency:
+      group: dermlab-hosting-live
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: hosting
+          path: dist/client
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.DERMLAB_WIF_PROVIDER }}
+          service_account: ${{ vars.DERMLAB_DEPLOY_SERVICE_ACCOUNT }}
+      - name: Deploy reviewed site to Firebase Hosting
+        run: npx --yes firebase-tools@13.29.1 deploy --only firestore:rules,hosting --project dermlab-223b5 --non-interactive
