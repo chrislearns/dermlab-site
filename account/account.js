@@ -10,9 +10,13 @@ const message = get('message');
 const emailMessage = get('email-message');
 
 async function initialize() {
-  const config = await fetch('./firebase-config.json');
-  if (!config.ok) throw new Error('Missing Firebase Hosting configuration');
-  const app = initializeApp(await config.json());
+  // The reserved Hosting script initializes the compat app. Use its public options
+  // for the modular SDK without checking a browser key into source control.
+  const config = window.firebase?.app().options;
+  if (config?.projectId !== 'dermlab-223b5' || !config.apiKey || !config.appId || !config.authDomain) {
+    throw new Error('Missing Firebase Hosting configuration');
+  }
+  const app = initializeApp(config);
   const auth = getAuth(app);
   const database = getFirestore(app);
   const profileRef = user => doc(database, 'profiles', user.uid);
@@ -131,4 +135,4 @@ async function initialize() {
   };
 }
 
-initialize().catch(() => { message.textContent = 'Sign-in is unavailable until Firebase Hosting is configured.'; });
+initialize().catch(() => { message.textContent = 'Sign-in is temporarily unavailable. Reload the page to try again.'; });
