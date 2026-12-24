@@ -20,16 +20,101 @@ async function initialize() {
   const auth = getAuth(app);
   const database = getFirestore(app);
   const profileRef = user => doc(database, 'profiles', user.uid);
-  let profileReady = false;
+  let savedProfile = null;
+  let loading = true;
+  let revision = 0;
+  const dialog = get('email-dialog');
+  const signIn = get('sign-in');
+  const signOutButton = get('sign-out');
+  const save = get('save-profile');
 
-  get('sign-in').onclick = async () => {
+  function render() {
+    const user = auth.currentUser;
+    const signup = !user && location.hash === '#signup';
+    const home = !!savedProfile && location.hash !== '#edit';
+    const editing = !!savedProfile && !home;
+    const enrolling = !!user && !loading && !savedProfile && user.emailVerified && !!user.email && get('retry').hidden;
+    const screen = loading ? 'loading' : !user ? (signup ? 'signup' : 'signin') :
+      home ? 'home' : editing ? 'edit' : enrolling ? 'complete' : 'problem';
+    document.body.dataset.screen = screen;
+    const titles = {
+      loading: ['DermLab', ''],
+      signin: ['Welcome', 'back.'],
+      signup: ['Join', 'DermLab.'],
+      complete: ['Join', 'DermLab.'],
+      home: ['More', 'coming soon.'],
+      edit: ['Edit', 'profile.'],
+      problem: ['Your', 'account.'],
+    };
+    const [title, accent] = titles[screen];
+    get('title').textContent = title;
+    get('accent').textContent = accent.replace(/\.$/, '');
+    get('context').textContent = home ? 'Welcome, ' + savedProfile.firstName :
+      editing ? 'Account settings' : enrolling ? 'Create account' : 'Dermatology Research Lab';
+    document.querySelector('.shell').classList.toggle('details', editing || enrolling);
+    const current = home ? '#home' : editing ? '#edit' : signup ? '#signup' : '#signin';
+    get('tabs').hidden = loading || (!!user && !savedProfile);
+    for (const link of get('tabs').children) {
+      link.hidden = ['#home', '#edit'].includes(link.hash) !== !!savedProfile;
+      if (link.hash === current) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    const photo = signup || enrolling ? 1 : savedProfile ? 2 : 0;
+    document.querySelectorAll('.art img').forEach((image, i) => image.classList.toggle('on', i === photo));
+    document.title = (home ? 'Account' : (title + ' ' + accent).trim().replace(/\.$/, '')) + ' · DermLab';
+    signOutButton.hidden = !user;
+    get('auth-options').hidden = loading || !!user;
+    signIn.hidden = loading || !!user;
+    get('new-member').hidden = signup;
+    get('returning').hidden = !signup;
+    get('home').hidden = !home;
+    profile.hidden = !(editing || enrolling);
+    get('change').hidden = !editing;
+    get('back').hidden = !editing;
+    save.textContent = editing ? 'Save changes' : 'Create account';
+    get('intro').textContent = screen === 'signin' ? 'Sign in to DermLab to pick up where you left off.' :
+      signup ? 'Use Google to create your DermLab account.' :
+      enrolling ? 'Add your name and institution to finish signing up.' : '';
+    if (!editing && dialog.open) dialog.close();
+    if (editing) {
+      for (const name of fields) get(name).value = savedProfile[name] || '';
+    }
+    refreshForm();
+  }
+
+  function refreshForm() {
+    get('initials').textContent = fields.slice(0, 2).map(id => Array.from(get(id).value.trim())[0] || '').join('').toUpperCase()
+      || (auth.currentUser?.email || '').charAt(0).toUpperCase();
+    save.disabled = saving || (!!savedProfile && fields.every(id => get(id).value.trim() === savedProfile[id]));
+  }
+  let saving = false;
+  profile.oninput = () => { message.textContent = ''; refreshForm(); };
+
+  function navigate(hash) {
+    history.replaceState(null, '', location.pathname + location.search + hash);
+    render();
+    get('heading').focus();
+  }
+
+  window.addEventListener('hashchange', () => {
+    if (loading || (auth.currentUser && !savedProfile)) return;
+    message.textContent = '';
+    render();
+    get('heading').focus();
+  });
+  get('retry').onclick = () => location.reload();
+  signIn.onclick = async () => {
+    signIn.disabled = true;
+    message.textContent = 'Opening Google…';
     try {
       await signInWithPopup(auth, new GoogleAuthProvider());
     } catch {
       message.textContent = 'Sign-in could not be completed. Try again.';
+    } finally {
+      signIn.disabled = false;
     }
   };
-  get('sign-out').onclick = async () => {
+  signOutButton.onclick = async () => {
     try {
       await signOut(auth);
     } catch {
@@ -38,34 +123,40 @@ async function initialize() {
   };
 
   onAuthStateChanged(auth, async user => {
-    profileReady = false;
+    const active = ++revision;
+    savedProfile = null;
     profile.reset();
     emailForm.reset();
     emailMessage.textContent = '';
-    profile.hidden = true;
-    emailForm.hidden = true;
-    get('sign-in').hidden = Boolean(user);
-    get('sign-out').hidden = !user;
-    get('heading').textContent = 'Sign in to DermLab';
-    message.textContent = user ? 'Loading your profile…' : 'Use your Google account to sign in or create a profile.';
-    if (!user) return;
-    if (!user.emailVerified || !user.email) {
-      message.textContent = 'Your sign-in account needs a verified email address.';
+    get('retry').hidden = true;
+    loading = false;
+    if (!user) {
+      message.textContent = '';
+      navigate(location.hash === '#signup' ? '#signup' : '');
       return;
     }
+    if (!user.emailVerified || !user.email) {
+      message.textContent = 'Your sign-in account needs a verified email address.';
+      render();
+      return;
+    }
+    loading = true;
+    message.textContent = 'Loading your profile…';
+    render();
     try {
       const saved = await getDocFromServer(profileRef(user));
-      if (auth.currentUser?.uid !== user.uid) return;
-      profileReady = saved.exists();
+      if (active !== revision || auth.currentUser?.uid !== user.uid) return;
+      savedProfile = saved.exists() ? saved.data() : null;
       get('email').value = user.email;
-      for (const name of fields) get(name).value = saved.data()?.[name] ?? '';
-      get('heading').textContent = profileReady ? 'Your DermLab profile' : 'Complete your DermLab signup';
-      message.textContent = profileReady ? '' : 'Your verified email, first name, last name, and institution are required.';
-      get('save-profile').textContent = profileReady ? 'Save profile' : 'Create profile';
-      profile.hidden = false;
-      emailForm.hidden = !profileReady;
+      loading = false;
+      message.textContent = '';
+      navigate(savedProfile ? (location.hash === '#edit' ? '#edit' : '') : '#complete');
     } catch {
-      if (auth.currentUser?.uid === user.uid) message.textContent = 'Could not load your profile. Reload the page to try again.';
+      if (active !== revision) return;
+      loading = false;
+      get('retry').hidden = false;
+      message.textContent = 'Could not load your profile. Reload the page to try again.';
+      render();
     }
   });
 
@@ -78,27 +169,39 @@ async function initialize() {
       message.textContent = 'Please enter your first name, last name, and institution.';
       return;
     }
-    const save = get('save-profile');
-    save.disabled = true;
+    const active = revision;
+    message.textContent = '';
+    saving = true;
+    refreshForm();
     try {
       await setDoc(profileRef(user), { ...values, updatedAt: serverTimestamp() });
-      if (auth.currentUser?.uid !== user.uid) return;
-      profileReady = true;
-      get('heading').textContent = 'Your DermLab profile';
-      save.textContent = 'Save profile';
+      if (active !== revision || auth.currentUser?.uid !== user.uid) return;
+      savedProfile = values;
+      navigate('');
       message.textContent = 'Profile saved.';
-      emailForm.hidden = false;
     } catch {
+      if (active !== revision) return;
       message.textContent = 'Could not save your profile. Try again.';
     } finally {
-      save.disabled = false;
+      saving = false;
+      refreshForm();
     }
+  };
+
+  get('change').onclick = () => {
+    dialog.showModal();
+    get('new-email').focus();
+  };
+  get('close').onclick = () => dialog.close();
+  dialog.onclose = () => {
+    emailMessage.textContent = '';
+    emailForm.reset();
   };
 
   emailForm.onsubmit = async event => {
     event.preventDefault();
     const user = auth.currentUser;
-    if (!user || !profileReady) return;
+    if (!user || !savedProfile) return;
     const address = get('new-email').value.trim();
     if (address.toLowerCase() === user.email?.toLowerCase()) {
       emailMessage.textContent = 'This is already your verified email.';
@@ -135,4 +238,8 @@ async function initialize() {
   };
 }
 
-initialize().catch(() => { message.textContent = 'Sign-in is temporarily unavailable. Reload the page to try again.'; });
+initialize().catch(() => {
+  message.textContent = 'Sign-in is temporarily unavailable. Reload the page to try again.';
+  get('retry').hidden = false;
+  get('retry').onclick = () => location.reload();
+});

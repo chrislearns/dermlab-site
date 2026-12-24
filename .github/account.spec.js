@@ -53,6 +53,51 @@ test('account is reachable from home and links back', async ({ page, isMobile })
   await expect(page).toHaveURL('/');
 });
 
+test('sign up and sign in share Google authentication without exposing private screens', async ({ page }) => {
+  await page.goto('/account/');
+  await expect(page.locator('#heading')).toHaveText('Welcome back');
+  await page.getByRole('link', {name: 'Create an account'}).click();
+  await expect(page.locator('#heading')).toHaveText('Join DermLab');
+  await expect(page.locator('#profile')).toBeHidden();
+  await checkLayout(page);
+  await page.locator('#returning a').click();
+  await expect(page.locator('#heading')).toHaveText('Welcome back');
+  await page.goto('/account/#edit');
+  await expect(page.locator('#sign-in')).toBeVisible();
+  await expect(page.locator('#profile')).toBeHidden();
+  await expect(page.locator('#home')).toBeHidden();
+  expect((await readState(page)).reads).toEqual([]);
+});
+
+async function openEditor(page) {
+  await expect(page.locator('#heading')).toHaveText('More coming soon');
+  await expect(page.locator('#profile')).toBeHidden();
+  await checkLayout(page);
+  await page.locator('#home a').click();
+  await expect(page.locator('#heading')).toHaveText('Edit profile');
+  await expect(page.locator('#profile')).toBeVisible();
+}
+
+test('returning users can leave the editor without saving drafts or changing email', async ({ page }) => {
+  await signIn(page, { profile });
+  await openEditor(page);
+  await page.locator('#firstName').fill('Unsaved');
+  await page.locator('#change').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.locator('#new-email').fill('draft@example.test');
+  await checkLayout(page);
+  await page.getByRole('button', {name: 'Cancel'}).click();
+  await page.locator('#back').click();
+  await openEditor(page);
+  await expect(page.locator('#firstName')).toHaveValue('Alex');
+  await page.locator('#change').click();
+  await expect(page.locator('#new-email')).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  expect((await readState(page)).writes).toEqual([]);
+  expect((await readState(page)).sent).toEqual([]);
+});
+
 test('a blocked Google popup can be retried and unverified accounts cannot read profiles', async ({ page }) => {
   await signIn(page, { popupFails: true });
   await expect(page.locator('#message')).toContainText('Sign-in could not be completed');
@@ -67,7 +112,7 @@ test('a blocked Google popup can be retried and unverified accounts cannot read 
 
 test('signup validates, trims and saves only the expected profile fields', async ({ page }) => {
   await signIn(page);
-  await expect(page.locator('#heading')).toContainText('Complete your DermLab signup');
+  await expect(page.locator('#heading')).toContainText('Join DermLab');
   await expect(page.locator('#email')).toHaveValue('alex@example.test');
   await expect(page.locator('#email')).not.toBeEditable();
   await expect(page.locator('#change-email')).toBeHidden();
@@ -85,7 +130,9 @@ test('signup validates, trims and saves only the expected profile fields', async
   expect((await readState(page)).writes).toEqual([
     { path: 'profiles/sample', data: { ...profile, updatedAt: 'server-time' } },
   ]);
-  await expect(page.locator('#change-email')).toBeVisible();
+  await openEditor(page);
+  await expect(page.locator('#change')).toBeVisible();
+  await expect(page.locator('#change-email')).toBeHidden();
   await page.locator('#sign-out').click();
   await expect(page.locator('#profile')).toBeHidden();
   await expect(page.locator('#firstName')).toHaveValue('');
@@ -94,6 +141,7 @@ test('signup validates, trims and saves only the expected profile fields', async
 
 test('saved profiles support editing and retry after a failed write', async ({ page }) => {
   await signIn(page, { profile, writeFails: true });
+  await openEditor(page);
   await expect(page.locator('#firstName')).toHaveValue('Alex');
   expect((await readState(page)).reads).toEqual(['profiles/sample']);
   await checkLayout(page);
@@ -116,6 +164,8 @@ test('a failed read does not offer to overwrite an existing profile', async ({ p
 
 test('changing email requires verification and refreshing the identity', async ({ page }) => {
   await signIn(page, { profile });
+  await openEditor(page);
+  await page.locator('#change').click();
   const submit = page.getByRole('button', { name: 'Send verification link' });
   const status = page.locator('#email-message');
   await page.locator('#new-email').fill('ALEX@example.test');
