@@ -4,36 +4,84 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Your profile · DermLab</title>
-  <link rel="stylesheet" href="./account.css">
+  <title>Account · DermLab</title>
+  <meta name="theme-color" content="#080808">
+  <link rel="icon" href="/assets/mark.svg">
+  <link rel="stylesheet" href="./account.css?v=2">
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="./account.js"></script>
+  <script type="module" src="./account.js?v=2"></script>
 </head>
-<body>
-  <main class="account">
-    <a href="/">← Back to the main site</a>
-    <h1 id="heading">Sign in to DermLab</h1>
-    <p id="message" role="status">Connecting to DermLab…</p>
-    <button type="button" id="sign-in" hidden>Continue with Google</button>
-    <button type="button" id="sign-out" hidden>Sign out</button>
-    <form id="profile" hidden>
-      <label>Verified email <input id="email" type="email" required readonly autocomplete="email"></label>
-      <div class="account-names">
-        <label>First name <input id="firstName" required maxlength="80" autocomplete="given-name"></label>
-        <label>Last name <input id="lastName" required maxlength="80" autocomplete="family-name"></label>
+<body data-screen="loading">
+<div class="shell">
+<div class="art" aria-hidden="true">
+<img class="on" src="/assets/0.webp" alt="">
+<img src="/assets/1.webp" alt="">
+<img src="/assets/2.webp" alt="">
+</div>
+<header>
+<a class="logo" href="/"><img src="/assets/mark.svg" alt="">DermLab</a>
+<nav id="tabs" aria-label="Account" hidden>
+  <a href="#signin">Sign in</a><a href="#signup">Sign up</a>
+  <a href="#home">Account</a><a href="#edit">Edit profile</a>
+</nav>
+<a class="back" aria-label="Back to the main site" href="/">Main site <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+</header>
+<main>
+<section>
+      <div id="context" class="eyebrow">Dermatology Research Lab</div>
+      <h1 id="heading" tabindex="-1"><span id="title">DermLab</span> <em id="accent"></em></h1>
+      <p class="intro" id="intro"></p>
+      <p class="notice" id="message" role="status">Connecting to DermLab…</p>
+      <button class="primary" id="retry" hidden>Try again</button>
+      <div id="auth-options" hidden>
+        <button class="primary google" id="sign-in" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.57c2.09-1.92 3.27-4.75 3.27-8.09Z"/>
+            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.76c-.98.66-2.23 1.05-3.71 1.05-2.86 0-5.29-1.93-6.16-4.53H2.15v2.84A11 11 0 0 0 12 23Z"/>
+            <path fill="#FBBC05" d="M5.84 14.1a6.62 6.62 0 0 1 0-4.2V7.06H2.15a11 11 0 0 0 0 9.88Z"/>
+            <path fill="#EA4335" d="M12 5.37c1.62 0 3.06.56 4.2 1.64l3.15-3.15A10.6 10.6 0 0 0 12 1a11 11 0 0 0-9.85 6.06L5.84 9.9A6.55 6.55 0 0 1 12 5.37Z"/>
+          </svg>
+          Continue with Google <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
+        </button>
+        <p class="alt" id="new-member">New to DermLab? <a class="text" href="#signup">Create an account</a></p>
+        <p class="alt" id="returning" hidden>Already a member? <a class="text" href="#signin">Sign in</a></p>
       </div>
-      <label>Institution <input id="institution" required maxlength="160" autocomplete="organization"></label>
-      <button type="submit" id="save-profile">Save profile</button>
-    </form>
-    <form id="change-email" hidden>
-      <h2>Change email</h2>
-      <label>New email address <input id="new-email" type="email" required autocomplete="email"></label>
-      <button type="submit">Send verification link</button>
-      <button type="button" id="refresh-email">Refresh verified email</button>
-      <p id="email-message" role="status"></p>
-    </form>
+      <div id="home" hidden><a class="primary" href="#edit">Edit profile <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a></div>
+      <form id="profile" hidden>
+        <div class="identity">
+<div class="user"><span class="avatar" id="initials"></span><div><input type="email" id="email" aria-label="Verified email" readonly autocomplete="email">
+<div class="verified"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>Verified email</div>
+</div></div>
+<button type="button" class="text" id="change" hidden>Change</button>
+</div>
+        <div class="row">
+          <label>First name<input id="firstName" required maxlength="80" autocomplete="given-name"></label>
+          <label>Last name<input id="lastName" required maxlength="80" autocomplete="family-name"></label>
+        </div>
+        <label>Institution<input id="institution" placeholder="University, hospital or lab" required maxlength="160" autocomplete="organization"></label>
+        <div class="actions">
+          <button class="primary" type="submit" id="save-profile">Create profile</button>
+          <a id="back" class="text" href="#home" hidden>Cancel</a>
+        </div>
+      </form>
+      <button type="button" class="text" id="sign-out" hidden>Sign out</button>
+    </section>
   </main>
+</div>
+  <dialog id="email-dialog" aria-labelledby="email-heading">
+    <form id="change-email">
+      <h2 id="email-heading">Change <em>email.</em></h2>
+      <p>Verify your new email before it replaces your current address.</p>
+      <label>New email address<input id="new-email" type="email" required autocomplete="email"></label>
+      <p class="notice" id="email-message" role="status"></p>
+      <div class="actions">
+        <button class="primary" type="submit">Send verification link</button>
+        <button type="button" class="text" id="close">Cancel</button>
+      </div>
+      <button type="button" class="text" id="refresh-email">Refresh verified email</button>
+    </form>
+  </dialog>
 </body>
 </html>
