@@ -401,9 +401,9 @@ test('signed-in discovery searches beyond the first page and respects closed int
   expect((await readState(page)).reads.filter(path => path === 'projects')).toHaveLength(1);
   await search.fill('MEMBERS photography');
   await expect(page.locator('.project-link')).toHaveCount(1);
-  await page.getByRole('checkbox', { name: 'Open to apply' }).check();
+  await page.getByRole('combobox', { name: 'Filter projects' }).selectOption('open');
   await expect(page.locator('#home')).toContainText('No matching projects');
-  await page.getByRole('checkbox', { name: 'Open to apply' }).uncheck();
+  await page.getByRole('combobox', { name: 'Filter projects' }).selectOption('all');
   await page.locator('.project-link').click();
   await expect(page.locator('.application-box')).toHaveText('Applications closed');
   await expect(page.locator('.application-box button')).toHaveCount(0);
@@ -464,4 +464,59 @@ test('admins choose audience, project state and recruitment separately', async (
   await page.locator('#project-save').click();
   await expect(page.locator('#project-list')).toContainText('Anyone · Applications open');
   expect((await readState(page)).writes[1].data).toMatchObject({privacy:'anyone',applicationMethod:'apply'});
+});
+
+test('project cards separate activity and discovery with readable status and responsive columns', async ({ page, isMobile }) => {
+  const own = { ...webStudy, id: 'mine', name: 'Long study name ' + 'x'.repeat(90) };
+  await signIn(page, { profile, projects: [own, webStudy, signedStudy], records: {
+    'profiles/sample/projectApplications/mine': { name: own.name },
+    'projects/mine/applications/sample': { status: 'pending', attempt: 1 },
+  } });
+  const grids = page.locator('.project-grid');
+  await expect(grids).toHaveCount(2);
+  await expect(grids.first().locator('.chip')).toHaveText('Pending review');
+  const cards = grids.last().locator('.project-link');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first().locator('.chip')).toHaveText('Open to apply');
+  await expect(cards.last().locator('.chip')).toHaveText('Applications closed');
+  await expect(cards.first().locator('.card-date')).toContainText('Dec 26, 2026');
+  await checkLayout(page);
+  const first = await cards.first().boundingBox();
+  const last = await cards.last().boundingBox();
+  if (isMobile) expect(last.y).toBeGreaterThanOrEqual(first.y + first.height);
+  else expect(last.x).toBeGreaterThanOrEqual(first.x + first.width);
+  await cards.first().focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.project-about .chip')).toHaveText('Anyone');
+  await expect(page.locator('.application-box')).toBeVisible();
+  await checkLayout(page);
+});
+
+test('project filter and sort work across pages and survive a project visit', async ({ page }) => {
+  const projects = Array.from({ length: 50 }, (_, i) => ({ ...webStudy, id: 'm-' + i, name: 'Study ' + i }));
+  projects.push({ ...signedStudy, name: 'Alpha', startDate: '2024-01-15' },
+    { ...webStudy, id: 'latest', name: 'Zenith', applicationMethod: 'invite_only', startDate: '2029-09-15' });
+  await signIn(page, { profile, projects });
+  const filter = page.getByRole('combobox', { name: 'Filter projects' });
+  const order = page.getByRole('combobox', { name: 'Sort projects' });
+  await expect(page.getByRole('checkbox', { name: 'Open to apply' })).toHaveCount(0);
+  await expect(page.locator('.project-link')).toHaveCount(10);
+  const first = page.locator('.project-link strong').first();
+  await order.selectOption('name');
+  await expect(first).toHaveText('Alpha');
+  await order.selectOption('newest');
+  await expect(first).toHaveText('Zenith');
+  await order.selectOption('oldest');
+  await expect(first).toHaveText('Alpha');
+  await filter.selectOption('invite');
+  await expect(first).toHaveText('Zenith');
+  await filter.selectOption('open');
+  await expect(first).toHaveText('Study 0');
+  await filter.selectOption('closed');
+  await expect(page.locator('.project-link')).toHaveCount(1);
+  await first.click();
+  await page.locator('#project-return').click();
+  await expect(filter).toHaveValue('closed');
+  await expect(order).toHaveValue('oldest');
+  await checkLayout(page);
 });
