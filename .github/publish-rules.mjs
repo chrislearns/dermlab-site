@@ -33,8 +33,12 @@ async function live() {
 
 const current = await live();
 if (current.content !== content) {
-  const previous = execFileSync('git', ['show', 'HEAD^:firestore.rules'], { encoding: 'utf8' });
-  if (current.content !== previous) throw Error('Production differs from parent commit. Review before releasing.');
+  // A deployment-only fix can follow a failed release. Compare with the preceding
+  // version on main, never with an intermediate commit from the feature branch.
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
+  const changed = git('log', '-1', '--first-parent', '--format=%H', '--', 'firestore.rules').trim();
+  const previous = git('show', changed + '^:firestore.rules');
+  if (current.content !== previous) throw Error('Production differs from previous rules on main. Review before releasing.');
   const { name } = await request(project + '/rulesets', 'POST', { source: { files: [file] } });
   if ((await request(release)).rulesetName !== current.name) throw Error('Release changed during deployment');
   await request(release, 'PATCH', { release: { name: release, rulesetName: name } });

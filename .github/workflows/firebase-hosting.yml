@@ -82,17 +82,20 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         id: google
         with:
           workload_identity_provider: projects/11533392174/locations/global/workloadIdentityPools/dermlab-github/providers/dermlab-main
+          service_account: dermlab-rules-publisher@dermlab-223b5.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 300s
           create_credentials_file: false
           export_environment_variables: false
       - name: Publish and read back the reviewed Firestore rules
         env:
-          RULES_TOKEN: ${{ steps.google.outputs.auth_token }}
+          RULES_TOKEN: ${{ steps.google.outputs.access_token }}
         run: node .github/publish-rules.mjs
 
   deploy:
