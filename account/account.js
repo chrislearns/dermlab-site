@@ -1,9 +1,9 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { projects } from './projects.mjs?v=8';
-import { discovery } from './discovery.mjs?v=8';
-import { overview } from './overview.mjs?v=8';
-import { applicationReview } from './reviews.mjs?v=7';
+import { discovery } from './discovery.mjs?v=9';
+import { overview } from './overview.mjs?v=9';
+import { applicationReview } from './reviews.mjs?v=9';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
@@ -26,7 +26,7 @@ async function initialize() {
   const { doc, getDocFromServer, getFirestore, serverTimestamp, setDoc, onSnapshot } = firestore;
   const database = getFirestore(app);
   const api = projects(database, firestore);
-  const reviews = applicationReview(api);
+  const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications);
   const showProjects = overview(api, project => {
     if (isAdmin && adminView && auth.currentUser) reviews.open(project, auth.currentUser);
   });
@@ -42,6 +42,7 @@ async function initialize() {
   let returnProject = '';
   let stopRole;
   let isAdmin = false;
+  let canApproveOwnApplications = false;
   let adminView = false;
   const profileRef = user => doc(database, 'profiles', user.uid);
   let savedProfile = null;
@@ -53,15 +54,20 @@ async function initialize() {
   const save = get('save-profile');
 
   function watchRole(user, active) {
-    function roleChanged(granted) {
-      if (active !== revision || auth.currentUser?.uid !== user.uid || isAdmin === granted) return;
+    function roleChanged(granted, ownApproval = false) {
+      if (active !== revision || auth.currentUser?.uid !== user.uid) return;
+      if (isAdmin === granted && canApproveOwnApplications === ownApproval) return;
       isAdmin = granted;
+      canApproveOwnApplications = ownApproval;
       if (!granted) adminView = false;
       render();
     }
     // A cached role must never reveal the admin UI on a shared device.
     stopRole = onSnapshot(doc(database, 'projectAdmins', user.uid), { includeMetadataChanges: true },
-      snapshot => roleChanged(!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites && snapshot.exists()),
+      snapshot => {
+        const granted = !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites && snapshot.exists();
+        roleChanged(granted, granted && snapshot.data().canApproveOwnApplications === true);
+      },
       () => roleChanged(false));
   }
 
@@ -193,6 +199,7 @@ async function initialize() {
     stopRole?.();
     stopRole = undefined;
     isAdmin = false;
+    canApproveOwnApplications = false;
     adminView = false;
     savedProfile = null;
     profile.reset();

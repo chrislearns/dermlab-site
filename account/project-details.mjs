@@ -1,3 +1,5 @@
+import { markdown } from './markdown.mjs?v=9';
+
 export const audiences = { private: 'Private', public: 'Signed-in users', anyone: 'Anyone' };
 
 // One date convention for Firestore timestamps, freshly saved Dates and HTML date inputs.
@@ -20,33 +22,16 @@ export function scheduleLabel(project) {
   return end ? first + ' – ' + dateLabel.format(new Date(end)) : first + ' · No end date';
 }
 
-// Only named HTTPS links are interactive. Keep all other project text literal.
-const resource = /(?<!!)\[([^\[\]\r\n]+)\]\((https:\/\/[^\s()<>]+)\)/gi;
-
 export function projectCopy(description, style = '') {
-  const copy = document.createElement('p');
-  copy.className = style;
-  let start = 0;
-  for (const match of description.matchAll(resource)) {
-    const [source, label, href] = match;
-    let url;
-    try { url = new URL(href); } catch { continue; }
-    if (url.protocol !== 'https:' || url.username || url.password || !label.trim()) continue;
-    const link = document.createElement('a');
-    link.textContent = label;
-    link.href = url.href;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.className = 'resource-link';
-    copy.append(description.slice(start, match.index), link);
-    start = match.index + source.length;
-  }
-  copy.append(description.slice(start));
+  const copy = markdown(description);
+  if (style) copy.classList.add(style);
   return copy;
 }
 
-export function cardCopy(project) {
-  return project.synopsis || project.description.replace(resource, '$1');
+export function synopsisCopy(text, card = false) {
+  const copy = markdown(text, { inline: true, card });
+  copy.classList.add('project-synopsis');
+  return copy;
 }
 
 export function projectEditor(projects) {
@@ -60,9 +45,19 @@ export function projectEditor(projects) {
   const start = get('start');
   const end = get('end');
   let session;
+  const preview = get('preview');
+  const rendered = get('render');
+  function refreshPreview() {
+    if (!session || !preview.open) return;
+    rendered.replaceChildren(synopsisCopy(get('synopsis').value), projectCopy(get('description').value));
+  }
+  preview.ontoggle = refreshPreview;
+  get('synopsis').oninput = get('description').oninput = refreshPreview;
 
   function close() {
     session = null;
+    preview.open = false;
+    rendered.replaceChildren();
     dialog.close();
     form.reset();
     error.textContent = '';

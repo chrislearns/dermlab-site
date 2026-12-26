@@ -26,7 +26,7 @@ a.project-link:hover,a.project-link:focus-visible{border-color:#ff946c99;backgro
 .chip.positive{color:#a7e7c8;background:#76dda312;border-color:#77caa338}
 .chip.accent{color:#ffba99;background:#fd844316;border-color:#f79d613d}
 .card-arrow{margin-left:auto;color:var(--accent);font:21px/1 Arial,sans-serif}
-.project-link strong{font-size:clamp(20px,1.75vw,25px);font-weight:550;letter-spacing:-.03em;line-height:1.22}
+.project-link>strong{font-size:clamp(20px,1.75vw,25px);font-weight:550;letter-spacing:-.03em;line-height:1.22}
 .project-link small{color:var(--muted);font-size:15px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .card-date,.project-meta .schedule{color:#c9bfb9;font-size:13px}
 .card-date{margin-top:auto;padding-top:12px}

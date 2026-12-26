@@ -166,6 +166,10 @@ service cloud.firestore {
           return old.status == 'rejected' && request.resource.data.attempt == old.attempt + 1 &&
             acceptingApplications() && validSubmission() && getAfter(history).data == old;
         }
+        function ownApproval() {
+          return admin() && request.resource.data.status == 'accepted' &&
+            get(/databases/$(database)/documents/projectAdmins/$(uid)).data.get('canApproveOwnApplications', false) == true;
+        }
         function decision() {
           let a = request.resource.data;
           return resource.data.status == 'pending' && get(root()).data.status == 'active' &&
@@ -185,7 +189,8 @@ service cloud.firestore {
         allow get: if (verified() && request.auth.uid == uid) || reviewer();
         allow list: if reviewer() && page();
         allow update: if (verified() && request.auth.uid == uid && reapply()) ||
-          (reviewer() && request.auth.uid != uid && (decision() || revocation()));
+          (reviewer() && request.auth.uid != uid && (decision() || revocation())) ||
+          (verified() && request.auth.uid == uid && ownApproval() && decision());
 
         match /history/{number} {
           function archivesRejection() {

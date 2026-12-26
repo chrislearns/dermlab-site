@@ -1,4 +1,5 @@
-import { audiences, scheduleLabel, projectCopy, cardCopy } from './project-details.mjs?v=8';
+import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=9';
+import { plainCopy } from './markdown.mjs?v=9';
 
 const outcomes = { pending: 'Pending review', accepted: 'Member', rejected: 'Not accepted', revoked: 'Membership ended' };
 const el = (tag, text, className) => {
@@ -41,7 +42,13 @@ function row(p) {
     arrow.setAttribute('aria-hidden', 'true');
     top.append(arrow);
   }
-  item.append(top, el('strong', p.name), el('small', p.unavailable ? 'Project unavailable' : cardCopy(p), p.synopsis ? 'project-synopsis' : ''));
+  const caption = el('small');
+  if (p.unavailable) caption.textContent = 'Project unavailable';
+  else if (p.synopsis) {
+    caption.className = 'project-synopsis';
+    caption.append(synopsisCopy(p.synopsis, true));
+  } else caption.textContent = plainCopy(p.description);
+  item.append(top, el('strong', p.name), caption);
   if (p.startDate && !p.unavailable) item.append(el('span', scheduleLabel(p), 'card-date'));
   return item;
 }
@@ -101,6 +108,7 @@ function byStart(a, b, descending) {
 }
 
 function browse(host, mine, signedIn, searchState, api, current) {
+  const searchText = new WeakMap();
   const memberships = new Set();
   const options = [];
   if (signedIn) {
@@ -167,7 +175,10 @@ function browse(host, mine, signedIn, searchState, api, current) {
   function paint() {
     const words = search.value.trim().toLowerCase().split(/\s+/);
     const hits = options.filter(p => {
-      const text = [p.name, p.synopsis, p.description, p.type].join(' ').toLowerCase();
+      if (words[0] && !searchText.has(p)) {
+        searchText.set(p, [p.name, plainCopy(p.synopsis || ''), plainCopy(p.description), p.type].join(' ').toLowerCase());
+      }
+      const text = searchText.get(p) || '';
       const matches = filter.value === 'all' || (filter.value === 'open' && eligible(p)) ||
         (filter.value === 'closed' && p.applicationMethod === 'closed') ||
         (filter.value === 'invite' && p.applicationMethod === 'invite_only');
@@ -285,7 +296,9 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
   const overview = el('div', '', 'project-about');
   const meta = el('div', '', 'project-meta');
   meta.append(el('span', audiences[p.privacy], 'chip'), el('span', scheduleLabel(p), 'schedule'));
-  overview.append(meta, projectCopy(p.description, 'project-copy'));
+  overview.append(meta);
+  if (p.synopsis) overview.append(synopsisCopy(p.synopsis));
+  overview.append(projectCopy(p.description, 'project-copy'));
   host.replaceChildren(overview, box);
 }
 
