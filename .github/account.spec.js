@@ -674,7 +674,8 @@ test('self-approval needs the live admin flag and a confirmed acceptance', async
   const dialog = reviewDialog(page);
   await adminQueue(page, { [path]: { ...applicant, ...profile } }, { canApproveOwnApplications: true });
   await dialog.locator('summary').click();
-  await expect(dialog.getByRole('button', { name: 'Reject' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Rejected', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Reject', exact: true })).toHaveCount(0);
   await choose(page, 'Approve my application');
   await expect(dialog).toContainText('Approve your own application for Members study?');
   await choose(page, 'Cancel');
