@@ -1,8 +1,9 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { projects } from './projects.mjs?v=6';
-import { discovery } from './discovery.mjs?v=6';
-import { overview } from './overview.mjs?v=6';
+import { discovery } from './discovery.mjs?v=7';
+import { overview } from './overview.mjs?v=7';
+import { applicationReview } from './reviews.mjs?v=7';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
@@ -25,8 +26,19 @@ async function initialize() {
   const { doc, getDocFromServer, getFirestore, serverTimestamp, setDoc, onSnapshot } = firestore;
   const database = getFirestore(app);
   const api = projects(database, firestore);
-  const showProjects = overview(api);
-  const showDiscovery = discovery(api, () => signIn.click());
+  const reviews = applicationReview(api);
+  const showProjects = overview(api, project => {
+    if (isAdmin && adminView && auth.currentUser) reviews.open(project, auth.currentUser);
+  });
+  const showDiscovery = discovery(api, () => signIn.click(), project => {
+    const user = auth.currentUser;
+    if (!user) return;
+    const assignment = doc(database, 'projects', project.id, 'reviewers', user.uid);
+    reviews.open(project, user, lostAccess => onSnapshot(assignment, { includeMetadataChanges: true },
+      snapshot => {
+        if (!snapshot.metadata.fromCache && !snapshot.exists()) lostAccess();
+      }, lostAccess));
+  });
   let returnProject = '';
   let stopRole;
   let isAdmin = false;
@@ -62,6 +74,7 @@ async function initialize() {
   get('admin-view').onclick = () => switchView(true);
 
   function render() {
+    reviews.close();
     const user = auth.currentUser;
     const signup = !user && location.hash === '#signup';
     const id = !loading && (!user || savedProfile) && projectRoute();

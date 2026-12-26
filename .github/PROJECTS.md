@@ -58,3 +58,12 @@ Search matches terms across accessible project names, descriptions and types. Fi
 ## Release
 
 Run the emulator tests described in TESTING.md. The main-branch pipeline requires both checks before publishing Firestore rules. It verifies the live source against Git and stops on unexpected changes. Revert via a tested pull request. The Firestore release identity cannot create admin or project data. Provision those as data operations using a trusted account, with create-only preconditions.
+
+## Reviewing applications
+
+Admins can open Account → Admin → Home, expand any project and choose **Review applications**.
+Assigned reviewers can open their active project in **My projects** and choose the same action.
+The queue opens on Pending. Expand an applicant to read their submitted profile, answers and any earlier attempts.
+Choose Accept or Reject, verify the applicant and project, then confirm. Refresh after a conflict before making a new decision.
+Accepted, Rejected and Revoked show current outcomes. Earlier attempts stay attached to the current application.
+Closing intake leaves decisions available on active projects. Approval grants project membership only.
