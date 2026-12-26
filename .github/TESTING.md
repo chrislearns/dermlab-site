@@ -21,3 +21,8 @@ npx firebase emulators:exec --only firestore --project demo-dermlab "node --test
 ```
 
 Both checks run on pull requests targeting main and pushes to main. Review the results before merging. GitHub Pages publishes from main. The separate Firebase deployment stays conditional on its existing enable flag.
+
+The same emulator suite covers [project intake, review and membership](PROJECTS.md).
+The dedicated Firestore release job uses keyless authentication on main after both checks pass.
+It reads the active rules back and compares them to the merged file. Only the separate
+Firebase Hosting job stays behind the hosting flag.

@@ -3,6 +3,10 @@ const { readFileSync } = require('node:fs');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
 const { doc, setDoc, getDoc, getDocs, collection, deleteDoc, serverTimestamp } = require('firebase/firestore');
 
+const assert = require('node:assert/strict');
+const sdk = require('firebase/firestore');
+const { updateDoc, query, limit } = sdk;
+let service, admin;
 let env;
 const profile = () => ({
   firstName: 'Alex', lastName: 'Lee', institution: 'Lab', updatedAt: serverTimestamp(),
@@ -18,6 +22,12 @@ before(async () => {
     projectId: 'demo-dermlab',
     firestore: { rules: readFileSync('firestore.rules', 'utf8') },
   });
+  const { projects } = await import('../account/projects.mjs');
+  service = db => projects(db, sdk);
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'projectAdmins', 'admin'), { createdAt: serverTimestamp() });
+  });
+  admin = service(user('admin'));
 });
 after(async () => { if (env) await env.cleanup(); });
 
@@ -48,19 +58,6 @@ test('reject invalid, oversized, missing and additional fields or a forged times
     { ...profile(), lastName: 'a'.repeat(81) }, { ...profile(), institution: 'a'.repeat(161) },
     { ...profile(), role: 'admin' }, { ...profile(), updatedAt: new Date(0) },
   ]) await assertFails(setDoc(target, data));
-});
-
-const assert = require('node:assert/strict');
-const sdk = require('firebase/firestore');
-const { updateDoc, query, limit } = sdk;
-let service, admin;
-before(async () => {
-  const { projects } = await import('../account/projects.mjs');
-  service = db => projects(db, sdk);
-  await env.withSecurityRulesDisabled(async context => {
-    await setDoc(doc(context.firestore(), 'projectAdmins', 'admin'), { createdAt: serverTimestamp() });
-  });
-  admin = service(user('admin'));
 });
 
 const identity = uid => ({ uid, email: uid + '@example.test' });
