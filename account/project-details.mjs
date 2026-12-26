@@ -1,3 +1,5 @@
+export const audiences = { private: 'Private', public: 'Signed-in users', anyone: 'Anyone' };
+
 // One date convention for Firestore timestamps, freshly saved Dates and HTML date inputs.
 function calendarDay(value) {
   if (!value) return '';
@@ -20,6 +22,7 @@ export function scheduleLabel(project) {
 
 export function projectEditor(projects) {
   const get = id => document.getElementById('project-' + id);
+  const setting = key => get(key === 'status' ? 'status-select' : key);
   const dialog = get('dialog');
   const form = get('form');
   const error = get('error');
@@ -42,6 +45,10 @@ export function projectEditor(projects) {
     save.textContent = project ? 'Save changes' : 'Create draft';
     get('name').value = project?.name ?? '';
     get('description').value = project?.description ?? '';
+    get('access').hidden = !project;
+    if (project) {
+      for (const key of ['privacy', 'status', 'applicationMethod']) setting(key).value = project[key];
+    }
     start.value = calendarDay(project?.startDate);
     end.value = calendarDay(project?.endDate);
     error.textContent = '';
@@ -74,6 +81,9 @@ export function projectEditor(projects) {
     const { project, id, onSaved } = active;
     try {
       if (project) {
+        for (const key of ['privacy', 'status', 'applicationMethod']) {
+          if (setting(key).value !== project[key]) details[key] = setting(key).value;
+        }
         await projects.update(id, details);
       } else {
         await projects.create({ id, ...details });

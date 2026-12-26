@@ -1,4 +1,4 @@
-import { projectEditor, scheduleLabel } from './project-details.mjs';
+import { projectEditor, scheduleLabel, audiences } from './project-details.mjs?v=5';
 
 // Drop results from an earlier screen or session, even if a read finishes after sign-out.
 export function overview(projects) {
@@ -22,7 +22,7 @@ export function overview(projects) {
     summary.textContent = project.name;
     stage.textContent = project.status;
     summary.append(stage);
-    const privacy = project.privacy === 'public' ? 'Public' : 'Private';
+    const privacy = audiences[project.privacy];
     const method = project.status === 'active' ? project.applicationMethod : 'closed';
     intake.textContent = privacy + ' · ' + methods[method];
     description.textContent = project.description;
@@ -43,6 +43,13 @@ export function overview(projects) {
       status.textContent = 'Project saved.';
     });
     details.append(edit);
+    if (project.status === 'active') {
+      const page = document.createElement('a');
+      page.href = '#project/' + project.id;
+      page.textContent = 'View project';
+      page.className = 'text view-page';
+      details.append(page);
+    }
     return details;
   }
 

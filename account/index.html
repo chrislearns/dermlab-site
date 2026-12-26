@@ -7,11 +7,12 @@
   <title>Account · DermLab</title>
   <meta name="theme-color" content="#080808">
   <link rel="icon" href="/assets/mark.svg">
-  <link rel="stylesheet" href="./account.css?v=4">
+  <link rel="stylesheet" href="./account.css?v=5">
+  <link rel="stylesheet" href="./discovery.css?v=5">
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="./account.js?v=4"></script>
+  <script type="module" src="./account.js?v=5"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -30,6 +31,7 @@
 </header>
 <main>
 <section>
+      <a class="text" id="project-return" href="#home" hidden>← My projects</a>
       <div id="views" role="group" aria-label="Account view" hidden>
         <button type="button" id="personal-view" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a8 7 0 0 1 16 0v1"/></svg>Personal</button>
         <button type="button" id="admin-view" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3.5 5v6c0 5.5 5 9.4 8.5 11 3.5-1.6 8.5-5.5 8.5-11V5Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>Admin</button>
@@ -52,7 +54,8 @@
         <p class="alt" id="new-member">New to DermLab? <a class="text" href="#signup">Create an account</a></p>
         <p class="alt" id="returning" hidden>Already a member? <a class="text" href="#signin">Sign in</a></p>
       </div>
-      <div id="home" hidden><a class="primary" href="#edit">Edit profile <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a></div>
+      <a class="text" id="public-projects" href="#projects" hidden>Browse public projects</a>
+      <div id="home" hidden></div>
       <button class="primary" id="project-new" type="button" hidden><span aria-hidden="true">+</span>New project</button>
       <div id="project-panel" hidden>
         <div id="project-list"></div>
@@ -92,6 +95,14 @@
         <label>End date (optional)<input id="project-end" name="endDate" type="date" max="9999-12-31"></label>
       </div>
       <p id="project-hint">Leave the end date blank for an ongoing project. Dates don’t change who can apply.</p>
+      <div id="project-access" hidden>
+        <div class="row project-dates">
+          <label>Visibility<select id="project-privacy"><option value="private">Private</option><option value="public">Signed-in users</option><option value="anyone">Anyone</option></select></label>
+          <label>Status<select id="project-status-select"><option value="draft">Draft</option><option value="active">Active</option><option value="archived">Archived</option></select></label>
+        </div>
+        <label>Applications<select id="project-applicationMethod"><option value="closed">Closed</option><option value="invite_only">Invitation only</option><option value="apply">Open to apply</option></select></label>
+        <p class="access-hint">Active projects marked Anyone are visible without signing in, including application questions. Private projects require an invitation to apply.</p>
+      </div>
       <p id="project-error" role="alert" class="notice"></p>
       <div class="actions">
         <button type="submit" class="primary" id="project-save">Save changes</button>
