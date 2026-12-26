@@ -329,3 +329,19 @@ test('account activity is owner-only, tracks assignments and cannot be forged or
   await assertFails(deleteDoc(links.docs[0].ref));
   await assertFails(api.get(id));
 });
+
+test('synopses are optional, single-line and editable only by admins', async () => {
+  const id = 'synopsis';
+  const synopsis = 'Find unrelated photographs.';
+  await admin.create({ ...projectData(id), synopsis });
+  assert.equal((await admin.get(id)).data().synopsis, synopsis);
+  for (const invalid of [null, 12, '  ', 'x'.repeat(181), 'a\nb']) {
+    await assertFails(admin.update(id, { synopsis: invalid }));
+  }
+  await assertFails(service(user('reader')).update(id, { synopsis: 'Changed.' }));
+  await admin.update(id, { synopsis: 'x'.repeat(180) });
+  await admin.update(id, { synopsis: '' });
+  assert.equal((await admin.get(id)).data().synopsis, '');
+  await admin.update(id, { synopsis: sdk.deleteField() });
+  assert.equal((await admin.get(id)).data().synopsis, undefined);
+});

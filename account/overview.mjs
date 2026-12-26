@@ -1,4 +1,4 @@
-import { projectEditor, scheduleLabel, audiences } from './project-details.mjs?v=6';
+import { projectEditor, scheduleLabel, audiences, projectCopy } from './project-details.mjs?v=8';
 
 // Drop results from an earlier screen or session, even if a read finishes after sign-out.
 export function overview(projects, review) {
@@ -17,7 +17,6 @@ export function overview(projects, review) {
     const summary = document.createElement('summary');
     const stage = document.createElement('small');
     const intake = document.createElement('p');
-    const description = document.createElement('p');
     const methods = { apply: 'Applications open', closed: 'Applications closed', invite_only: 'Invitation only' };
     summary.textContent = project.name;
     stage.textContent = project.status;
@@ -26,12 +25,17 @@ export function overview(projects, review) {
     const privacy = audiences[project.privacy];
     const method = project.status === 'active' ? project.applicationMethod : 'closed';
     intake.textContent = privacy + ' · ' + methods[method];
-    description.textContent = project.description;
     const schedule = document.createElement('p');
     schedule.className = 'schedule';
     schedule.textContent = scheduleLabel(project);
     details.append(summary, intake, schedule);
-    if (project.description) details.append(description);
+    if (project.synopsis) {
+      const synopsis = document.createElement('p');
+      synopsis.className = 'project-synopsis';
+      synopsis.textContent = project.synopsis;
+      details.append(synopsis);
+    }
+    if (project.description) details.append(projectCopy(project.description));
     const edit = document.createElement('button');
     edit.type = 'button';
     edit.className = 'text';
