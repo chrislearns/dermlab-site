@@ -62,13 +62,22 @@ service cloud.firestore {
           validTextAt(values, 2, maximum) && validTextAt(values, 3, maximum) &&
           validTextAt(values, 4, maximum) && validTextAt(values, 5, maximum);
       }
+      // A scheduled date is a calendar day, stored at midnight UTC.
+      function validSchedule(d) {
+        let start = d.get('startDate', null);
+        let end = d.get('endDate', null);
+        return start is timestamp && start == start.date() &&
+          (end == null || (end is timestamp && end == end.date() && end >= start));
+      }
       function validProject() {
         let d = request.resource.data;
         return projectId.matches('[a-z0-9][a-z0-9-]{0,79}') &&
           d.keys().hasOnly(['name', 'type', 'description', 'questions', 'privacy',
-            'applicationMethod', 'status', 'createdAt', 'updatedAt']) &&
+            'applicationMethod', 'status', 'createdAt', 'updatedAt', 'startDate', 'endDate']) &&
+          validSchedule(d) &&
           providedText(d.name, 120) && d.type is string && d.type.matches('[a-z][a-z0-9_-]{0,63}') &&
-          d.description is string && d.description.size() <= 4000 && textList(d.questions, 300) &&
+          d.description is string && d.description.size() <= 4000 &&
+          d.description.matches('(?s).*[^\\s].*') && textList(d.questions, 300) &&
           d.privacy in ['public', 'private'] && d.status in ['draft', 'active', 'archived'] &&
           d.applicationMethod in ['closed', 'apply', 'invite_only'] &&
           d.updatedAt == request.time;

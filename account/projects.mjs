@@ -12,9 +12,9 @@ export function projects(db, sdk) {
     return getDocsFromServer(query(ref, ...filters, ...(after ? [startAfter(after)] : []), limit(50)));
   }
   return {
-    create({ id, name, type, description = '', questions = [] }) {
+    create({ id, name, type = 'general', description, startDate = null, endDate = null, questions = [] }) {
       return setDoc(project(id), {
-        name, type, description, questions, privacy: 'private', status: 'draft',
+        name, type, description, startDate, endDate, questions, privacy: 'private', status: 'draft',
         applicationMethod: 'closed', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
     },

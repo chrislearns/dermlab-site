@@ -1,9 +1,14 @@
+import { projectEditor, scheduleLabel } from './project-details.mjs';
+
 // Drop results from an earlier screen or session, even if a read finishes after sign-out.
 export function overview(projects) {
   const panel = document.getElementById('project-panel');
   const list = document.getElementById('project-list');
   const status = document.getElementById('project-status');
   const more = document.getElementById('project-more');
+  const add = document.getElementById('project-new');
+  const editor = projectEditor(projects);
+  const created = new Set();
   let generation = 0;
   let cursor;
 
@@ -21,8 +26,23 @@ export function overview(projects) {
     const method = project.status === 'active' ? project.applicationMethod : 'closed';
     intake.textContent = privacy + ' · ' + methods[method];
     description.textContent = project.description;
-    details.append(summary, intake);
+    const schedule = document.createElement('p');
+    schedule.className = 'schedule';
+    schedule.textContent = scheduleLabel(project);
+    details.append(summary, intake, schedule);
     if (project.description) details.append(description);
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'text';
+    edit.textContent = 'Edit project';
+    edit.onclick = () => editor.open(project, updated => {
+      const next = row(updated);
+      next.open = true;
+      details.replaceWith(next);
+      next.querySelector('summary').focus();
+      status.textContent = 'Project saved.';
+    });
+    details.append(edit);
     return details;
   }
 
@@ -33,7 +53,9 @@ export function overview(projects) {
     try {
       const { docs } = await projects.list(cursor);
       if (active !== generation) return;
-      list.append(...docs.map(item => row(item.data())));
+      for (const item of docs) {
+        if (!created.has(item.id)) list.append(row({ ...item.data(), id: item.id }));
+      }
       cursor = docs.at(-1);
       status.textContent = list.childElementCount ? '' : 'No projects yet.';
       more.textContent = 'Load more projects';
@@ -46,11 +68,21 @@ export function overview(projects) {
     }
   }
 
+  add.onclick = () => editor.open(null, project => {
+    created.add(project.id);
+    const next = row(project);
+    next.open = true;
+    list.prepend(next);
+    next.querySelector('summary').focus();
+    status.textContent = 'Private draft created.';
+  });
   more.onclick = load;
   return function show(visible) {
     if (visible === !panel.hidden) return;
     generation++;
-    panel.hidden = !visible;
+    add.hidden = panel.hidden = !visible;
+    if (!visible) editor.close();
+    created.clear();
     cursor = undefined;
     list.replaceChildren();
     status.textContent = '';
