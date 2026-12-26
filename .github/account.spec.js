@@ -401,9 +401,9 @@ test('signed-in discovery searches beyond the first page and respects closed int
   expect((await readState(page)).reads.filter(path => path === 'projects')).toHaveLength(1);
   await search.fill('MEMBERS photography');
   await expect(page.locator('.project-link')).toHaveCount(1);
-  await page.getByRole('checkbox', { name: 'Open to apply' }).check();
+  await page.getByRole('combobox', { name: 'Filter projects' }).selectOption('open');
   await expect(page.locator('#home')).toContainText('No matching projects');
-  await page.getByRole('checkbox', { name: 'Open to apply' }).uncheck();
+  await page.getByRole('combobox', { name: 'Filter projects' }).selectOption('all');
   await page.locator('.project-link').click();
   await expect(page.locator('.application-box')).toHaveText('Applications closed');
   await expect(page.locator('.application-box button')).toHaveCount(0);
@@ -489,5 +489,34 @@ test('project cards separate activity and discovery with readable status and res
   await page.keyboard.press('Enter');
   await expect(page.locator('.project-about .chip')).toHaveText('Anyone');
   await expect(page.locator('.application-box')).toBeVisible();
+  await checkLayout(page);
+});
+
+test('project filter and sort work across pages and survive a project visit', async ({ page }) => {
+  const projects = Array.from({ length: 50 }, (_, i) => ({ ...webStudy, id: 'm-' + i, name: 'Study ' + i }));
+  projects.push({ ...signedStudy, name: 'Alpha', startDate: '2024-01-15' },
+    { ...webStudy, id: 'latest', name: 'Zenith', applicationMethod: 'invite_only', startDate: '2029-09-15' });
+  await signIn(page, { profile, projects });
+  const filter = page.getByRole('combobox', { name: 'Filter projects' });
+  const order = page.getByRole('combobox', { name: 'Sort projects' });
+  await expect(page.getByRole('checkbox', { name: 'Open to apply' })).toHaveCount(0);
+  await expect(page.locator('.project-link')).toHaveCount(10);
+  const first = page.locator('.project-link strong').first();
+  await order.selectOption('name');
+  await expect(first).toHaveText('Alpha');
+  await order.selectOption('newest');
+  await expect(first).toHaveText('Zenith');
+  await order.selectOption('oldest');
+  await expect(first).toHaveText('Alpha');
+  await filter.selectOption('invite');
+  await expect(first).toHaveText('Zenith');
+  await filter.selectOption('open');
+  await expect(first).toHaveText('Study 0');
+  await filter.selectOption('closed');
+  await expect(page.locator('.project-link')).toHaveCount(1);
+  await first.click();
+  await page.locator('#project-return').click();
+  await expect(filter).toHaveValue('closed');
+  await expect(order).toHaveValue('oldest');
   await checkLayout(page);
 });

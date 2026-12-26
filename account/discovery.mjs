@@ -84,6 +84,22 @@ async function activity(api, uid, current) {
   return results;
 }
 
+function menu(title, choices, selected) {
+  const label = el('label', title, 'browse-menu');
+  const select = el('select');
+  select.setAttribute('aria-label', title + ' projects');
+  for (const [value, text] of Object.entries(choices)) select.add(new Option(text, value));
+  if (selected) select.value = selected;
+  label.append(select);
+  return select;
+}
+
+function byStart(a, b, descending) {
+  if (!a.startDate || !b.startDate) return Number(!a.startDate) - Number(!b.startDate);
+  const time = p => p.startDate.toMillis?.() ?? new Date(p.startDate).getTime();
+  return descending ? time(b) - time(a) : time(a) - time(b);
+}
+
 function browse(host, mine, signedIn, searchState, api, current) {
   const memberships = new Set();
   const options = [];
@@ -99,11 +115,14 @@ function browse(host, mine, signedIn, searchState, api, current) {
   }
   const head = el('div', '', 'browse-heading');
   if (signedIn) head.append(el('h2', 'Explore projects'));
-  const only = el('input');
-  only.type = 'checkbox';
-  only.checked = searchState.open;
-  const filter = el('label', '', 'project-filter');
-  filter.append(only, 'Open to apply');
+  const filter = menu('Filter', {
+    all: 'All projects', open: 'Open to apply', invite: 'Invitation only', closed: 'Closed',
+  }, searchState.filter);
+  const sort = menu('Sort', {
+    suggested: 'Suggested', name: 'Alphabetical', newest: 'Start date ↓', oldest: 'Start date ↑',
+  }, searchState.sort);
+  sort.querySelector('[value=newest]').setAttribute('aria-label', 'Start date, newest first');
+  sort.querySelector('[value=oldest]').setAttribute('aria-label', 'Start date, oldest first');
   const label = el('label', '', 'project-search');
   label.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
   const search = el('input');
@@ -149,27 +168,39 @@ function browse(host, mine, signedIn, searchState, api, current) {
     const words = search.value.trim().toLowerCase().split(/\s+/);
     const hits = options.filter(p => {
       const text = [p.name, p.description, p.type].join(' ').toLowerCase();
-      return (!only.checked || eligible(p)) && words.every(word => text.includes(word));
+      const matches = filter.value === 'all' || (filter.value === 'open' && eligible(p)) ||
+        (filter.value === 'closed' && p.applicationMethod === 'closed') ||
+        (filter.value === 'invite' && p.applicationMethod === 'invite_only');
+      return matches && words.every(word => text.includes(word));
     });
-    hits.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    hits.sort((a, b) => {
+      const alphabetical = a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true });
+      if (sort.value === 'name') return alphabetical;
+      if (sort.value === 'oldest' || sort.value === 'newest') {
+        return byStart(a, b, sort.value === 'newest') || alphabetical;
+      }
+      return rank(a) - rank(b) || alphabetical;
+    });
     results.replaceChildren(...hits.slice(0, count).map(row));
     more.hidden = hits.length <= count && complete;
-    if (!complete && hits.length < count && !failed) load();
+    // Explicit ordering must include matches past the first Firestore page.
+    if (!complete && (hits.length < count || sort.value !== 'suggested') && !failed) load();
     more.hidden = more.hidden || loading || failed;
     retry.hidden = !failed;
     note.textContent = failed ? 'Could not load projects.' : loading ? 'Finding projects…' : hits.length ? '' :
       search.value.trim() ? 'No matching projects. Try another search.' :
-      only.checked ? 'No projects are accepting applications right now.' :
+      filter.value !== 'all' ? 'No projects match this filter.' :
       signedIn ? 'No other projects to explore right now.' : 'No public projects are listed right now.';
   }
-  search.oninput = only.onchange = () => {
+  search.oninput = filter.onchange = sort.onchange = () => {
     searchState.query = search.value;
-    searchState.open = only.checked;
+    searchState.filter = filter.value;
+    searchState.sort = sort.value;
     count = 10;
     paint();
   };
   const tools = el('div', '', 'search-tools');
-  tools.append(label, filter);
+  tools.append(label, filter.parentElement, sort.parentElement);
   if (signedIn) host.append(head);
   host.append(tools, results, note, retry, more);
   if (!signedIn) host.append(link('Sign in to see more projects', '#signin'));
