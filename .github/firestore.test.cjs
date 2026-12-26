@@ -106,6 +106,11 @@ test('discovery requires verified identity, active public filters and bounded pa
     await assertFails(service(db).update('listed', { privacy: 'private' }));
   }
   const db = user('reader');
+  assert.equal((await getDoc(doc(user('admin'), 'projectAdmins', 'admin'))).exists(), true);
+  assert.equal((await getDoc(doc(db, 'projectAdmins', 'reader'))).exists(), false);
+  await assertFails(getDoc(doc(db, 'projectAdmins', 'admin')));
+  await assertFails(service(db).list());
+  assert.ok((await admin.list()).docs.some(d => d.id === 'hidden'));
   const result = await service(db).discover();
   assert.equal(result.docs.some(d => d.id === 'listed'), true);
   assert.equal(result.docs.some(d => d.id === 'hidden'), false);

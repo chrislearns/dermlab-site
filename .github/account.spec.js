@@ -185,3 +185,96 @@ test('changing email requires verification and refreshing the identity', async (
   await expect(page.locator('#email')).toHaveValue('new@example.test');
   expect((await readState(page)).refreshed).toBe(true);
 });
+
+const draft = { name: 'Sample study', status: 'draft', privacy: 'private', applicationMethod: 'closed',
+  description: 'Review paired images and text.' };
+
+test('only confirmed admins can switch views, including when navigating by URL', async ({ page }) => {
+  await signIn(page, { profile });
+  await expect(page.locator('#heading')).toHaveText('More coming soon');
+  expect((await readState(page)).rolePath).toBe('projectAdmins/sample');
+  await page.evaluate(() => { window.location.hash = 'admin'; });
+  await expect(page.locator('#views')).toBeHidden();
+  await expect(page.locator('#project-panel')).toBeHidden();
+  await page.evaluate(() => { window.location.hash = 'edit'; });
+  await expect(page.locator('#profile')).toBeVisible();
+  for (const state of [{ admin: true, cached: true }, { cached: false, pending: true },
+    { pending: false, roleError: true }]) {
+    await update(page, state);
+    await page.evaluate(() => window.refreshRole());
+    await expect(page.locator('#views')).toBeHidden();
+    await expect(page.locator('#role-note')).toBeHidden();
+  }
+  expect((await readState(page)).reads).toEqual(['profiles/sample']);
+});
+
+test('admins switch home and profile in place with a shared draft and one profile write', async ({ page }) => {
+  await signIn(page, { profile, admin: true, projects: [draft] });
+  await expect(page.locator('#personal-view')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#project-panel')).toBeHidden();
+  await page.locator('#admin-view').click();
+  await expect(page.locator('#heading')).toHaveText('Project overview');
+  await page.locator('#project-list summary').click();
+  await expect(page.getByText('Private · Applications closed')).toBeVisible();
+  await checkLayout(page);
+  await page.getByRole('link', { name: 'Profile', exact: true }).click();
+  await expect(page.locator('#heading')).toHaveText('Admin profile');
+  await expect(page.locator('#role-note')).toContainText('Project administrator');
+  await expect(page.locator('#project-list')).toBeEmpty();
+  await checkLayout(page);
+  await page.locator('#institution').fill('New institution');
+  await page.locator('#personal-view').click();
+  await expect(page.locator('#heading')).toHaveText('Edit profile');
+  await expect(page.locator('#role-note')).toBeHidden();
+  await expect(page.locator('#institution')).toHaveValue('New institution');
+  await page.locator('#admin-view').click();
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#heading')).toHaveText('Project overview');
+  await expect(page.locator('#project-list summary')).toBeVisible();
+  await page.locator('#personal-view').click();
+  await openEditor(page);
+  await expect(page.locator('#institution')).toHaveValue('New institution');
+  expect((await readState(page)).writes).toEqual([{ path: 'profiles/sample',
+    data: { ...profile, institution: 'New institution', updatedAt: 'server-time' } }]);
+});
+
+test('losing the admin role or signing out clears project data and ignores stale reads', async ({ page }) => {
+  await signIn(page, { profile, admin: true, projects: [draft], delay: true });
+  await page.locator('#admin-view').click();
+  await page.waitForFunction(() => !!window.finishRead);
+  await update(page, { admin: false });
+  await page.evaluate(() => { window.refreshRole(); window.finishRead(); });
+  await expect(page.locator('#views')).toBeHidden();
+  await expect(page.locator('#heading')).toHaveText('More coming soon');
+  await expect(page.locator('#project-list')).toBeEmpty();
+  await update(page, { admin: true, delay: false });
+  await page.evaluate(() => window.refreshRole());
+  await page.locator('#admin-view').click();
+  await expect(page.locator('#project-list summary')).toBeVisible();
+  await page.locator('#sign-out').click();
+  await expect(page.locator('#sign-in')).toBeVisible();
+  await expect(page.locator('#views')).toBeHidden();
+  await expect(page.locator('#project-list')).toBeEmpty();
+  expect(await page.evaluate(() => typeof window.refreshRole)).toBe('undefined');
+});
+
+test('admin project list handles retry, pagination, plain text and empty results', async ({ page }) => {
+  const projects = Array.from({ length: 51 }, (_, index) => ({ ...draft, name: '<b>Study</b> ' + index }));
+  await signIn(page, { profile, admin: true, projectError: true, projects });
+  await page.locator('#admin-view').click();
+  await expect(page.locator('#project-status')).toContainText('Could not load');
+  await update(page, { projectError: false });
+  await page.locator('#project-more').click();
+  const rows = page.locator('#project-list summary');
+  await expect(rows).toHaveCount(50);
+  await expect(rows.first()).toContainText('<b>Study</b> 0');
+  await expect(page.locator('#project-list b')).toHaveCount(0);
+  await page.locator('#project-more').click();
+  await expect(rows).toHaveCount(51);
+  await expect(rows.last()).toContainText('<b>Study</b> 50');
+  await expect(page.locator('#project-more')).toBeHidden();
+  await page.locator('#personal-view').click();
+  await update(page, { projects: [] });
+  await page.locator('#admin-view').click();
+  await expect(page.locator('#project-status')).toHaveText('No projects yet.');
+});

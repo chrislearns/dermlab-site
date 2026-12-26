@@ -122,3 +122,23 @@ h1 em:empty:after{content:none}
 #auth-options .primary{max-width:100%}
 #email-dialog{max-height:90svh;overflow:auto}
 @media(max-width:360px){.google{padding:0 14px;gap:8px}.actions{gap:12px}.primary{font-size:14px}}
+
+#views{display:inline-flex;padding:4px;gap:2px;margin:0 0 32px;border-radius:32px;background:#141313d9;border:1px solid var(--rule)}
+#views button{padding:0 17px;min-height:40px;border-radius:24px;color:var(--muted);font-size:14px;gap:8px;font-weight:550}
+#views svg{width:16px;height:16px}
+#views button:hover{color:white}
+#views button[aria-pressed=true]{background:var(--ink);color:#101010}
+#views #admin-view[aria-pressed=true]{background:var(--accent);color:#160c09}
+#project-panel{margin-top:32px;border-top:1px solid var(--rule)}
+#project-list details{padding:18px 0;border-bottom:1px solid var(--rule)}
+#project-list summary{cursor:pointer;display:flex;align-items:center;gap:12px;font-size:19px;letter-spacing:-.025em;overflow-wrap:anywhere}
+#project-list summary::-webkit-details-marker{display:none}
+#project-list summary:after{content:"+";font-size:25px;color:var(--accent);line-height:1}
+#project-list details[open] summary:after{content:"−"}
+#project-list small{margin-left:auto;text-transform:uppercase;color:#ffc0a9;font:11px monospace;letter-spacing:.08em}
+#project-list p,#role-note,#project-status{font-size:15px;color:var(--muted);margin-top:12px;overflow-wrap:anywhere}
+#project-list p{white-space:pre-wrap}
+#project-more{margin-top:18px}
+[data-screen="admin"] h1 em{display:block}
+@media(max-width:760px),(max-height:780px){#views{margin-bottom:22px}#views button{padding:0 13px}}
+#project-status:empty{display:none}

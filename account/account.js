@@ -1,6 +1,8 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { doc, getDocFromServer, getFirestore, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+import { projects } from './projects.mjs?v=3';
+import { overview } from './overview.mjs';
+import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
 const fields = ['firstName', 'lastName', 'institution'];
@@ -18,7 +20,12 @@ async function initialize() {
   }
   const app = initializeApp(config);
   const auth = getAuth(app);
+  const { doc, getDocFromServer, getFirestore, serverTimestamp, setDoc, onSnapshot } = firestore;
   const database = getFirestore(app);
+  const showProjects = overview(projects(database, firestore));
+  let stopRole;
+  let isAdmin = false;
+  let adminView = false;
   const profileRef = user => doc(database, 'profiles', user.uid);
   let savedProfile = null;
   let loading = true;
@@ -28,14 +35,37 @@ async function initialize() {
   const signOutButton = get('sign-out');
   const save = get('save-profile');
 
+  function watchRole(user, active) {
+    function roleChanged(granted) {
+      if (active !== revision || auth.currentUser?.uid !== user.uid || isAdmin === granted) return;
+      isAdmin = granted;
+      if (!granted) adminView = false;
+      render();
+    }
+    // A cached role must never reveal the admin UI on a shared device.
+    stopRole = onSnapshot(doc(database, 'projectAdmins', user.uid), { includeMetadataChanges: true },
+      snapshot => roleChanged(!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites && snapshot.exists()),
+      () => roleChanged(false));
+  }
+
+  function switchView(useAdmin) {
+    if (!savedProfile || !isAdmin || adminView === useAdmin) return;
+    adminView = useAdmin;
+    render();
+  }
+  get('personal-view').onclick = () => switchView(false);
+  get('admin-view').onclick = () => switchView(true);
+
   function render() {
     const user = auth.currentUser;
     const signup = !user && location.hash === '#signup';
     const home = !!savedProfile && location.hash !== '#edit';
     const editing = !!savedProfile && !home;
     const enrolling = !!user && !loading && !savedProfile && user.emailVerified && !!user.email && get('retry').hidden;
+    const adminHome = home && adminView;
+    const wasEditing = document.body.dataset.screen === 'edit';
     const screen = loading ? 'loading' : !user ? (signup ? 'signup' : 'signin') :
-      home ? 'home' : editing ? 'edit' : enrolling ? 'complete' : 'problem';
+      adminHome ? 'admin' : home ? 'home' : editing ? 'edit' : enrolling ? 'complete' : 'problem';
     document.body.dataset.screen = screen;
     const titles = {
       loading: ['DermLab', ''],
@@ -43,17 +73,23 @@ async function initialize() {
       signup: ['Join', 'DermLab.'],
       complete: ['Join', 'DermLab.'],
       home: ['More', 'coming soon.'],
-      edit: ['Edit', 'profile.'],
+      admin: ['Project', 'overview.'],
+      edit: [adminView ? 'Admin' : 'Edit', 'profile.'],
       problem: ['Your', 'account.'],
     };
     const [title, accent] = titles[screen];
     get('title').textContent = title;
     get('accent').textContent = accent.replace(/\.$/, '');
-    get('context').textContent = home ? 'Welcome, ' + savedProfile.firstName :
+    get('context').textContent = adminView ? 'Project administration' : home ? 'Welcome, ' + savedProfile.firstName :
       editing ? 'Account settings' : enrolling ? 'Create account' : 'Dermatology Research Lab';
     document.querySelector('.shell').classList.toggle('details', editing || enrolling);
     const current = home ? '#home' : editing ? '#edit' : signup ? '#signup' : '#signin';
     get('tabs').hidden = loading || (!!user && !savedProfile);
+    get('views').hidden = !savedProfile || !isAdmin;
+    get('admin-view').setAttribute('aria-pressed', String(adminView));
+    get('personal-view').setAttribute('aria-pressed', String(!adminView));
+    get('tabs').querySelector('[href="#home"]').textContent = isAdmin ? 'Home' : 'Account';
+    get('tabs').querySelector('[href="#edit"]').textContent = isAdmin ? 'Profile' : 'Edit profile';
     for (const link of get('tabs').children) {
       link.hidden = ['#home', '#edit'].includes(link.hash) !== !!savedProfile;
       if (link.hash === current) link.setAttribute('aria-current', 'page');
@@ -61,13 +97,15 @@ async function initialize() {
     }
     const photo = signup || enrolling ? 1 : savedProfile ? 2 : 0;
     document.querySelectorAll('.art img').forEach((image, i) => image.classList.toggle('on', i === photo));
-    document.title = (home ? 'Account' : (title + ' ' + accent).trim().replace(/\.$/, '')) + ' · DermLab';
+    document.title = (home && !adminHome ? 'Account' : (title + ' ' + accent).trim().replace(/\.$/, '')) + ' · DermLab';
     signOutButton.hidden = !user;
     get('auth-options').hidden = loading || !!user;
     signIn.hidden = loading || !!user;
     get('new-member').hidden = signup;
     get('returning').hidden = !signup;
-    get('home').hidden = !home;
+    get('home').hidden = !home || adminView;
+    showProjects(adminHome);
+    get('role-note').hidden = !editing || !adminView;
     profile.hidden = !(editing || enrolling);
     get('change').hidden = !editing;
     get('back').hidden = !editing;
@@ -76,7 +114,7 @@ async function initialize() {
       signup ? 'Use Google to create your DermLab account.' :
       enrolling ? 'Add your name and institution to finish signing up.' : '';
     if (!editing && dialog.open) dialog.close();
-    if (editing) {
+    if (editing && !wasEditing) {
       for (const name of fields) get(name).value = savedProfile[name] || '';
     }
     refreshForm();
@@ -124,6 +162,10 @@ async function initialize() {
 
   onAuthStateChanged(auth, async user => {
     const active = ++revision;
+    stopRole?.();
+    stopRole = undefined;
+    isAdmin = false;
+    adminView = false;
     savedProfile = null;
     profile.reset();
     emailForm.reset();
@@ -147,6 +189,7 @@ async function initialize() {
       const saved = await getDocFromServer(profileRef(user));
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
       savedProfile = saved.exists() ? saved.data() : null;
+      watchRole(user, active);
       get('email').value = user.email;
       loading = false;
       message.textContent = '';

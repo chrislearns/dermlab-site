@@ -22,6 +22,7 @@ export function projects(db, sdk) {
       return updateDoc(project(id), { ...changes, updatedAt: serverTimestamp() });
     },
     get: id => getDocFromServer(project(id)),
+    list: after => page(collection(db, 'projects'), [], after),
     discover: after => page(collection(db, 'projects'),
       [where('privacy', '==', 'public'), where('status', '==', 'active')], after),
     assignReviewer: (id, uid) => setDoc(child(id, 'reviewers', uid), { createdAt: serverTimestamp() }),
