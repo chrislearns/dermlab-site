@@ -1,7 +1,7 @@
 import { projectEditor, scheduleLabel, audiences } from './project-details.mjs?v=6';
 
 // Drop results from an earlier screen or session, even if a read finishes after sign-out.
-export function overview(projects) {
+export function overview(projects, review) {
   const panel = document.getElementById('project-panel');
   const list = document.getElementById('project-list');
   const status = document.getElementById('project-status');
@@ -45,7 +45,12 @@ export function overview(projects) {
     });
     const actions = document.createElement('div');
     actions.className = 'card-actions';
-    actions.append(edit);
+    const reviewButton = document.createElement('button');
+    reviewButton.type = 'button';
+    reviewButton.className = 'text';
+    reviewButton.textContent = 'Review applications';
+    reviewButton.onclick = () => review(project);
+    actions.append(reviewButton, edit);
     details.append(actions);
     if (project.status === 'active') {
       const page = document.createElement('a');

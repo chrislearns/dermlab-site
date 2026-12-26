@@ -66,6 +66,15 @@ export async function reload(user) {
 }
 
 export function onSnapshot(path, options, change, fail) {
+  if (path.startsWith('projects/')) {
+    const refresh = () => change({
+      metadata: { fromCache: false, hasPendingWrites: false },
+      exists: () => Boolean(state.records?.[path]),
+    });
+    window.refreshAssignment = refresh;
+    queueMicrotask(refresh);
+    return () => { delete window.refreshAssignment; };
+  }
   state.rolePath = path;
   if (options.includeMetadataChanges !== true) throw new Error('Expected server metadata');
   const refresh = () => {
@@ -100,7 +109,15 @@ export async function getDocsFromServer({ name, first, count, privacy, status })
   state.reads.push(name);
   if (count !== 50) throw new Error('Unbounded read');
   let rows;
-  if (name.startsWith('profiles/sample/')) {
+  if (name.includes('/applications')) {
+    const project = name.split('/')[1];
+    if (!canReview(project) || state.reviewError) throw new Error('Access denied');
+    rows = Object.entries(state.records || {}).filter(([key, item]) =>
+      key.startsWith(name + '/') && !key.slice(name.length + 1).includes('/') &&
+      (!status || status.includes(item.status)))
+      .map(([key, item]) => ({ id: key.split('/').at(-1), ...item }));
+    if (state.delayReview) await new Promise(done => { window.finishReview = done; });
+  } else if (name.startsWith('profiles/sample/')) {
     rows = Object.entries(state.records ?? {}).filter(([key]) => key.startsWith(name + '/'))
       .map(([key, value]) => ({ id: key.split('/').at(-1), ...value }));
   } else if (name === 'projects' && privacy && status) {
@@ -114,7 +131,21 @@ export async function getDocsFromServer({ name, first, count, privacy, status })
   return { docs: rows.slice(first, first + count).map((data, i) => ({ id: data.id ?? 'study-' + (first + i), index: first + i, data: () => data })) };
 }
 
+function canReview(id) {
+  return state.signedIn && (state.admin || state.records?.['projects/' + id + '/reviewers/sample']);
+}
+
 export async function updateDoc(path, changes) {
+  const [, id, group, uid] = path.split('/');
+  if (group === 'applications') {
+    const record = state.records[path];
+    if (!canReview(id) || state.writeFails || uid === 'sample' || changes.decidedBy !== 'sample' ||
+        record.status !== 'pending' || changes.attempt !== record.attempt ||
+        !state.projects.some(p => p.id === id && p.status === 'active')) throw new Error('Invalid decision');
+    state.writes.push({ path, data: changes });
+    Object.assign(record, changes);
+    return;
+  }
   if (!state.admin || state.writeFails) throw new Error('Write failed');
   const row = state.projects.find((data, i) => path === 'projects/' + (data.id ?? 'study-' + i));
   if (!row) throw new Error('Missing project');

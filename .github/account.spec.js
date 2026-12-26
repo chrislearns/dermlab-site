@@ -477,7 +477,7 @@ test('project cards separate activity and discovery with readable status and res
   await expect(grids.first().locator('.chip')).toHaveText('Pending review');
   const cards = grids.last().locator('.project-link');
   await expect(cards).toHaveCount(2);
-  await expect(cards.first().locator('.chip')).toHaveText('Open to apply');
+  await expect(cards.first().locator('.chip')).toHaveText('Applications open');
   await expect(cards.last().locator('.chip')).toHaveText('Applications closed');
   await expect(cards.first().locator('.card-date')).toContainText('Dec 26, 2026');
   await checkLayout(page);
@@ -519,4 +519,120 @@ test('project filter and sort work across pages and survive a project visit', as
   await expect(filter).toHaveValue('closed');
   await expect(order).toHaveValue('oldest');
   await checkLayout(page);
+});
+
+const applicant = {
+  firstName: 'Sam', lastName: 'Patel', institution: 'Example Clinic', email: 'sam@example.test',
+  status: 'pending', attempt: 1, questions: ['Why this project?'], answers: ['I like <b>imaging</b>.'],
+};
+const reviewButton = page => page.getByRole('button', { name: 'Review applications' });
+const reviewDialog = page => page.locator('#review-dialog');
+const choose = (page, name) => reviewDialog(page).getByRole('button', { name, exact: true }).click();
+
+async function adminQueue(page, records, options = {}) {
+  await signIn(page, { profile, admin: true, projects: [signedStudy], records, ...options });
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await reviewButton(page).click();
+}
+
+test('admins can confirm an exact attempt, inspect history and finish closed intake', async ({ page }) => {
+  const path = 'projects/signed/applications/sam';
+  await adminQueue(page, {
+    [path]: { ...applicant, attempt: 2 },
+    [path + '/history/1']: { ...applicant, status: 'rejected', answers: ['Earlier answer'] },
+  });
+  const dialog = reviewDialog(page);
+  await expect(dialog).toContainText(signedStudy.name);
+  await dialog.locator('summary').click();
+  await expect(dialog).toContainText('sam@example.test');
+  await expect(dialog).toContainText('I like <b>imaging</b>.');
+  await expect(dialog.locator('b')).toHaveCount(0);
+  await choose(page, 'Earlier attempts');
+  await dialog.getByText('Attempt 1 · Rejected').click();
+  await expect(dialog.getByText('Earlier answer')).toBeVisible();
+  await choose(page, 'Reject');
+  await choose(page, 'Cancel');
+  expect((await readState(page)).writes).toEqual([]);
+  await choose(page, 'Accept');
+  await expect(dialog).toContainText('Accept Sam Patel for Members study?');
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await choose(page, 'Confirm acceptance');
+  await expect(dialog).toContainText('Sam Patel was accepted.');
+  expect((await readState(page)).writes).toEqual([{ path, data: {
+    status: 'accepted', attempt: 2, decidedBy: 'sample', decidedAt: 'server-time',
+  } }]);
+  await choose(page, 'Accepted');
+  await dialog.locator('summary').click();
+  await expect(dialog.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0);
+  await choose(page, 'Close');
+  await expect(dialog).toBeEmpty();
+});
+
+test('assigned reviewers see only their queue and lose the open view on removal', async ({ page }) => {
+  const path = 'projects/restricted/applications/sam';
+  await signIn(page, { profile, projects: [privateStudy, webStudy], records: {
+    'profiles/sample/projectReviews/restricted': {}, 'projects/restricted/reviewers/sample': {},
+    [path]: applicant, 'projects/web/applications/other': { ...applicant, firstName: 'Hidden' },
+  } });
+  await page.locator('a[href="#project/web"]').click();
+  await expect(page.locator('#heading')).toHaveText(webStudy.name);
+  await expect(reviewButton(page)).toHaveCount(0);
+  await page.locator('#project-return').click();
+  await page.locator('a[href="#project/restricted"]').click();
+  await reviewButton(page).click();
+  const dialog = reviewDialog(page);
+  await dialog.locator('summary').click();
+  await expect(dialog).not.toContainText('Hidden');
+  await choose(page, 'Reject');
+  await choose(page, 'Confirm rejection');
+  await expect(dialog).toContainText('Sam Patel was rejected.');
+  expect((await readState(page)).writes[0]).toMatchObject({ path, data: { status: 'rejected', attempt: 1 } });
+  await choose(page, 'Rejected');
+  await expect(dialog).toContainText('Sam Patel');
+  await page.evaluate(() => {
+    delete window.fakeFirebase.records['projects/restricted/reviewers/sample'];
+    window.refreshAssignment();
+  });
+  await expect(dialog).toBeHidden();
+  await expect(dialog).toBeEmpty();
+  expect((await readState(page)).reads).not.toContain('projects/web/applications');
+});
+
+test('review pages protect self-review and refuse stale decisions', async ({ page }) => {
+  const records = { 'projects/signed/applications/sample': { ...applicant, ...profile } };
+  for (let i = 1; i <= 50; i++) records['projects/signed/applications/' + i] = { ...applicant, lastName: 'Person' + i };
+  await adminQueue(page, records);
+  const dialog = reviewDialog(page);
+  await expect(dialog.locator('summary')).toHaveCount(50);
+  await choose(page, 'Load more applications');
+  await expect(dialog.locator('summary')).toHaveCount(51);
+  await dialog.locator('summary').first().click();
+  await expect(dialog.getByText('Another reviewer must decide your application.')).toBeVisible();
+  await dialog.locator('summary').nth(1).click();
+  await choose(page, 'Accept');
+  await page.evaluate(() => { window.fakeFirebase.records['projects/signed/applications/1'].attempt++; });
+  await choose(page, 'Confirm acceptance');
+  await expect(dialog.getByRole('alert')).toContainText('Decision not saved');
+  expect((await readState(page)).writes).toEqual([]);
+  await choose(page, 'Refresh');
+  await dialog.locator('summary').nth(1).click();
+  await expect(dialog.getByText('Attempt 2', { exact: true })).toBeVisible();
+});
+
+test('admin revocation discards in-flight reads, even after a retry', async ({ page }) => {
+  await adminQueue(page, { 'projects/signed/applications/sam': applicant }, { reviewError: true });
+  const dialog = reviewDialog(page);
+  await expect(dialog).toContainText('Could not load applications');
+  await update(page, { reviewError: false, delayReview: true });
+  await choose(page, 'Refresh');
+  await page.waitForFunction(() => Boolean(window.finishReview));
+  await page.evaluate(() => {
+    window.fakeFirebase.admin = false;
+    window.refreshRole();
+    window.finishReview();
+  });
+  await expect(dialog).toBeHidden();
+  await expect(dialog).toBeEmpty();
+  await expect(reviewButton(page)).toHaveCount(0);
 });

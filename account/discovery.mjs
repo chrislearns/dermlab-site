@@ -24,7 +24,7 @@ function eligible(p) {
 }
 function intake(p) {
   return p.applicationMethod === 'closed' ? 'Applications closed' :
-    eligible(p) ? 'Open to apply' : 'Invitation only';
+    eligible(p) ? 'Applications open' : 'Invitation only';
 }
 function row(p) {
   const item = p.unavailable ? el('div', '', 'project-link') : link('', '#project/' + p.id, 'project-link');
@@ -32,7 +32,7 @@ function row(p) {
   const top = el('div', '', 'card-top');
   const labels = badges.length ? badges : [intake(p)];
   for (const label of labels) {
-    const tone = ['Open to apply', 'Member'].includes(label) ? 'positive' :
+    const tone = ['Applications open', 'Member'].includes(label) ? 'positive' :
       ['Pending review', 'Invited', 'Reviewer'].includes(label) ? 'accent' : 'neutral';
     top.append(el('span', label, 'chip ' + tone));
   }
@@ -261,7 +261,7 @@ function application(box, p, account, api, current) {
   };
 }
 
-async function landing(api, id, account, host, current, title, signIn) {
+async function landing(api, id, account, host, current, title, signIn, openReview) {
   const uid = account?.user.uid;
   const [snapshot, submission, invitation, review] = await Promise.all([
     api.get(id), uid && api.getApplication(id, uid), uid && api.invited(id, uid), uid && api.reviewing(id, uid),
@@ -275,7 +275,9 @@ async function landing(api, id, account, host, current, title, signIn) {
   title(p.name);
   const box = el('div', '', 'application-box');
   box.append(el('h2', outcomes[p.outcome] || (p.reviewer ? 'Reviewer' : intake(p))));
-  if (eligible(p)) {
+  if (p.reviewer) {
+    box.append(button('Review applications', () => openReview(p)));
+  } else if (eligible(p)) {
     box.append(el('p', 'Applications are reviewed by the project team.'));
     box.append(account ? button(p.outcome ? 'Apply again' : 'Apply to join', () => application(box, p, account, api, current))
       : button('Sign in to apply', signIn));
@@ -288,7 +290,7 @@ async function landing(api, id, account, host, current, title, signIn) {
 }
 
 // Account changes invalidate all outstanding reads and application callbacks.
-export function discovery(api, signIn) {
+export function discovery(api, signIn, openReview) {
   const host = document.getElementById('home');
   let key, generation = 0, pageTitle, searchState = {};
   function title(name) {
@@ -311,7 +313,7 @@ export function discovery(api, signIn) {
     if (host.hidden) { searchState = {}; return; }
     host.append(el('p', id ? 'Loading project…' : 'Loading projects…'));
     try {
-      if (id) return await landing(api, id, account, host, current, title, signIn);
+      if (id) return await landing(api, id, account, host, current, title, signIn, openReview);
       const mine = account ? await activity(api, account.user.uid, current) : [];
       if (!current()) return;
       host.replaceChildren();

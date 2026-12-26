@@ -1,0 +1,210 @@
+const states = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', revoked: 'Revoked' };
+
+function node(tag, text = '', style = '') {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  element.className = style;
+  return element;
+}
+
+function action(label, run, style = 'text') {
+  const button = node('button', label, style);
+  button.type = 'button';
+  button.onclick = run;
+  return button;
+}
+
+function date(timestamp) {
+  return timestamp?.toDate?.().toLocaleDateString('en-US', { dateStyle: 'medium' });
+}
+
+function submission(data) {
+  const copy = node('div', '', 'review-copy');
+  const submitted = date(data.submittedAt);
+  const decided = date(data.decidedAt);
+  const revoked = date(data.revokedAt);
+  copy.append(node('strong', data.email), node('p', [
+    'Attempt ' + data.attempt, submitted && 'Submitted ' + submitted,
+    decided && 'Decision on ' + decided, revoked && 'Revoked on ' + revoked,
+  ].filter(Boolean).join(' · ')));
+  data.questions.forEach((question, i) => {
+    copy.append(node('strong', question), node('p', data.answers[i] || 'No answer provided.'));
+  });
+  return copy;
+}
+
+export function applicationReview(api) {
+  const dialog = node('dialog');
+  dialog.id = 'review-dialog';
+  dialog.setAttribute('aria-labelledby', 'review-title review-project');
+  document.body.append(dialog);
+  let generation = 0;
+  let unsubscribe;
+  function close() {
+    generation++;
+    unsubscribe?.();
+    unsubscribe = undefined;
+    if (dialog.open) dialog.close();
+    dialog.replaceChildren();
+  }
+  dialog.oncancel = event => { event.preventDefault(); close(); };
+
+  function open(project, user, watchAssignment) {
+    close();
+    const session = generation;
+    const title = node('h2', 'Applications');
+    title.id = 'review-title';
+    const name = node('span', project.name, 'eyebrow');
+    name.id = 'review-project';
+    const head = node('div', '', 'review-tools');
+    head.append(name, action('Close', close, 'text review-close'));
+    const filters = node('div', '', 'review-tools');
+    filters.setAttribute('role', 'group');
+    filters.setAttribute('aria-label', 'Application status');
+    const notice = node('p');
+    notice.setAttribute('role', 'status');
+    const list = node('div');
+    const more = action('Load more applications', () => load(cursor), 'text review-more');
+    const refresh = action('Refresh', () => load(), 'text review-more');
+    const footer = node('div', '', 'review-tools');
+    footer.append(refresh, more);
+    let cursor;
+    let status = 'pending';
+    let version = 0;
+    let saving = false;
+    let loading = false;
+    for (const [key, label] of Object.entries(states)) {
+      const filter = action(label, () => {
+        status = key;
+        load();
+      }, '');
+      filter.value = key;
+      filters.append(filter);
+    }
+
+    function card(doc, current) {
+      const data = doc.data();
+      const person = data.firstName + ' ' + data.lastName;
+      const row = node('details');
+      const summary = node('summary');
+      const identity = node('span', person);
+      identity.append(node('small', data.institution));
+      summary.append(identity);
+      row.append(summary, submission(data));
+      if (data.attempt > 1) {
+        const history = node('div');
+        let after;
+        const previous = action('Earlier attempts', async () => {
+          previous.disabled = true;
+          try {
+            const { docs } = await api.history(project.id, doc.id, after);
+            if (!current()) return;
+            for (const old of docs) {
+              const record = old.data();
+              const earlier = node('details');
+              earlier.append(node('summary', 'Attempt ' + record.attempt + ' · Rejected'),
+                node('small', record.firstName + ' ' + record.lastName + ' · ' + record.institution),
+                submission(record));
+              history.append(earlier);
+            }
+            after = docs.at(-1);
+            previous.hidden = docs.length < 50;
+            previous.textContent = 'More attempts';
+          } catch {
+            previous.textContent = 'Retry earlier attempts';
+          } finally {
+            previous.disabled = false;
+          }
+        });
+        row.append(history, previous);
+      }
+      if (data.status !== 'pending') return row;
+      if (doc.id === user.uid || project.status !== 'active') {
+        row.append(node('p', doc.id === user.uid ? 'Another reviewer must decide your application.' :
+          'Decisions are available only for active projects.'));
+        return row;
+      }
+
+      const controls = node('div', '', 'card-actions');
+      const warning = node('p');
+      warning.setAttribute('role', 'alert');
+      row.append(controls, warning);
+      function options() {
+        controls.replaceChildren(action('Accept', () => confirm('accepted'), 'primary'),
+          action('Reject', () => confirm('rejected')));
+      }
+      function confirm(outcome) {
+        if (saving || !current()) return;
+        const accept = outcome === 'accepted';
+        const question = node('strong', (accept ? 'Accept ' : 'Reject ') + person + ' for ' + project.name + '?');
+        const consequence = node('small', accept ? 'This grants project membership only.' :
+          'They may apply again if eligible.');
+        const prompt = node('div');
+        prompt.append(question, consequence);
+        const cancel = action('Cancel', () => { options(); controls.firstChild.focus(); });
+        const commit = action(accept ? 'Confirm acceptance' : 'Confirm rejection', async () => {
+          if (saving || loading || !current() || !row.isConnected) return;
+          saving = true;
+          const buttons = dialog.querySelectorAll('button:enabled:not(.review-close)');
+          for (const button of buttons) button.disabled = true;
+          warning.textContent = 'Saving…';
+          try {
+            await api.decide(project.id, doc.id, user, outcome, data.attempt);
+            if (!current()) return;
+            row.remove();
+            notice.textContent = person + ' was ' + outcome + '.' +
+              (!list.childElementCount && more.hidden ? ' No pending applications.' : '');
+            notice.tabIndex = -1;
+            notice.focus();
+          } catch {
+            if (!current()) return;
+            controls.remove();
+            warning.textContent = 'Decision not saved. Refresh to check the latest application and your access.';
+          } finally {
+            saving = false;
+            for (const button of buttons) button.disabled = false;
+          }
+        }, 'primary');
+        controls.replaceChildren(prompt, commit, cancel);
+        cancel.focus();
+      }
+      options();
+      return row;
+    }
+
+    async function load(after) {
+      const request = after ? version : ++version;
+      const current = () => generation === session && request === version;
+      if (!after) list.replaceChildren();
+      for (const filter of filters.children) filter.setAttribute('aria-pressed', String(filter.value === status));
+      notice.textContent = 'Loading applications…';
+      more.hidden = true;
+      loading = refresh.disabled = true;
+      list.inert = true;
+      try {
+        const { docs } = await api.applications(project.id, status, after);
+        if (!current()) return;
+        for (const doc of docs) list.append(card(doc, current));
+        cursor = docs.at(-1);
+        more.hidden = docs.length < 50;
+        notice.textContent = list.childElementCount ? '' : 'No ' + status + ' applications.';
+      } catch {
+        if (!current()) return;
+        list.replaceChildren();
+        notice.textContent = 'Could not load applications. Refresh to try again.';
+      } finally {
+        if (current()) loading = refresh.disabled = list.inert = false;
+      }
+    }
+
+    dialog.append(head, title, filters, notice, list, footer);
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    if (watchAssignment) {
+      unsubscribe = watchAssignment(() => { if (session === generation) close(); });
+    }
+    load();
+  }
+
+  return { open, close };
+}
