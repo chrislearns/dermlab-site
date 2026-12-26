@@ -72,7 +72,7 @@ async function activity(api, uid, current) {
   return results;
 }
 
-function browse(host, mine, signedIn, searchState) {
+function browse(host, mine, signedIn, searchState, api, current) {
   const memberships = new Set();
   const options = [];
   if (signedIn) {
@@ -105,6 +105,32 @@ function browse(host, mine, signedIn, searchState) {
   const more = button('Show more projects', () => { count += 10; paint(); }, 'text');
   let count = 10;
   let complete = false;
+  let cursor;
+  let loading = false;
+  let failed = false;
+  const retry = button('Try again', load, 'text');
+  async function load() {
+    if (loading || complete || !current()) return;
+    failed = false;
+    retry.hidden = true;
+    loading = true;
+    try {
+      const { docs } = await api.discover(cursor, signedIn);
+      if (!current()) return;
+      for (const doc of docs) {
+        if (!memberships.has(doc.id)) {
+          options.push({ ...doc.data(), id: doc.id });
+          memberships.add(doc.id);
+        }
+      }
+      complete = docs.length < 50;
+      cursor = docs.at(-1);
+    } catch {
+      failed = true;
+    }
+    loading = false;
+    if (current()) paint();
+  }
   const rank = p => p.invited ? 0 : eligible(p) ? 1 : 2;
   function paint() {
     const words = search.value.trim().toLowerCase().split(/\s+/);
@@ -114,8 +140,11 @@ function browse(host, mine, signedIn, searchState) {
     });
     hits.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
     results.replaceChildren(...hits.slice(0, count).map(row));
-    more.hidden = hits.length <= count;
-    note.textContent = !complete ? 'Finding projects…' : hits.length ? '' :
+    more.hidden = hits.length <= count && complete;
+    if (!complete && hits.length < count && !failed) load();
+    more.hidden = more.hidden || loading || failed;
+    retry.hidden = !failed;
+    note.textContent = failed ? 'Could not load projects.' : loading ? 'Finding projects…' : hits.length ? '' :
       search.value.trim() ? 'No matching projects. Try another search.' :
       only.checked ? 'No projects are accepting applications right now.' :
       signedIn ? 'No other projects to explore right now.' : 'No public projects are listed right now.';
@@ -126,19 +155,9 @@ function browse(host, mine, signedIn, searchState) {
     count = 10;
     paint();
   };
-  host.append(head, label, results, note, more);
+  host.append(head, label, results, note, retry, more);
   if (!signedIn) host.append(link('Sign in to see more projects', '#signin'));
   paint();
-  return (docs, done) => {
-    for (const doc of docs) {
-      if (!memberships.has(doc.id)) {
-        options.push({ ...doc.data(), id: doc.id });
-        memberships.add(doc.id);
-      }
-    }
-    complete = done;
-    paint();
-  };
 }
 
 function application(box, p, account, api, current) {
@@ -246,14 +265,7 @@ export function discovery(api, signIn) {
       const mine = account ? await activity(api, account.user.uid, current) : [];
       if (!current()) return;
       host.replaceChildren();
-      const append = browse(host, mine, !!account, searchState);
-      let cursor;
-      do {
-        const { docs } = await api.discover(cursor, !!account);
-        if (!current()) return;
-        cursor = docs.length === 50 && docs.at(-1);
-        append(docs, !cursor);
-      } while (cursor);
+      browse(host, mine, !!account, searchState, api, current);
     } catch {
       if (!current()) return;
       const retry = button('Try again', () => show(screen, id, account, true), 'text');

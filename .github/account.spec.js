@@ -397,11 +397,13 @@ test('signed-in discovery searches beyond the first page and respects closed int
   await signIn(page, { profile, projects: [...many, signedStudy, privateStudy, draft] });
   await expect(page.locator('#home')).toContainText('haven’t joined');
   const search = page.getByRole('searchbox');
+  await expect(page.locator('.project-link')).toHaveCount(10);
+  expect((await readState(page)).reads.filter(path => path === 'projects')).toHaveLength(1);
   await search.fill('MEMBERS photography');
   await expect(page.locator('.project-link')).toHaveCount(1);
-  await page.getByLabel('Open to apply').check();
+  await page.getByRole('checkbox', { name: 'Open to apply' }).check();
   await expect(page.locator('#home')).toContainText('No matching projects');
-  await page.getByLabel('Open to apply').uncheck();
+  await page.getByRole('checkbox', { name: 'Open to apply' }).uncheck();
   await page.locator('.project-link').click();
   await expect(page.locator('.application-box')).toHaveText('Applications closed');
   await expect(page.locator('.application-box button')).toHaveCount(0);
