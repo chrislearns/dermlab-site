@@ -25,7 +25,7 @@ jobs:
           java-version: '21'
       - name: Install emulator and test dependencies
         run: npm install --no-save --no-package-lock --ignore-scripts firebase@11.10.0 @firebase/rules-unit-testing@4.0.1 firebase-tools@14.12.1
-      - name: Test profile permissions in an isolated demo project
+      - name: Test profile and project permissions in an isolated demo project
         run: npx firebase emulators:exec --only firestore --project demo-dermlab "node --test .github/firestore.test.cjs"
 
   build:
@@ -66,6 +66,35 @@ jobs:
           path: dist/client
           if-no-files-found: error
 
+  publish-rules:
+    name: Publish Firestore rules
+    needs: [build, rules]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: dermlab-firestore
+    concurrency:
+      group: dermlab-firestore-live
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        id: google
+        with:
+          workload_identity_provider: projects/11533392174/locations/global/workloadIdentityPools/dermlab-github/providers/dermlab-main
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Publish and read back the reviewed Firestore rules
+        env:
+          RULES_TOKEN: ${{ steps.google.outputs.auth_token }}
+        run: node .github/publish-rules.mjs
+
   deploy:
     needs: [build, rules]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DERMLAB_HOSTING_ENABLED == 'true'
@@ -91,4 +120,4 @@ jobs:
           workload_identity_provider: ${{ vars.DERMLAB_WIF_PROVIDER }}
           service_account: ${{ vars.DERMLAB_DEPLOY_SERVICE_ACCOUNT }}
       - name: Deploy reviewed site to Firebase Hosting
-        run: npx --yes firebase-tools@13.29.1 deploy --only firestore:rules,hosting --project dermlab-223b5 --non-interactive
+        run: npx --yes firebase-tools@13.29.1 deploy --only hosting --project dermlab-223b5 --non-interactive

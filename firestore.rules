@@ -23,5 +23,122 @@ service cloud.firestore {
       allow get: if isOwner();
       allow create, update: if isOwner() && validProfile();
     }
+
+    function verified() {
+      return request.auth != null && request.auth.token.email_verified == true &&
+        request.auth.token.email is string;
+    }
+
+    // Only the trusted operator can provision administrators.
+    function admin() {
+      return verified() &&
+        exists(/databases/$(database)/documents/projectAdmins/$(request.auth.uid));
+    }
+    match /projectAdmins/{uid} {
+      allow get: if verified() && uid == request.auth.uid;
+    }
+
+    match /projects/{projectId} {
+      function root() {
+        return /databases/$(database)/documents/projects/$(projectId);
+      }
+      function reviewer() {
+        return admin() || (verified() && exists(/databases/$(database)/documents/projects/$(projectId)/reviewers/$(request.auth.uid)));
+      }
+      function invited() {
+        return exists(/databases/$(database)/documents/projects/$(projectId)/invitations/$(request.auth.uid));
+      }
+      function member() {
+        return exists(/databases/$(database)/documents/projects/$(projectId)/applications/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/projects/$(projectId)/applications/$(request.auth.uid)).data.status == 'accepted';
+      }
+      function validTextAt(values, index, maximum) {
+        return values.size() <= index || (values[index] is string &&
+          values[index].size() <= maximum && values[index].matches('(?s).*[^\\s].*'));
+      }
+      function textList(values, maximum) {
+        return values is list && values.size() <= 6 &&
+          validTextAt(values, 0, maximum) && validTextAt(values, 1, maximum) &&
+          validTextAt(values, 2, maximum) && validTextAt(values, 3, maximum) &&
+          validTextAt(values, 4, maximum) && validTextAt(values, 5, maximum);
+      }
+      function validProject() {
+        let d = request.resource.data;
+        return projectId.matches('[a-z0-9][a-z0-9-]{0,79}') &&
+          d.keys().hasOnly(['name', 'type', 'description', 'questions', 'privacy',
+            'applicationMethod', 'status', 'createdAt', 'updatedAt']) &&
+          providedText(d.name, 120) && d.type is string && d.type.matches('[a-z][a-z0-9_-]{0,63}') &&
+          d.description is string && d.description.size() <= 4000 && textList(d.questions, 300) &&
+          d.privacy in ['public', 'private'] && d.status in ['draft', 'active', 'archived'] &&
+          d.applicationMethod in ['closed', 'apply', 'invite_only'] &&
+          d.updatedAt == request.time;
+      }
+      function discoverable() {
+        return verified() && resource.data.privacy == 'public' && resource.data.status == 'active';
+      }
+      function page() {
+        return request.query.limit != null && request.query.limit <= 50;
+      }
+      allow create: if admin() && validProject() && request.resource.data.createdAt == request.time;
+      allow update: if admin() && validProject() && request.resource.data.createdAt == resource.data.createdAt;
+      allow get: if discoverable() || reviewer() ||
+        (verified() && resource.data.status == 'active' && (invited() || member()));
+      allow list: if page() && (discoverable() || admin());
+
+      function newAssignment() {
+        return exists(root()) && request.resource.data.keys().hasOnly(['createdAt']) &&
+          request.resource.data.createdAt == request.time;
+      }
+      match /reviewers/{uid} {
+        allow create: if admin() && newAssignment();
+        allow delete: if admin();
+        allow get: if admin() || (verified() && request.auth.uid == uid);
+        allow list: if admin() && page();
+      }
+      match /invitations/{uid} {
+        allow create: if admin() && newAssignment();
+        allow delete: if admin();
+        allow get: if admin() || (verified() && request.auth.uid == uid);
+        allow list: if admin() && page();
+      }
+
+      match /applications/{uid} {
+        function acceptingApplications() {
+          let p = get(root()).data;
+          return p.status == 'active' && (p.applicationMethod == 'apply' ||
+            p.applicationMethod == 'invite_only') &&
+            ((p.privacy == 'public' && p.applicationMethod == 'apply') || invited());
+        }
+        function validSubmission() {
+          let a = request.resource.data;
+          let profile = get(/databases/$(database)/documents/profiles/$(uid)).data;
+          return a.keys().hasOnly(['email', 'firstName', 'lastName', 'institution',
+              'questions', 'answers', 'status', 'submittedAt']) &&
+            a.status == 'pending' && a.submittedAt == request.time &&
+            a.email == request.auth.token.email && a.firstName == profile.firstName &&
+            a.lastName == profile.lastName && a.institution == profile.institution &&
+            a.questions == get(root()).data.questions &&
+            textList(a.answers, 3000) && a.answers.size() == a.questions.size();
+        }
+        function decision() {
+          let a = request.resource.data;
+          return resource.data.status == 'pending' && get(root()).data.status == 'active' &&
+            a.status in ['accepted', 'rejected'] && a.decidedBy == request.auth.uid &&
+            a.decidedAt == request.time &&
+            a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy']);
+        }
+        function revocation() {
+          let a = request.resource.data;
+          return resource.data.status == 'accepted' && a.status == 'revoked' &&
+            a.revokedBy == request.auth.uid && a.revokedAt == request.time &&
+            a.diff(resource.data).affectedKeys().hasOnly(['status', 'revokedAt', 'revokedBy']);
+        }
+        allow create: if verified() && request.auth.uid == uid &&
+          acceptingApplications() && validSubmission();
+        allow get: if (verified() && request.auth.uid == uid) || reviewer();
+        allow list: if reviewer() && page();
+        allow update: if reviewer() && request.auth.uid != uid && (decision() || revocation());
+      }
+    }
   }
 }
