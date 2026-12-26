@@ -465,3 +465,29 @@ test('admins choose audience, project state and recruitment separately', async (
   await expect(page.locator('#project-list')).toContainText('Anyone · Applications open');
   expect((await readState(page)).writes[1].data).toMatchObject({privacy:'anyone',applicationMethod:'apply'});
 });
+
+test('project cards separate activity and discovery with readable status and responsive columns', async ({ page, isMobile }) => {
+  const own = { ...webStudy, id: 'mine', name: 'Long study name ' + 'x'.repeat(90) };
+  await signIn(page, { profile, projects: [own, webStudy, signedStudy], records: {
+    'profiles/sample/projectApplications/mine': { name: own.name },
+    'projects/mine/applications/sample': { status: 'pending', attempt: 1 },
+  } });
+  const grids = page.locator('.project-grid');
+  await expect(grids).toHaveCount(2);
+  await expect(grids.first().locator('.chip')).toHaveText('Pending review');
+  const cards = grids.last().locator('.project-link');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first().locator('.chip')).toHaveText('Open to apply');
+  await expect(cards.last().locator('.chip')).toHaveText('Applications closed');
+  await expect(cards.first().locator('.card-date')).toContainText('Dec 26, 2026');
+  await checkLayout(page);
+  const first = await cards.first().boundingBox();
+  const last = await cards.last().boundingBox();
+  if (isMobile) expect(last.y).toBeGreaterThanOrEqual(first.y + first.height);
+  else expect(last.x).toBeGreaterThanOrEqual(first.x + first.width);
+  await cards.first().focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.project-about .chip')).toHaveText('Anyone');
+  await expect(page.locator('.application-box')).toBeVisible();
+  await checkLayout(page);
+});

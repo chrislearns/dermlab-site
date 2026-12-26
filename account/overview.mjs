@@ -1,4 +1,4 @@
-import { projectEditor, scheduleLabel, audiences } from './project-details.mjs?v=5';
+import { projectEditor, scheduleLabel, audiences } from './project-details.mjs?v=6';
 
 // Drop results from an earlier screen or session, even if a read finishes after sign-out.
 export function overview(projects) {
@@ -21,6 +21,7 @@ export function overview(projects) {
     const methods = { apply: 'Applications open', closed: 'Applications closed', invite_only: 'Invitation only' };
     summary.textContent = project.name;
     stage.textContent = project.status;
+    stage.className = 'chip ' + (project.status === 'active' ? 'positive' : 'neutral');
     summary.append(stage);
     const privacy = audiences[project.privacy];
     const method = project.status === 'active' ? project.applicationMethod : 'closed';
@@ -42,13 +43,16 @@ export function overview(projects) {
       next.querySelector('summary').focus();
       status.textContent = 'Project saved.';
     });
-    details.append(edit);
+    const actions = document.createElement('div');
+    actions.className = 'card-actions';
+    actions.append(edit);
+    details.append(actions);
     if (project.status === 'active') {
       const page = document.createElement('a');
       page.href = '#project/' + project.id;
       page.textContent = 'View project';
       page.className = 'text view-page';
-      details.append(page);
+      actions.append(page);
     }
     return details;
   }

@@ -1,4 +1,4 @@
-import { audiences, scheduleLabel } from './project-details.mjs?v=5';
+import { audiences, scheduleLabel } from './project-details.mjs?v=6';
 
 const outcomes = { pending: 'Pending review', accepted: 'Member', rejected: 'Not accepted', revoked: 'Membership ended' };
 const el = (tag, text, className) => {
@@ -29,8 +29,20 @@ function intake(p) {
 function row(p) {
   const item = p.unavailable ? el('div', '', 'project-link') : link('', '#project/' + p.id, 'project-link');
   const badges = [p.reviewer && 'Reviewer', outcomes[p.outcome], p.invited && !p.outcome && 'Invited'].filter(Boolean);
-  item.append(el('strong', p.name), el('small', p.unavailable ? 'Project unavailable' : p.description),
-    el('span', badges.join(' · ') || intake(p)));
+  const top = el('div', '', 'card-top');
+  const labels = badges.length ? badges : [intake(p)];
+  for (const label of labels) {
+    const tone = ['Open to apply', 'Member'].includes(label) ? 'positive' :
+      ['Pending review', 'Invited', 'Reviewer'].includes(label) ? 'accent' : 'neutral';
+    top.append(el('span', label, 'chip ' + tone));
+  }
+  if (!p.unavailable) {
+    const arrow = el('span', '↗', 'card-arrow');
+    arrow.setAttribute('aria-hidden', 'true');
+    top.append(arrow);
+  }
+  item.append(top, el('strong', p.name), el('small', p.unavailable ? 'Project unavailable' : p.description));
+  if (p.startDate && !p.unavailable) item.append(el('span', scheduleLabel(p), 'card-date'));
   return item;
 }
 
@@ -76,12 +88,14 @@ function browse(host, mine, signedIn, searchState, api, current) {
   const memberships = new Set();
   const options = [];
   if (signedIn) {
+    const joined = el('div', '', 'project-grid');
     for (const item of mine) {
       memberships.add(item.id);
       if (item.invited && !item.outcome && !item.reviewer) options.push(item);
-      else host.append(row(item));
+      else joined.append(row(item));
     }
-    if (!host.childElementCount) host.append(el('p', 'You haven’t joined or applied to any projects yet.', 'empty-projects'));
+    if (joined.childElementCount) host.append(joined);
+    else host.append(el('p', 'You haven’t joined or applied to any projects yet.', 'empty-projects'));
   }
   const head = el('div', '', 'browse-heading');
   if (signedIn) head.append(el('h2', 'Explore projects'));
@@ -90,7 +104,6 @@ function browse(host, mine, signedIn, searchState, api, current) {
   only.checked = searchState.open;
   const filter = el('label', '', 'project-filter');
   filter.append(only, 'Open to apply');
-  head.append(filter);
   const label = el('label', '', 'project-search');
   label.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
   const search = el('input');
@@ -99,7 +112,7 @@ function browse(host, mine, signedIn, searchState, api, current) {
   search.setAttribute('aria-label', 'Search projects');
   search.value = searchState.query || '';
   label.append(search);
-  const results = el('div');
+  const results = el('div', '', 'project-grid');
   const note = el('p', '', 'results-note');
   note.setAttribute('role', 'status');
   const more = button('Show more projects', () => { count += 10; paint(); }, 'text');
@@ -155,7 +168,10 @@ function browse(host, mine, signedIn, searchState, api, current) {
     count = 10;
     paint();
   };
-  host.append(head, label, results, note, retry, more);
+  const tools = el('div', '', 'search-tools');
+  tools.append(label, filter);
+  if (signedIn) host.append(head);
+  host.append(tools, results, note, retry, more);
   if (!signedIn) host.append(link('Sign in to see more projects', '#signin'));
   paint();
 }
@@ -233,8 +249,11 @@ async function landing(api, id, account, host, current, title, signIn) {
     box.append(account ? button(p.outcome ? 'Apply again' : 'Apply to join', () => application(box, p, account, api, current))
       : button('Sign in to apply', signIn));
   } else if (p.outcome === 'rejected') box.append(el('p', 'Reapplication is currently unavailable.'));
-  host.replaceChildren(el('p', audiences[p.privacy] + ' · ' + scheduleLabel(p), 'project-meta'),
-    el('p', p.description, 'project-copy'), box);
+  const overview = el('div', '', 'project-about');
+  const meta = el('div', '', 'project-meta');
+  meta.append(el('span', audiences[p.privacy], 'chip'), el('span', scheduleLabel(p), 'schedule'));
+  overview.append(meta, el('p', p.description, 'project-copy'));
+  host.replaceChildren(overview, box);
 }
 
 // Account changes invalidate all outstanding reads and application callbacks.
