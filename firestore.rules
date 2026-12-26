@@ -96,10 +96,11 @@ service cloud.firestore {
       function validProject() {
         let d = request.resource.data;
         return projectId.matches('[a-z0-9][a-z0-9-]{0,79}') &&
-          d.keys().hasOnly(['name', 'type', 'description', 'questions', 'privacy',
+          d.keys().hasOnly(['name', 'type', 'synopsis', 'description', 'questions', 'privacy',
             'applicationMethod', 'status', 'createdAt', 'updatedAt', 'startDate', 'endDate']) &&
           validSchedule(d) &&
           providedText(d.name, 120) && d.type is string && d.type.matches('[a-z][a-z0-9_-]{0,63}') &&
+          (d.get('synopsis', '') == '' || providedText(d.synopsis, 180)) &&
           d.description is string && d.description.size() <= 4000 &&
           d.description.matches('(?s).*[^\\s].*') && textList(d.questions, 300) &&
           d.privacy in ['public', 'anyone', 'private'] && d.status in ['draft', 'active', 'archived'] &&

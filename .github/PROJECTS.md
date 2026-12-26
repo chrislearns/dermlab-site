@@ -7,7 +7,7 @@ Use the projects(db, sdk) factory in account/projects.mjs with the account's mod
 | Path | Purpose |
 | --- | --- |
 | projectAdmins/{uid} | Operator-provisioned role. No client can write this document. |
-| projects/{id} | Stable lowercase slug, name, description, startDate, optional endDate, open-ended type slug, privacy, lifecycle, intake method, question prompts and timestamps. |
+| projects/{id} | Stable lowercase slug, name, optional synopsis, description, startDate, optional endDate, open-ended type slug, privacy, lifecycle, intake method, question prompts and timestamps. |
 | projects/{id}/reviewers/{uid} | Admin-delegated reviewer for that project. |
 | projects/{id}/invitations/{uid} | Admin-issued permission to view an active private project and apply if intake allows. |
 | profiles/{uid}/projectApplications/{id} | Owner-only pointer with the submitted project name. |
@@ -28,6 +28,8 @@ New drafts use an independent UUID and a default type of general. Editing detail
 project ID, type, questions, privacy, application method and status intact. Extend the shared
 form and schedule presentation in account/project-details.mjs, the SDK in account/projects.mjs,
 the Firestore field allowlist and both test suites together. Keep task-specific fields separate.
+
+Use the synopsis for one sentence of up to 180 characters. Cards fall back to the description if it is absent or empty. Discovery searches both fields. Use [label](https://example.org) in descriptions for named HTTPS links. Other markup stays plain text.
 
 ## Visibility and discovery
 

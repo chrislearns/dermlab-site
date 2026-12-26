@@ -1,4 +1,4 @@
-import { audiences, scheduleLabel } from './project-details.mjs?v=6';
+import { audiences, scheduleLabel, projectCopy, cardCopy } from './project-details.mjs?v=8';
 
 const outcomes = { pending: 'Pending review', accepted: 'Member', rejected: 'Not accepted', revoked: 'Membership ended' };
 const el = (tag, text, className) => {
@@ -41,7 +41,7 @@ function row(p) {
     arrow.setAttribute('aria-hidden', 'true');
     top.append(arrow);
   }
-  item.append(top, el('strong', p.name), el('small', p.unavailable ? 'Project unavailable' : p.description));
+  item.append(top, el('strong', p.name), el('small', p.unavailable ? 'Project unavailable' : cardCopy(p), p.synopsis ? 'project-synopsis' : ''));
   if (p.startDate && !p.unavailable) item.append(el('span', scheduleLabel(p), 'card-date'));
   return item;
 }
@@ -167,7 +167,7 @@ function browse(host, mine, signedIn, searchState, api, current) {
   function paint() {
     const words = search.value.trim().toLowerCase().split(/\s+/);
     const hits = options.filter(p => {
-      const text = [p.name, p.description, p.type].join(' ').toLowerCase();
+      const text = [p.name, p.synopsis, p.description, p.type].join(' ').toLowerCase();
       const matches = filter.value === 'all' || (filter.value === 'open' && eligible(p)) ||
         (filter.value === 'closed' && p.applicationMethod === 'closed') ||
         (filter.value === 'invite' && p.applicationMethod === 'invite_only');
@@ -285,7 +285,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
   const overview = el('div', '', 'project-about');
   const meta = el('div', '', 'project-meta');
   meta.append(el('span', audiences[p.privacy], 'chip'), el('span', scheduleLabel(p), 'schedule'));
-  overview.append(meta, el('p', p.description, 'project-copy'));
+  overview.append(meta, projectCopy(p.description, 'project-copy'));
   host.replaceChildren(overview, box);
 }
 

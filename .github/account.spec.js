@@ -285,6 +285,7 @@ test('admins create private drafts with a required start date and optional end d
   await page.locator('#project-new').click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.locator('#project-name').fill('  Sample project  ');
+  await page.locator('#project-synopsis').fill('  Improve dataset quality.  ');
   await page.locator('#project-description').fill('  Review photos.  ');
   await page.locator('#project-save').click();
   expect((await readState(page)).writes).toEqual([]);
@@ -302,7 +303,7 @@ test('admins create private drafts with a required start date and optional end d
   expect(writes).toHaveLength(1);
   expect(writes[0].path).toMatch(/^projects\/[0-9a-f-]{36}$/);
   expect(writes[0].data).toMatchObject({
-    name: 'Sample project', description: 'Review photos.', type: 'general',
+    name: 'Sample project', synopsis: 'Improve dataset quality.', description: 'Review photos.', type: 'general',
     privacy: 'private', status: 'draft', applicationMethod: 'closed', endDate: null,
   });
   expect(await page.evaluate(() => window.fakeFirebase.writes[0].data.startDate.toISOString()))
@@ -635,4 +636,35 @@ test('admin revocation discards in-flight reads, even after a retry', async ({ p
   await expect(dialog).toBeHidden();
   await expect(dialog).toBeEmpty();
   await expect(reviewButton(page)).toHaveCount(0);
+});
+
+test('cards and search use the synopsis while descriptions link only named HTTPS resources', async ({ page }) => {
+  const synopsis = 'Identify unrelated photos.';
+  const description = 'Review images. Read the [paper](https://example.org/paper) or [data](https://example.org/data).\n' +
+    '[Bad](javascript:void) ![image](https://example.org/thumb) <b>plain text</b>';
+  await signIn(page, { profile, admin: true, projects: [{ ...webStudy, synopsis, description }, signedStudy] });
+  const search = page.getByRole('searchbox');
+  await search.fill('unrelated');
+  await expect(page.locator('.project-link small')).toHaveText(synopsis);
+  await search.fill('review images');
+  await page.locator('.project-link').click();
+  const copy = page.locator('.project-copy');
+  await expect(copy.locator('a')).toHaveCount(2);
+  await expect(copy.getByRole('link', { name: 'paper' })).toHaveAttribute('href', 'https://example.org/paper');
+  await expect(copy.getByRole('link', { name: 'data' })).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(copy.locator('img, b')).toHaveCount(0);
+  await expect(copy).toContainText('<b>plain text</b>');
+  await page.locator('#project-return').click();
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').first().click();
+  await page.getByRole('button', { name: 'Edit project' }).click();
+  await expect(page.locator('#project-synopsis')).toHaveValue(synopsis);
+  await expect(page.locator('#project-description')).toHaveValue(description);
+  await page.locator('#project-synopsis').fill('');
+  await page.locator('#project-save').click();
+  await expect(page.locator('#project-dialog')).toBeHidden();
+  expect((await readState(page)).writes[0].data.synopsis).toBe('');
+  await page.locator('#personal-view').click();
+  await expect(page.locator('a[href="#project/web"] small')).toContainText('Read the paper or data.');
+  await checkLayout(page);
 });

@@ -1,8 +1,8 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { projects } from './projects.mjs?v=6';
-import { discovery } from './discovery.mjs?v=7';
-import { overview } from './overview.mjs?v=7';
+import { projects } from './projects.mjs?v=8';
+import { discovery } from './discovery.mjs?v=8';
+import { overview } from './overview.mjs?v=8';
 import { applicationReview } from './reviews.mjs?v=7';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
