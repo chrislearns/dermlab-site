@@ -2,7 +2,7 @@
 // Firestore rules enforce permissions and transitions even for raw SDK callers.
 export function projects(db, sdk) {
   const { doc, collection, getDocFromServer, getDocsFromServer, setDoc, updateDoc,
-    deleteDoc, query, where, limit, startAfter, serverTimestamp } = sdk;
+    deleteDoc, writeBatch, query, where, limit, startAfter, serverTimestamp } = sdk;
   const project = id => doc(db, 'projects', id);
   const child = (id, group, uid) => doc(project(id), group, uid);
   const application = (id, uid) => child(id, 'applications', uid);
@@ -33,17 +33,27 @@ export function projects(db, sdk) {
       if (!snapshot.exists()) throw new Error('Complete your profile before applying.');
       const { firstName, lastName, institution } = snapshot.data();
       // Bind answers to the exact prompts displayed, even if the form changed meanwhile.
-      return setDoc(application(id, user.uid), {
+      const target = application(id, user.uid);
+      const previous = (await getDocFromServer(target)).data();
+      const batch = writeBatch(db);
+      if (previous?.status === 'rejected') {
+        batch.set(doc(target, 'history', String(previous.attempt)), previous);
+      }
+      batch.set(target, {
+        attempt: (previous?.attempt ?? 0) + 1,
         firstName, lastName, institution, email: user.email, questions, answers,
         status: 'pending', submittedAt: serverTimestamp(),
       });
+      return batch.commit();
     },
+    history: (id, uid, after) => page(collection(application(id, uid), 'history'), [], after),
     getApplication: (id, uid) => getDocFromServer(application(id, uid)),
     applications: (id, status = 'pending', after) =>
       page(collection(project(id), 'applications'), [where('status', '==', status)], after),
-    decide(id, uid, reviewer, status) {
+    // Include the attempt shown to the reviewer. Rules forbid changing it on a decision.
+    decide(id, uid, reviewer, status, attempt) {
       return updateDoc(application(id, uid), {
-        status, decidedBy: reviewer.uid, decidedAt: serverTimestamp(),
+        status, attempt, decidedBy: reviewer.uid, decidedAt: serverTimestamp(),
       });
     },
     revoke(id, uid, reviewer) {

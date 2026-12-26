@@ -131,8 +131,8 @@ test('private invitations gate submission and accepted membership is independent
   await api.apply(id, who);
   await admin.cancelInvite(id, who.uid);
   await assertFails(api.get(id));
-  await assertFails(api.decide(id, who.uid, who, 'accepted'));
-  await admin.decide(id, who.uid, identity('admin'), 'accepted');
+  await assertFails(api.decide(id, who.uid, who, 'accepted', 1));
+  await admin.decide(id, who.uid, identity('admin'), 'accepted', 1);
   await assertSucceeds(api.get(id));
   await assertFails(api.applications(id));
   await assertFails(getDoc(doc(db, 'photos', 'example')));
@@ -152,7 +152,7 @@ test('submissions require real profiles, a matching form, verified identity and 
   const { db, api, who } = await applicant('writer');
   const answers = ['One\ntwo', 'Three'];
   const submission = { ...who, firstName: 'Alex', lastName: 'Lee', institution: 'Lab',
-    status: 'pending', submittedAt: serverTimestamp(), questions, answers };
+    attempt: 1, status: 'pending', submittedAt: serverTimestamp(), questions, answers };
   delete submission.uid;
   const target = entry(db, id, who.uid);
   await assertFails(setDoc(entry(user('none'), id, 'none'), { ...submission, email: 'none@example.test' }));
@@ -185,30 +185,30 @@ test('each project has independent reviewers, decisions and membership. Stale re
   await admin.assignReviewer('first', reviewer.uid);
   await assertFails(review.applications('second'));
   await assertFails(review.getApplication('second', who.uid));
-  await assertFails(review.decide('second', who.uid, reviewer, 'accepted'));
+  await assertFails(review.decide('second', who.uid, reviewer, 'accepted', 1));
   await assertFails(getDoc(ref(db, who.uid)));
   assert.equal((await review.applications('first')).size, 1);
   await assertFails(getDocs(query(collection(db, 'projects', 'first', 'applications'), limit(51))));
   await admin.assignReviewer('first', who.uid);
-  await assertFails(api.decide('first', who.uid, who, 'accepted'));
-  await assertFails(review.decide('first', who.uid, identity('admin'), 'accepted'));
+  await assertFails(api.decide('first', who.uid, who, 'accepted', 1));
+  await assertFails(review.decide('first', who.uid, identity('admin'), 'accepted', 1));
   await assertFails(review.revoke('first', who.uid, reviewer));
   const decision = { status: 'accepted', decidedAt: serverTimestamp(), decidedBy: reviewer.uid };
   for (const changes of [{ decidedAt: new Date(0) }, { institution: 'other' }, { status: 'joined' }])
     await assertFails(updateDoc(entry(db, 'first', who.uid), { ...decision, ...changes }));
-  await review.decide('first', who.uid, reviewer, 'accepted');
-  await assertFails(admin.decide('first', who.uid, identity('admin'), 'rejected'));
+  await review.decide('first', who.uid, reviewer, 'accepted', 1);
+  await assertFails(admin.decide('first', who.uid, identity('admin'), 'rejected', 1));
   await admin.update('second', { status: 'archived' });
-  await assertFails(admin.decide('second', who.uid, identity('admin'), 'accepted'));
+  await assertFails(admin.decide('second', who.uid, identity('admin'), 'accepted', 1));
   await admin.update('second', { status: 'active', applicationMethod: 'closed' });
-  await admin.decide('second', who.uid, identity('admin'), 'accepted');
+  await admin.decide('second', who.uid, identity('admin'), 'accepted', 1);
   assert.equal((await api.getApplication('first', who.uid)).data().status, 'accepted');
   assert.equal((await api.getApplication('second', who.uid)).data().status, 'accepted');
   await admin.removeReviewer('first', reviewer.uid);
   await assertFails(review.revoke('first', who.uid, reviewer));
 });
 
-test('public invite-only projects require invitations and rejection is final', async () => {
+test('reapplication requires continued eligibility, an exact archive and a fresh review', async () => {
   const id = 'public-invite';
   const { api, who } = await applicant('declined');
   await admin.create(projectData(id));
@@ -217,7 +217,30 @@ test('public invite-only projects require invitations and rejection is final', a
   await assertFails(api.apply(id, who));
   await admin.invite(id, who.uid);
   await api.apply(id, who);
-  await admin.decide(id, who.uid, identity('admin'), 'rejected');
+  await admin.decide(id, who.uid, identity('admin'), 'rejected', 1);
+  const db = user(who.uid);
+  const target = entry(db, id, who.uid);
+  const prior = (await getDoc(target)).data();
+  const archived = doc(target, 'history', '1');
+  const { decidedBy, decidedAt, ...submitted } = prior;
+  const next = { ...submitted, status: 'pending', attempt: 2, submittedAt: serverTimestamp() };
+  await assertFails(setDoc(target, next));
+  await assertFails(setDoc(archived, prior));
+  const tamper = sdk.writeBatch(db);
+  tamper.set(archived, { ...prior, decidedBy: 'different' });
+  tamper.set(target, next);
+  await assertFails(tamper.commit());
+  await admin.cancelInvite(id, who.uid);
   await assertFails(api.apply(id, who));
-  await assertFails(admin.decide(id, who.uid, identity('admin'), 'accepted'));
+  await admin.invite(id, who.uid);
+  await api.apply(id, who);
+  assert.deepEqual((await getDoc(archived)).data(), prior);
+  await assertFails(deleteDoc(archived));
+  await assertFails(service(user('unrelated')).history(id, who.uid));
+  await assertFails(admin.decide(id, who.uid, identity('admin'), 'accepted', 1));
+  await admin.decide(id, who.uid, identity('admin'), 'rejected', 2);
+  await api.apply(id, who);
+  assert.equal((await admin.history(id, who.uid)).size, 2);
+  await admin.decide(id, who.uid, identity('admin'), 'accepted', 3);
+  await assertFails(api.apply(id, who));
 });
