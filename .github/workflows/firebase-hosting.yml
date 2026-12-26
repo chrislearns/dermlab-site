@@ -23,8 +23,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      # Pin the emulator dependency while npm returns 404 for the 3.1.2 tarball.
       - name: Install emulator and test dependencies
-        run: npm install --no-save --no-package-lock --ignore-scripts firebase@11.10.0 @firebase/rules-unit-testing@4.0.1 firebase-tools@14.12.1
+        run: npm install --no-save --no-package-lock --ignore-scripts firebase@11.10.0 @firebase/rules-unit-testing@4.0.1 firebase-tools@14.12.1 eventsource-parser@3.1.1
       - name: Test profile and project permissions in an isolated demo project
         run: npx firebase emulators:exec --only firestore --project demo-dermlab "node --test .github/firestore.test.cjs"
 

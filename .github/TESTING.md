@@ -16,7 +16,7 @@ cp -R index.html style.css lab.js assets account dist/client/
 npm install --no-save --no-package-lock --ignore-scripts @playwright/test@1.58.2
 npx playwright install chromium
 npx playwright test --config .github/playwright.config.js
-npm install --no-save --no-package-lock --ignore-scripts firebase@11.10.0 @firebase/rules-unit-testing@4.0.1 firebase-tools@14.12.1
+npm install --no-save --no-package-lock --ignore-scripts firebase@11.10.0 @firebase/rules-unit-testing@4.0.1 firebase-tools@14.12.1 eventsource-parser@3.1.1
 npx firebase emulators:exec --only firestore --project demo-dermlab "node --test .github/firestore.test.cjs"
 ```
 
