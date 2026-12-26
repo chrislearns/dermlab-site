@@ -2,10 +2,25 @@
 // Firestore rules enforce permissions and transitions even for raw SDK callers.
 export function projects(db, sdk) {
   const { doc, collection, getDocFromServer, getDocsFromServer, setDoc, updateDoc,
-    deleteDoc, writeBatch, query, where, limit, startAfter, serverTimestamp } = sdk;
+    writeBatch, query, where, limit, startAfter, serverTimestamp } = sdk;
   const project = id => doc(db, 'projects', id);
   const child = (id, group, uid) => doc(project(id), group, uid);
   const application = (id, uid) => child(id, 'applications', uid);
+
+  const index = (uid, group) => collection(db, 'profiles', uid, group);
+  function assignment(id, uid, group, enable) {
+    const batch = writeBatch(db);
+    const grant = child(id, group, uid);
+    const link = doc(index(uid, group === 'reviewers' ? 'projectReviews' : 'projectInvitations'), id);
+    if (enable) {
+      batch.set(grant, { createdAt: serverTimestamp() });
+      batch.set(link, {});
+    } else {
+      batch.delete(grant);
+      batch.delete(link);
+    }
+    return batch.commit();
+  }
 
   // Pass the last DocumentSnapshot to fetch the next page, without an offset.
   function page(ref, filters, after) {
@@ -23,20 +38,30 @@ export function projects(db, sdk) {
     },
     get: id => getDocFromServer(project(id)),
     list: after => page(collection(db, 'projects'), [], after),
-    discover: after => page(collection(db, 'projects'),
-      [where('privacy', '==', 'public'), where('status', '==', 'active')], after),
-    assignReviewer: (id, uid) => setDoc(child(id, 'reviewers', uid), { createdAt: serverTimestamp() }),
-    removeReviewer: (id, uid) => deleteDoc(child(id, 'reviewers', uid)),
-    invite: (id, uid) => setDoc(child(id, 'invitations', uid), { createdAt: serverTimestamp() }),
-    cancelInvite: (id, uid) => deleteDoc(child(id, 'invitations', uid)),
-    async apply(id, user, questions = [], answers = []) {
+    discover: (after, signedIn = true) => page(collection(db, 'projects'),
+      [signedIn ? where('privacy', 'in', ['public', 'anyone']) : where('privacy', '==', 'anyone'),
+        where('status', '==', 'active')], after),
+    activity: (uid, group, after) => page(index(uid, group), [], after),
+    invited: (id, uid) => getDocFromServer(child(id, 'invitations', uid)),
+    reviewing: (id, uid) => getDocFromServer(child(id, 'reviewers', uid)),
+    assignReviewer: (id, uid) => assignment(id, uid, 'reviewers', true),
+    removeReviewer: (id, uid) => assignment(id, uid, 'reviewers', false),
+    invite: (id, uid) => assignment(id, uid, 'invitations', true),
+    cancelInvite: (id, uid) => assignment(id, uid, 'invitations', false),
+    async apply(id, user, questions = [], answers = [], displayedProfile) {
       const snapshot = await getDocFromServer(doc(db, 'profiles', user.uid));
       if (!snapshot.exists()) throw new Error('Complete your profile before applying.');
       const { firstName, lastName, institution } = snapshot.data();
+      if (displayedProfile && ['firstName', 'lastName', 'institution'].some(key =>
+        displayedProfile[key] !== snapshot.data()[key])) throw new Error('Profile changed');
       // Bind answers to the exact prompts displayed, even if the form changed meanwhile.
       const target = application(id, user.uid);
       const previous = (await getDocFromServer(target)).data();
       const batch = writeBatch(db);
+      if (!previous) {
+        const current = await getDocFromServer(project(id));
+        batch.set(doc(index(user.uid, 'projectApplications'), id), { name: current.data().name });
+      }
       if (previous?.status === 'rejected') {
         batch.set(doc(target, 'history', String(previous.attempt)), previous);
       }

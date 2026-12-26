@@ -10,7 +10,7 @@ export function initializeApp(config) {
 }
 export const getAuth = () => auth;
 export const getFirestore = () => ({});
-export const doc = (_, collection, id) => collection + '/' + id;
+export const doc = (parent, ...parts) => [typeof parent === 'string' ? parent : '', ...parts].filter(Boolean).join('/');
 export const serverTimestamp = () => 'server-time';
 export class GoogleAuthProvider {}
 export function onAuthStateChanged(_, callback) {
@@ -21,6 +21,7 @@ export async function signInWithPopup(client, provider) {
   if (client !== auth || !(provider instanceof GoogleAuthProvider) || state.popupFails) {
     throw new Error('Popup failed');
   }
+  state.signedIn = true;
   auth.currentUser = {
     uid: 'sample', email: 'alex@example.test', emailVerified: state.verified,
     getIdToken: async force => { state.refreshed = force; },
@@ -28,13 +29,25 @@ export async function signInWithPopup(client, provider) {
   return notify(auth.currentUser);
 }
 export function signOut() {
+  state.signedIn = false;
   auth.currentUser = null;
   return notify(null);
 }
 export async function getDocFromServer(path) {
   state.reads.push(path);
   if (state.readFails) throw new Error('Read failed');
-  return { exists: () => Boolean(state.profile), data: () => state.profile };
+  const [collection, id, group] = path.split('/');
+  let data;
+  if (collection === 'profiles') data = state.profile;
+  else if (group) data = state.records?.[path];
+  else {
+    data = state.projects?.find(item => item.id === id);
+    const granted = ['invitations', 'reviewers'].some(group => state.records?.[path + '/' + group + '/sample']) ||
+      state.records?.[path + '/applications/sample']?.status === 'accepted';
+    if (!state.admin && (data?.status !== 'active' || (data.privacy !== 'anyone' &&
+      (!state.signedIn || (data.privacy === 'private' && !granted))))) throw { code: 'permission-denied' };
+  }
+  return { id, exists: () => Boolean(data), data: () => data };
 }
 export async function setDoc(path, data) {
   if (state.writeFails) throw new Error('Write failed');
@@ -66,15 +79,38 @@ export function onSnapshot(path, options, change, fail) {
   queueMicrotask(refresh);
   return () => { delete window.refreshRole; };
 }
-export const collection = (_, name) => name;
+export const collection = doc;
+export const where = (key, op, value) => ({ [key]: op === 'in' ? value : [value] });
+export function writeBatch() {
+  const writes = [];
+  return {
+    set: (path, data) => writes.push({ path, data }),
+    async commit() {
+      if (state.writeFails) throw new Error('Write failed');
+      state.records ??= {};
+      for (const { path, data } of writes) state.records[path] = data;
+      state.writes.push(...writes);
+    },
+  };
+}
 export const limit = count => ({ count });
 export const startAfter = snapshot => ({ first: snapshot.index + 1 });
 export const query = (name, ...constraints) => Object.assign({ name, first: 0 }, ...constraints);
-export async function getDocsFromServer({ name, first, count }) {
+export async function getDocsFromServer({ name, first, count, privacy, status }) {
   state.reads.push(name);
-  if (!state.admin || state.projectError || name !== 'projects' || count !== 50) throw new Error('Project read failed');
-  const rows = state.projects ?? [];
-  if (state.delay) await new Promise(done => { window.finishRead = done; });
+  if (count !== 50) throw new Error('Unbounded read');
+  let rows;
+  if (name.startsWith('profiles/sample/')) {
+    rows = Object.entries(state.records ?? {}).filter(([key]) => key.startsWith(name + '/'))
+      .map(([key, value]) => ({ id: key.split('/').at(-1), ...value }));
+  } else if (name === 'projects' && privacy && status) {
+    if (state.directoryError) throw new Error('Discovery failed');
+    rows = (state.projects || []).filter(item => privacy.includes(item.privacy) && status.includes(item.status));
+  } else {
+    if (!state.admin || state.projectError || name !== 'projects') throw new Error('Project read failed');
+    rows = state.projects ?? [];
+    if (state.delay) await new Promise(done => { window.finishRead = done; });
+  }
   return { docs: rows.slice(first, first + count).map((data, i) => ({ id: data.id ?? 'study-' + (first + i), index: first + i, data: () => data })) };
 }
 

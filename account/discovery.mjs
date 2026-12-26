@@ -1,0 +1,276 @@
+import { audiences, scheduleLabel } from './project-details.mjs?v=5';
+
+const outcomes = { pending: 'Pending review', accepted: 'Member', rejected: 'Not accepted', revoked: 'Membership ended' };
+const el = (tag, text, className) => {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+};
+function button(text, fn, className = 'primary') {
+  const b = el('button', text, className);
+  b.type = 'button';
+  b.onclick = fn;
+  return b;
+}
+function link(text, href, className = 'text') {
+  const a = el('a', text, className);
+  a.href = href;
+  return a;
+}
+function eligible(p) {
+  return (!p.outcome || p.outcome === 'rejected') && !p.reviewer &&
+    p.applicationMethod !== 'closed' && (p.invited || (p.privacy !== 'private' && p.applicationMethod === 'apply'));
+}
+function intake(p) {
+  return p.applicationMethod === 'closed' ? 'Applications closed' :
+    eligible(p) ? 'Open to apply' : 'Invitation only';
+}
+function row(p) {
+  const item = p.unavailable ? el('div', '', 'project-link') : link('', '#project/' + p.id, 'project-link');
+  const badges = [p.reviewer && 'Reviewer', outcomes[p.outcome], p.invited && !p.outcome && 'Invited'].filter(Boolean);
+  item.append(el('strong', p.name), el('small', p.unavailable ? 'Project unavailable' : p.description),
+    el('span', badges.join(' · ') || intake(p)));
+  return item;
+}
+
+// Resolve only this account's references. The index alone never grants project access.
+async function activity(api, uid, current) {
+  const byId = new Map();
+  const groups = ['projectApplications', 'projectInvitations', 'projectReviews'];
+  await Promise.all(groups.map(async group => {
+    let cursor;
+    do {
+      const { docs } = await api.activity(uid, group, cursor);
+      if (!current()) return;
+      for (const doc of docs) {
+        if (!byId.has(doc.id)) byId.set(doc.id, { id: doc.id });
+        byId.get(doc.id)[group] = doc.data();
+      }
+      cursor = docs.length === 50 && docs.at(-1);
+    } while (cursor);
+  }));
+  const entries = [...byId.values()];
+  const results = [];
+  for (let i = 0; current() && i < entries.length; i += 10) {
+    const batch = await Promise.all(entries.slice(i, i + 10).map(async entry => {
+      const { id, projectApplications, projectInvitations, projectReviews } = entry;
+      const outcome = projectApplications && (await api.getApplication(id, uid)).data()?.status;
+      let project;
+      try {
+        project = (await api.get(id)).data();
+      } catch (error) {
+        if (error.code !== 'permission-denied') throw error;
+      }
+      if (project?.status !== 'active') {
+        return outcome && { id, outcome, name: projectApplications.name, unavailable: true };
+      }
+      return { ...project, id, outcome, invited: !!projectInvitations, reviewer: !!projectReviews };
+    }));
+    results.push(...batch.filter(Boolean));
+  }
+  return results;
+}
+
+function browse(host, mine, signedIn, searchState, api, current) {
+  const memberships = new Set();
+  const options = [];
+  if (signedIn) {
+    for (const item of mine) {
+      memberships.add(item.id);
+      if (item.invited && !item.outcome && !item.reviewer) options.push(item);
+      else host.append(row(item));
+    }
+    if (!host.childElementCount) host.append(el('p', 'You haven’t joined or applied to any projects yet.', 'empty-projects'));
+  }
+  const head = el('div', '', 'browse-heading');
+  if (signedIn) head.append(el('h2', 'Explore projects'));
+  const only = el('input');
+  only.type = 'checkbox';
+  only.checked = searchState.open;
+  const filter = el('label', '', 'project-filter');
+  filter.append(only, 'Open to apply');
+  head.append(filter);
+  const label = el('label', '', 'project-search');
+  label.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
+  const search = el('input');
+  search.type = 'search';
+  search.placeholder = 'Search projects by name or topic';
+  search.setAttribute('aria-label', 'Search projects');
+  search.value = searchState.query || '';
+  label.append(search);
+  const results = el('div');
+  const note = el('p', '', 'results-note');
+  note.setAttribute('role', 'status');
+  const more = button('Show more projects', () => { count += 10; paint(); }, 'text');
+  let count = 10;
+  let complete = false;
+  let cursor;
+  let loading = false;
+  let failed = false;
+  const retry = button('Try again', load, 'text');
+  async function load() {
+    if (loading || complete || !current()) return;
+    failed = false;
+    retry.hidden = true;
+    loading = true;
+    try {
+      const { docs } = await api.discover(cursor, signedIn);
+      if (!current()) return;
+      for (const doc of docs) {
+        if (!memberships.has(doc.id)) {
+          options.push({ ...doc.data(), id: doc.id });
+          memberships.add(doc.id);
+        }
+      }
+      complete = docs.length < 50;
+      cursor = docs.at(-1);
+    } catch {
+      failed = true;
+    }
+    loading = false;
+    if (current()) paint();
+  }
+  const rank = p => p.invited ? 0 : eligible(p) ? 1 : 2;
+  function paint() {
+    const words = search.value.trim().toLowerCase().split(/\s+/);
+    const hits = options.filter(p => {
+      const text = [p.name, p.description, p.type].join(' ').toLowerCase();
+      return (!only.checked || eligible(p)) && words.every(word => text.includes(word));
+    });
+    hits.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    results.replaceChildren(...hits.slice(0, count).map(row));
+    more.hidden = hits.length <= count && complete;
+    if (!complete && hits.length < count && !failed) load();
+    more.hidden = more.hidden || loading || failed;
+    retry.hidden = !failed;
+    note.textContent = failed ? 'Could not load projects.' : loading ? 'Finding projects…' : hits.length ? '' :
+      search.value.trim() ? 'No matching projects. Try another search.' :
+      only.checked ? 'No projects are accepting applications right now.' :
+      signedIn ? 'No other projects to explore right now.' : 'No public projects are listed right now.';
+  }
+  search.oninput = only.onchange = () => {
+    searchState.query = search.value;
+    searchState.open = only.checked;
+    count = 10;
+    paint();
+  };
+  host.append(head, label, results, note, retry, more);
+  if (!signedIn) host.append(link('Sign in to see more projects', '#signin'));
+  paint();
+}
+
+function application(box, p, account, api, current) {
+  const { user, profile } = account;
+  const form = el('form', '', 'application-box');
+  form.append(el('h2', 'Your application'),
+    el('p', 'Project reviewers will receive your profile and any answers below.'),
+    el('p', [profile.firstName + ' ' + profile.lastName, profile.institution, user.email].join('\n')));
+  const answers = p.questions.map((question, i) => {
+    const label = el('label', question);
+    const field = el('textarea');
+    field.rows = 3;
+    field.maxLength = 3000;
+    field.required = true;
+    field.name = 'answer-' + i;
+    label.append(field);
+    form.append(label);
+    return field;
+  });
+  const actions = el('div', '', 'actions');
+  const submit = el('button', 'Submit application', 'primary');
+  submit.type = 'submit';
+  const cancel = button('Cancel', () => { form.remove(); box.hidden = false; box.querySelector('button').focus(); }, 'text');
+  const error = el('p');
+  error.setAttribute('role', 'alert');
+  actions.append(submit, cancel);
+  form.append(actions, error);
+  box.hidden = true;
+  box.after(form);
+  (answers[0] || submit).focus();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (!current() || submit.disabled) return;
+    const values = answers.map(input => input.value.trim());
+    if (values.some(value => !value)) {
+      error.textContent = 'Answer each question before submitting.';
+      return;
+    }
+    error.textContent = '';
+    submit.disabled = cancel.disabled = true;
+    try {
+      await api.apply(p.id, user, p.questions, values, profile);
+      if (!current()) return;
+      form.remove();
+      box.hidden = false;
+      box.replaceChildren(el('h2', 'Pending review'), el('p', 'Application submitted. You can track it in My projects.'));
+      box.tabIndex = -1;
+      box.focus();
+    } catch {
+      if (!current()) return;
+      error.textContent = 'Could not submit. Your profile, the questions or eligibility may have changed. Refresh the page or try again.';
+      submit.disabled = cancel.disabled = false;
+    }
+  };
+}
+
+async function landing(api, id, account, host, current, title, signIn) {
+  const uid = account?.user.uid;
+  const [snapshot, submission, invitation, review] = await Promise.all([
+    api.get(id), uid && api.getApplication(id, uid), uid && api.invited(id, uid), uid && api.reviewing(id, uid),
+  ]);
+  if (!current()) return;
+  const p = { ...snapshot.data(), id, outcome: submission?.data()?.status,
+    invited: invitation?.exists(), reviewer: review?.exists() };
+  if (p.status !== 'active' || (p.privacy === 'private' && !p.invited && !p.reviewer && p.outcome !== 'accepted')) {
+    throw new Error('Unavailable');
+  }
+  title(p.name);
+  const box = el('div', '', 'application-box');
+  box.append(el('h2', outcomes[p.outcome] || (p.reviewer ? 'Reviewer' : intake(p))));
+  if (eligible(p)) {
+    box.append(el('p', 'Applications are reviewed by the project team.'));
+    box.append(account ? button(p.outcome ? 'Apply again' : 'Apply to join', () => application(box, p, account, api, current))
+      : button('Sign in to apply', signIn));
+  } else if (p.outcome === 'rejected') box.append(el('p', 'Reapplication is currently unavailable.'));
+  host.replaceChildren(el('p', audiences[p.privacy] + ' · ' + scheduleLabel(p), 'project-meta'),
+    el('p', p.description, 'project-copy'), box);
+}
+
+// Account changes invalidate all outstanding reads and application callbacks.
+export function discovery(api, signIn) {
+  const host = document.getElementById('home');
+  let key, generation = 0, pageTitle, searchState = {};
+  function title(name) {
+    pageTitle = name;
+    document.getElementById('title').textContent = name;
+    document.title = name + ' · DermLab';
+  }
+  return async function show(screen, id, account, force = false) {
+    const next = [screen, id, account?.user.uid].join('/');
+    if (!force && next === key) {
+      if (pageTitle) title(pageTitle);
+      return;
+    }
+    const token = ++generation;
+    const current = () => token === generation;
+    key = next;
+    pageTitle = '';
+    host.replaceChildren();
+    host.hidden = !['project', 'directory', 'home'].includes(screen);
+    if (host.hidden) { searchState = {}; return; }
+    host.append(el('p', id ? 'Loading project…' : 'Loading projects…'));
+    try {
+      if (id) return await landing(api, id, account, host, current, title, signIn);
+      const mine = account ? await activity(api, account.user.uid, current) : [];
+      if (!current()) return;
+      host.replaceChildren();
+      browse(host, mine, !!account, searchState, api, current);
+    } catch {
+      if (!current()) return;
+      const retry = button('Try again', () => show(screen, id, account, true), 'text');
+      host.replaceChildren(el('p', id ? 'This project is unavailable or access is restricted.' : 'Could not load projects.'), retry);
+      if (id && !account) host.append(button('Sign in', signIn));
+    }
+  };
+}

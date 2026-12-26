@@ -279,3 +279,53 @@ test('project schedules are calendar days and require a start date', async () =>
   assert.equal(saved.status, 'active');
   assert.equal(saved.applicationMethod, 'apply');
 });
+
+test('anonymous discovery and project links expose only active anyone projects, never applications', async () => {
+  const guest = service(env.unauthenticatedContext().firestore());
+  await admin.create(projectData('open-web'));
+  await admin.update('open-web', { privacy: 'anyone', applicationMethod: 'apply' });
+  await assertFails(guest.get('open-web'));
+  await admin.update('open-web', { status: 'active' });
+  await assertSucceeds(guest.get('open-web'));
+  await assertFails(guest.get('listed'));
+  const results = (await guest.discover(undefined, false)).docs;
+  assert.deepEqual(results.map(d => d.id), ['open-web']);
+  await assertFails(guest.discover());
+  const { api, who } = await applicant('public-applicant');
+  await assertFails(guest.apply('open-web', who));
+  assert.ok((await api.discover()).docs.some(d => d.id === 'open-web'));
+  await api.apply('open-web', who);
+  await assertFails(guest.getApplication('open-web', who.uid));
+  await assertFails(guest.applications('open-web'));
+  await admin.update('open-web', { status: 'archived' });
+  await assertFails(guest.get('open-web'));
+  assert.equal((await guest.discover(undefined, false)).size, 0);
+});
+
+test('account activity is owner-only, tracks assignments and cannot be forged or orphaned', async () => {
+  const id = 'my-study';
+  const { db, api, who } = await applicant('activity');
+  const other = service(user('peer'));
+  await admin.create(projectData(id));
+  await admin.update(id, { status: 'active', applicationMethod: 'invite_only' });
+  for (const group of ['projectApplications', 'projectInvitations', 'projectReviews']) {
+    await assertFails(setDoc(doc(db, 'profiles', who.uid, group, id), {}));
+    await assertFails(other.activity(who.uid, group));
+    await assertFails(getDocs(collection(db, 'profiles', who.uid, group)));
+  }
+  await assertFails(setDoc(doc(user('admin'), 'projects', id, 'invitations', who.uid), { createdAt: serverTimestamp() }));
+  await admin.invite(id, who.uid);
+  assert.equal((await api.activity(who.uid, 'projectInvitations')).docs[0].id, id);
+  await admin.assignReviewer(id, who.uid);
+  assert.equal((await api.activity(who.uid, 'projectReviews')).size, 1);
+  await admin.removeReviewer(id, who.uid);
+  assert.equal((await api.activity(who.uid, 'projectReviews')).size, 0);
+  await api.apply(id, who);
+  await admin.cancelInvite(id, who.uid);
+  assert.equal((await api.activity(who.uid, 'projectInvitations')).size, 0);
+  const links = await api.activity(who.uid, 'projectApplications');
+  assert.equal(links.docs[0].id, id);
+  assert.deepEqual(links.docs[0].data(), { name: 'Research' });
+  await assertFails(deleteDoc(links.docs[0].ref));
+  await assertFails(api.get(id));
+});

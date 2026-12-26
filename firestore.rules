@@ -38,6 +38,30 @@ service cloud.firestore {
       allow get: if verified() && uid == request.auth.uid;
     }
 
+    // Per-account references avoid scanning projects to find a user's activity.
+    // Only the underlying application or assignment can confer access.
+    match /profiles/{uid}/{group}/{projectId} {
+      function ownIndex() {
+        return verified() && request.auth.uid == uid &&
+          group in ['projectApplications', 'projectInvitations', 'projectReviews'];
+      }
+      function assignment() {
+        let kind = group == 'projectInvitations' ? 'invitations' : 'reviewers';
+        return /databases/$(database)/documents/projects/$(projectId)/$(kind)/$(uid);
+      }
+      function assignmentIndex() {
+        return group in ['projectInvitations', 'projectReviews'] && admin();
+      }
+      allow get: if ownIndex();
+      allow list: if ownIndex() && request.query.limit != null && request.query.limit <= 50;
+      allow create: if (ownIndex() && group == 'projectApplications' &&
+        request.resource.data.keys().hasOnly(['name']) &&
+        request.resource.data.name == get(/databases/$(database)/documents/projects/$(projectId)).data.name &&
+        existsAfter(/databases/$(database)/documents/projects/$(projectId)/applications/$(uid))) ||
+        (assignmentIndex() && request.resource.data.keys().size() == 0 && existsAfter(assignment()));
+      allow delete: if assignmentIndex() && !existsAfter(assignment());
+    }
+
     match /projects/{projectId} {
       function root() {
         return /databases/$(database)/documents/projects/$(projectId);
@@ -78,12 +102,14 @@ service cloud.firestore {
           providedText(d.name, 120) && d.type is string && d.type.matches('[a-z][a-z0-9_-]{0,63}') &&
           d.description is string && d.description.size() <= 4000 &&
           d.description.matches('(?s).*[^\\s].*') && textList(d.questions, 300) &&
-          d.privacy in ['public', 'private'] && d.status in ['draft', 'active', 'archived'] &&
+          d.privacy in ['public', 'anyone', 'private'] && d.status in ['draft', 'active', 'archived'] &&
           d.applicationMethod in ['closed', 'apply', 'invite_only'] &&
           d.updatedAt == request.time;
       }
       function discoverable() {
-        return verified() && resource.data.privacy == 'public' && resource.data.status == 'active';
+        // 'public' retains the original signed-in audience. Only 'anyone' is anonymous.
+        return resource.data.status == 'active' && (resource.data.privacy == 'anyone' ||
+          (resource.data.privacy == 'public' && verified()));
       }
       function page() {
         return request.query.limit != null && request.query.limit <= 50;
@@ -99,14 +125,18 @@ service cloud.firestore {
           request.resource.data.createdAt == request.time;
       }
       match /reviewers/{uid} {
-        allow create: if admin() && newAssignment();
-        allow delete: if admin();
+        allow create: if admin() && newAssignment() &&
+          existsAfter(/databases/$(database)/documents/profiles/$(uid)/projectReviews/$(projectId));
+        allow delete: if admin() &&
+          !existsAfter(/databases/$(database)/documents/profiles/$(uid)/projectReviews/$(projectId));
         allow get: if admin() || (verified() && request.auth.uid == uid);
         allow list: if admin() && page();
       }
       match /invitations/{uid} {
-        allow create: if admin() && newAssignment();
-        allow delete: if admin();
+        allow create: if admin() && newAssignment() &&
+          existsAfter(/databases/$(database)/documents/profiles/$(uid)/projectInvitations/$(projectId));
+        allow delete: if admin() &&
+          !existsAfter(/databases/$(database)/documents/profiles/$(uid)/projectInvitations/$(projectId));
         allow get: if admin() || (verified() && request.auth.uid == uid);
         allow list: if admin() && page();
       }
@@ -116,7 +146,7 @@ service cloud.firestore {
           let p = get(root()).data;
           return p.status == 'active' && (p.applicationMethod == 'apply' ||
             p.applicationMethod == 'invite_only') &&
-            ((p.privacy == 'public' && p.applicationMethod == 'apply') || invited());
+            ((p.privacy in ['public', 'anyone'] && p.applicationMethod == 'apply') || invited());
         }
         function validSubmission() {
           let a = request.resource.data;
@@ -149,7 +179,8 @@ service cloud.firestore {
             a.diff(resource.data).affectedKeys().hasOnly(['status', 'revokedAt', 'revokedBy']);
         }
         allow create: if verified() && request.auth.uid == uid &&
-          request.resource.data.attempt == 1 && acceptingApplications() && validSubmission();
+          request.resource.data.attempt == 1 && acceptingApplications() && validSubmission() &&
+          existsAfter(/databases/$(database)/documents/profiles/$(uid)/projectApplications/$(projectId));
         allow get: if (verified() && request.auth.uid == uid) || reviewer();
         allow list: if reviewer() && page();
         allow update: if (verified() && request.auth.uid == uid && reapply()) ||

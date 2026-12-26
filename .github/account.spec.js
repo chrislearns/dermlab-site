@@ -70,10 +70,10 @@ test('sign up and sign in share Google authentication without exposing private s
 });
 
 async function openEditor(page) {
-  await expect(page.locator('#heading')).toHaveText('More coming soon');
+  await expect(page.locator('#heading')).toHaveText('My projects');
   await expect(page.locator('#profile')).toBeHidden();
   await checkLayout(page);
-  await page.locator('#home a').click();
+  await page.locator('#tabs a[href="#edit"]').click();
   await expect(page.locator('#heading')).toHaveText('Edit profile');
   await expect(page.locator('#profile')).toBeVisible();
 }
@@ -143,7 +143,7 @@ test('saved profiles support editing and retry after a failed write', async ({ p
   await signIn(page, { profile, writeFails: true });
   await openEditor(page);
   await expect(page.locator('#firstName')).toHaveValue('Alex');
-  expect((await readState(page)).reads).toEqual(['profiles/sample']);
+  expect((await readState(page)).reads.filter(path => path.split('/').length === 2)).toEqual(['profiles/sample']);
   await checkLayout(page);
   await page.locator('#institution').fill('New Lab');
   await page.locator('#save-profile').click();
@@ -191,7 +191,7 @@ const draft = { name: 'Sample study', status: 'draft', privacy: 'private', appli
 
 test('only confirmed admins can switch views, including when navigating by URL', async ({ page }) => {
   await signIn(page, { profile });
-  await expect(page.locator('#heading')).toHaveText('More coming soon');
+  await expect(page.locator('#heading')).toHaveText('My projects');
   expect((await readState(page)).rolePath).toBe('projectAdmins/sample');
   await page.evaluate(() => { window.location.hash = 'admin'; });
   await expect(page.locator('#views')).toBeHidden();
@@ -205,7 +205,7 @@ test('only confirmed admins can switch views, including when navigating by URL',
     await expect(page.locator('#views')).toBeHidden();
     await expect(page.locator('#role-note')).toBeHidden();
   }
-  expect((await readState(page)).reads).toEqual(['profiles/sample']);
+  expect((await readState(page)).reads.filter(path => path.split('/').length === 2)).toEqual(['profiles/sample']);
 });
 
 test('admins switch home and profile in place with a shared draft and one profile write', async ({ page }) => {
@@ -245,7 +245,7 @@ test('losing the admin role or signing out clears project data and ignores stale
   await update(page, { admin: false });
   await page.evaluate(() => { window.refreshRole(); window.finishRead(); });
   await expect(page.locator('#views')).toBeHidden();
-  await expect(page.locator('#heading')).toHaveText('More coming soon');
+  await expect(page.locator('#heading')).toHaveText('My projects');
   await expect(page.locator('#project-list')).toBeEmpty();
   await update(page, { admin: true, delay: false });
   await page.evaluate(() => window.refreshRole());
@@ -345,4 +345,123 @@ test('edit shared details without changing project settings and clear the form o
   await expect(page.locator('#project-name')).toHaveValue('');
   await expect(page.locator('#project-new')).toBeHidden();
   expect((await readState(page)).writes).toHaveLength(2);
+});
+
+const webStudy = { id: 'web', name: 'Open research', status: 'active', privacy: 'anyone',
+  applicationMethod: 'apply', type: 'annotation', questions: ['What interests you?'],
+  description: 'Study clinical photography.', startDate: '2026-12-26T00:00:00Z' };
+const signedStudy = { ...webStudy, id: 'signed', privacy: 'public', name: 'Members study', applicationMethod: 'closed' };
+const privateStudy = { ...webStudy, id: 'restricted', privacy: 'private', name: 'Private study', applicationMethod: 'invite_only' };
+
+test('public directory filters audiences and sign-in returns to the project to apply', async ({ page }) => {
+  await page.goto('/account/');
+  await update(page, { profile, projects: [webStudy, signedStudy, privateStudy, draft] });
+  await page.locator('#public-projects').click();
+  await expect(page.locator('.project-link')).toHaveCount(1);
+  await expect(page.locator('.project-link')).toContainText(webStudy.name);
+  await page.locator('.project-link').click();
+  await expect(page).toHaveURL('/account/#project/web');
+  await expect(page.locator('#heading')).toHaveText(webStudy.name);
+  await expect(page.locator('.project-meta')).toContainText('Anyone');
+  await page.getByRole('button', { name: 'Sign in to apply' }).click();
+  await page.getByRole('button', { name: 'Apply to join' }).click();
+  await expect(page.locator('.application-box:visible')).toContainText(profile.institution);
+  const answer = page.getByLabel('What interests you?');
+  await answer.fill('   ');
+  const submit = page.getByRole('button', { name: 'Submit application' });
+  await submit.click();
+  await expect(page.locator('.application-box [role=alert]')).toContainText('Answer each');
+  await checkLayout(page);
+  await answer.fill('  Photography  ');
+  await update(page, { writeFails: true });
+  await submit.click();
+  await expect(page.locator('.application-box [role=alert]')).toContainText('Could not submit');
+  await update(page, { writeFails: false });
+  await submit.click();
+  await expect(page.locator('.application-box')).toContainText('Application submitted');
+  const { writes } = await readState(page);
+  expect(writes.map(w => w.path)).toEqual(['profiles/sample/projectApplications/web', 'projects/web/applications/sample']);
+  expect(writes[1].data).toMatchObject({ answers: ['Photography'], status: 'pending', attempt: 1 });
+  await page.locator('#project-return').click();
+  await expect(page.locator('.project-link')).toHaveCount(2);
+  await expect(page.locator('a[href="#project/web"]')).toContainText('Pending review');
+  await page.locator('a[href="#project/web"]').click();
+  await expect(page.locator('.application-box')).toContainText('Pending review');
+  await expect(page.getByRole('button', { name: 'Apply to join' })).toHaveCount(0);
+  await page.locator('#sign-out').click();
+  await expect(page.locator('#home')).toBeEmpty();
+});
+
+test('signed-in discovery searches beyond the first page and respects closed intake', async ({ page }) => {
+  const many = Array.from({length: 50}, (_, i) => ({ ...webStudy, id: 'test-' + i, name: 'Test ' + i }));
+  await signIn(page, { profile, projects: [...many, signedStudy, privateStudy, draft] });
+  await expect(page.locator('#home')).toContainText('haven’t joined');
+  const search = page.getByRole('searchbox');
+  await expect(page.locator('.project-link')).toHaveCount(10);
+  expect((await readState(page)).reads.filter(path => path === 'projects')).toHaveLength(1);
+  await search.fill('MEMBERS photography');
+  await expect(page.locator('.project-link')).toHaveCount(1);
+  await page.getByRole('checkbox', { name: 'Open to apply' }).check();
+  await expect(page.locator('#home')).toContainText('No matching projects');
+  await page.getByRole('checkbox', { name: 'Open to apply' }).uncheck();
+  await page.locator('.project-link').click();
+  await expect(page.locator('.application-box')).toHaveText('Applications closed');
+  await expect(page.locator('.application-box button')).toHaveCount(0);
+  await page.locator('#project-return').click();
+  await expect(search).toHaveValue('MEMBERS photography');
+  await search.fill('Private study');
+  await expect(page.locator('#home')).toContainText('No matching projects');
+  await checkLayout(page);
+});
+
+test('private invitations, memberships and application outcomes stay associated with the right project', async ({ page }) => {
+  await signIn(page, { profile, projects: [privateStudy, signedStudy, webStudy], records: {
+    'profiles/sample/projectInvitations/restricted': {},
+    'projects/restricted/invitations/sample': {},
+    'profiles/sample/projectApplications/signed': {name: signedStudy.name},
+    'projects/signed/applications/sample': {status:'accepted', attempt:1},
+    'profiles/sample/projectApplications/web': {name: webStudy.name},
+    'projects/web/applications/sample': {status:'rejected', attempt:1},
+  } });
+  await expect(page.locator('a[href="#project/signed"]')).toContainText('Member');
+  await expect(page.locator('a[href="#project/restricted"]')).toContainText('Invited');
+  await page.locator('a[href="#project/restricted"]').click();
+  await expect(page.getByRole('button', { name: 'Apply to join' })).toBeVisible();
+  await page.locator('#project-return').click();
+  await page.locator('a[href="#project/web"]').click();
+  await page.getByRole('button', { name: 'Apply again' }).click();
+  await page.getByLabel('What interests you?').fill('Research');
+  await page.getByRole('button', {name:'Submit application'}).click();
+  await expect(page.locator('.application-box')).toContainText('Application submitted');
+  expect((await readState(page)).writes[0].path).toBe('projects/web/applications/sample/history/1');
+});
+
+test('restricted direct links reveal no metadata and directory failures can be retried', async ({ page }) => {
+  await page.goto('/account/');
+  await update(page, { projects: [privateStudy, signedStudy], directoryError: true });
+  await page.evaluate(() => { location.hash = 'project/signed'; });
+  await expect(page.locator('#home')).toContainText('access is restricted');
+  await expect(page.locator('body')).not.toContainText(signedStudy.name);
+  await page.locator('#project-return').click();
+  await expect(page.locator('#home')).toContainText('Could not load');
+  await update(page,{directoryError:false});
+  await page.locator('#home').getByRole('button', { name:'Try again' }).click();
+  await expect(page.locator('#home')).toContainText('No public projects');
+});
+
+test('admins choose audience, project state and recruitment separately', async ({page}) => {
+  await signIn(page,{profile,admin:true,projects:[{...draft,id:'audience',startDate:webStudy.startDate}]});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'Edit project'}).click();
+  await page.locator('#project-privacy').selectOption('public');
+  await page.locator('#project-status-select').selectOption('active');
+  await page.locator('#project-save').click();
+  await expect(page.locator('#project-list')).toContainText('Signed-in users · Applications closed');
+  await page.getByRole('button',{name:'Edit project'}).click();
+  await page.locator('#project-privacy').selectOption('anyone');
+  await page.locator('#project-applicationMethod').selectOption('apply');
+  await page.locator('#project-save').click();
+  await expect(page.locator('#project-list')).toContainText('Anyone · Applications open');
+  expect((await readState(page)).writes[1].data).toMatchObject({privacy:'anyone',applicationMethod:'apply'});
 });
