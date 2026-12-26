@@ -39,7 +39,10 @@ export async function getDocFromServer(path) {
 export async function setDoc(path, data) {
   if (state.writeFails) throw new Error('Write failed');
   state.writes.push({ path, data });
-  state.profile = data;
+  if (path.startsWith('projects/')) {
+    if (!state.admin) throw new Error('Not authorized');
+    state.projects.unshift({ ...data, id: path.split('/')[1] });
+  } else state.profile = data;
 }
 export async function verifyBeforeUpdateEmail(user, email) {
   if (state.reauthenticate) throw { code: 'auth/requires-recent-login' };
@@ -72,5 +75,13 @@ export async function getDocsFromServer({ name, first, count }) {
   if (!state.admin || state.projectError || name !== 'projects' || count !== 50) throw new Error('Project read failed');
   const rows = state.projects ?? [];
   if (state.delay) await new Promise(done => { window.finishRead = done; });
-  return { docs: rows.slice(first, first + count).map((data, i) => ({ index: first + i, data: () => data })) };
+  return { docs: rows.slice(first, first + count).map((data, i) => ({ id: data.id ?? 'study-' + (first + i), index: first + i, data: () => data })) };
+}
+
+export async function updateDoc(path, changes) {
+  if (!state.admin || state.writeFails) throw new Error('Write failed');
+  const row = state.projects.find((data, i) => path === 'projects/' + (data.id ?? 'study-' + i));
+  if (!row) throw new Error('Missing project');
+  state.writes.push({ path, data: changes });
+  Object.assign(row, changes);
 }

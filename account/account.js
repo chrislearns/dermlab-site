@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { projects } from './projects.mjs?v=3';
-import { overview } from './overview.mjs';
+import { projects } from './projects.mjs?v=4';
+import { overview } from './overview.mjs?v=4';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);

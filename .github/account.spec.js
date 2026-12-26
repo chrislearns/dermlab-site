@@ -278,3 +278,71 @@ test('admin project list handles retry, pagination, plain text and empty results
   await page.locator('#admin-view').click();
   await expect(page.locator('#project-status')).toHaveText('No projects yet.');
 });
+
+test('admins create private drafts with a required start date and optional end date', async ({ page }) => {
+  await signIn(page, { profile, admin: true, projects: [] });
+  await page.locator('#admin-view').click();
+  await page.locator('#project-new').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.locator('#project-name').fill('  Sample project  ');
+  await page.locator('#project-description').fill('  Review photos.  ');
+  await page.locator('#project-save').click();
+  expect((await readState(page)).writes).toEqual([]);
+  await page.locator('#project-start').fill('2026-12-26');
+  await page.locator('#project-end').fill('2026-12-25');
+  await page.locator('#project-save').click();
+  await expect(page.locator('#project-error')).toContainText('on or before');
+  expect((await readState(page)).writes).toEqual([]);
+  await checkLayout(page);
+  await page.locator('#project-end').fill('');
+  await page.locator('#project-save').click();
+  await expect(page.locator('#project-list summary')).toContainText('Sample project');
+  await expect(page.locator('.schedule')).toHaveText('Dec 26, 2026 · No end date');
+  const { writes } = await readState(page);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].path).toMatch(/^projects\/[0-9a-f-]{36}$/);
+  expect(writes[0].data).toMatchObject({
+    name: 'Sample project', description: 'Review photos.', type: 'general',
+    privacy: 'private', status: 'draft', applicationMethod: 'closed', endDate: null,
+  });
+  expect(await page.evaluate(() => window.fakeFirebase.writes[0].data.startDate.toISOString()))
+    .toBe('2026-12-26T00:00:00.000Z');
+});
+
+test('edit shared details without changing project settings and clear the form on role loss', async ({ page }) => {
+  await signIn(page, { profile, admin: true, projects: [{ ...draft, id: 'example-study' }] });
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await expect(page.locator('.schedule')).toHaveText('Unscheduled');
+  const edit = page.getByRole('button', { name: 'Edit project' });
+  await edit.click();
+  await page.locator('#project-name').fill('Discard');
+  await page.locator('#project-cancel').click();
+  await edit.click();
+  await expect(page.locator('#project-name')).toHaveValue(draft.name);
+  await page.locator('#project-name').fill('Image screening');
+  await page.locator('#project-start').fill('2028-02-29');
+  await page.locator('#project-end').fill('2028-03-31');
+  await update(page, { writeFails: true });
+  await page.locator('#project-save').click();
+  await expect(page.locator('#project-error')).toContainText('Could not save');
+  await update(page, { writeFails: false });
+  await page.locator('#project-save').click();
+  await expect(page.locator('.schedule')).toHaveText('Feb 29, 2028 – Mar 31, 2028');
+  const { writes } = await readState(page);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].path).toBe('projects/example-study');
+  expect(Object.keys(writes[0].data).sort()).toEqual(['description', 'endDate', 'name', 'startDate', 'updatedAt']);
+  await edit.click();
+  await expect(page.locator('#project-end')).toHaveValue('2028-03-31');
+  await page.locator('#project-end').fill('');
+  await page.locator('#project-save').click();
+  await expect(page.locator('.schedule')).toHaveText('Feb 29, 2028 · No end date');
+  await edit.click();
+  await update(page, { admin: false });
+  await page.evaluate(() => window.refreshRole());
+  await expect(page.locator('#project-dialog')).toBeHidden();
+  await expect(page.locator('#project-name')).toHaveValue('');
+  await expect(page.locator('#project-new')).toBeHidden();
+  expect((await readState(page)).writes).toHaveLength(2);
+});

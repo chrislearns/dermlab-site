@@ -142,3 +142,16 @@ h1 em:empty:after{content:none}
 [data-screen="admin"] h1 em{display:block}
 @media(max-width:760px),(max-height:780px){#views{margin-bottom:22px}#views button{padding:0 13px}}
 #project-status:empty{display:none}
+
+#project-dialog{width:min(540px,94vw);max-height:94svh;overflow:auto;color-scheme:dark}
+#project-dialog .eyebrow{margin-bottom:12px}
+#project-dialog label{margin-top:17px}
+#project-dialog textarea{display:block;resize:vertical;width:100%;min-height:90px;border:1px solid #ffffff36;padding:12px 15px;border-radius:12px;background:#141313;color:white;font:16px/1.42 DM,Arial,sans-serif}
+#project-dialog textarea:focus{outline:none;border-color:var(--accent)}
+#project-dialog input[type=date]{display:block;appearance:none;max-width:100%;min-width:0}
+#project-hint{font-size:14px;line-height:1.5}
+#project-new{margin:26px 0 0;height:44px;gap:14px;font-size:15px}
+#project-new span{font-size:22px;font-weight:400}
+#project-list .text{margin-top:15px}
+#project-list .schedule{font-size:14px;color:#ffb79e}
+@media(max-width:480px){#project-dialog{padding:22px}#project-dialog .project-dates{display:block}#project-dialog .actions{gap:16px}}

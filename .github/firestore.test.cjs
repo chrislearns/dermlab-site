@@ -61,7 +61,8 @@ test('reject invalid, oversized, missing and additional fields or a forged times
 });
 
 const identity = uid => ({ uid, email: uid + '@example.test' });
-const projectData = id => ({ id, name: 'Research', type: 'clinical-review' });
+const projectData = id => ({ id, name: 'Research', type: 'clinical-review', description: 'Review images.',
+  startDate: new Date('2027-03-01T00:00:00Z') });
 const open = { status: 'active', privacy: 'public', applicationMethod: 'apply' };
 const entry = (db, id, uid) => doc(db, 'projects', id, 'applications', uid);
 async function applicant(uid) {
@@ -248,4 +249,33 @@ test('reapplication requires continued eligibility, an exact archive and a fresh
   assert.equal((await admin.history(id, who.uid)).size, 2);
   await admin.decide(id, who.uid, identity('admin'), 'accepted', 3);
   await assertFails(api.apply(id, who));
+});
+
+test('project schedules are calendar days and require a start date', async () => {
+  const id = 'schedule';
+  const startDate = new Date('2028-02-29T00:00:00Z');
+  const endDate = new Date('2028-04-03T00:00:00Z');
+  await assertFails(admin.create({ id, name: 'No start', description: 'Missing date' }));
+  await admin.create({ id, startDate, name: 'New study', description: 'First line.\nSecond line.' });
+  const draft = (await admin.get(id)).data();
+  assert.equal(draft.type, 'general');
+  assert.equal(draft.startDate.toDate().toISOString(), startDate.toISOString());
+  assert.equal(draft.endDate, null);
+  for (const invalid of [{ startDate: null }, { startDate: null, endDate }, { startDate: '2028-02-29' },
+    { startDate: new Date('2028-02-29T00:10:00Z') }, { startDate, endDate: new Date(0) },
+    { startDate, endDate: '2028-04-01' }, { description: '  ' }]) {
+    await assertFails(admin.update(id, invalid));
+  }
+  await admin.update(id, { startDate, endDate: startDate });
+  await admin.update(id, { ...open, endDate });
+  await assertFails(admin.update(id, { startDate: null, endDate: null }));
+  await assertFails(service(user('reader')).update(id, { name: 'Replaced' }));
+  await admin.update(id, { name: 'Updated', endDate: null });
+  const saved = (await admin.get(id)).data();
+  assert.equal(saved.name, 'Updated');
+  assert.equal(saved.startDate.toDate().toISOString(), startDate.toISOString());
+  assert.equal(saved.endDate, null);
+  assert.equal(saved.privacy, 'public');
+  assert.equal(saved.status, 'active');
+  assert.equal(saved.applicationMethod, 'apply');
 });
