@@ -345,3 +345,40 @@ test('synopses are optional, single-line and editable only by admins', async () 
   await admin.update(id, { synopsis: sdk.deleteField() });
   assert.equal((await admin.get(id)).data().synopsis, undefined);
 });
+
+test('only a verified admin with the protected account flag can accept their own pending application', async () => {
+  const id = 'own-approval';
+  const { api, db, who } = await applicant('flagged');
+  const role = doc(db, 'projectAdmins', who.uid);
+  const grant = value => env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'projectAdmins', who.uid), { canApproveOwnApplications: value });
+  });
+  const approve = () => api.decide(id, who.uid, who, 'accepted', 1);
+  await admin.create(projectData(id));
+  await admin.update(id, open);
+  await api.apply(id, who);
+  await admin.assignReviewer(id, who.uid);
+  await assertFails(approve());
+  await grant(false);
+  await assertFails(approve());
+  await assertFails(updateDoc(role, { canApproveOwnApplications: true }));
+  await assertFails(updateDoc(ref(db, who.uid), { canApproveOwnApplications: true, updatedAt: serverTimestamp() }));
+  await grant(true);
+  await assertFails(service(user(who.uid, false)).decide(id, who.uid, who, 'accepted', 1));
+  await assertFails(api.decide(id, who.uid, who, 'rejected', 1));
+  await assertFails(api.decide(id, who.uid, who, 'accepted', 2));
+  await assertFails(api.decide(id, who.uid, identity('admin'), 'accepted', 1));
+  await admin.update(id, { status: 'archived' });
+  await assertFails(approve());
+  await admin.update(id, { status: 'active' });
+  await grant(false);
+  await assertFails(approve());
+  await grant(true);
+  await approve();
+  const saved = (await api.getApplication(id, who.uid)).data();
+  assert.equal(saved.status, 'accepted');
+  assert.equal(saved.decidedBy, who.uid);
+  assert.ok(saved.decidedAt);
+  await assertFails(approve());
+  await assertFails(api.revoke(id, who.uid, who));
+});

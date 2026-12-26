@@ -29,7 +29,9 @@ project ID, type, questions, privacy, application method and status intact. Exte
 form and schedule presentation in account/project-details.mjs, the SDK in account/projects.mjs,
 the Firestore field allowlist and both test suites together. Keep task-specific fields separate.
 
-Use the synopsis for one sentence of up to 180 characters. Cards fall back to the description if it is absent or empty. Discovery searches both fields. Use [label](https://example.org) in descriptions for named HTTPS links. Other markup stays plain text.
+Use the synopsis for one sentence of up to 180 characters. Cards fall back to the description if it is absent or empty. Discovery searches both fields. The synopsis uses inline Markdown and the description uses block Markdown. Both keep the original source for editing. Cards preserve the project link and render resource labels without nested links. The detail page supports HTTPS links and images from the site's public /assets/ folder. Never add private photo URLs or access tokens to these fields. Raw HTML stays text.
+
+The renderer uses the lexer from marked 18.4.4, vendored from the npm package's lib/marked.esm.js as account/marked.mjs with its license. Keep the rendering allowlist in account/markdown.mjs when updating the dependency.
 
 ## Visibility and discovery
 
@@ -53,7 +55,7 @@ Search matches terms across accessible project names, descriptions and types. Fi
 2. Assign reviewers with assignReviewer(id, uid). Use invite(id, uid) for private or restricted recruitment. Give the invitee the project ID separately. There is no automated email.
 3. Use update(id, changes) to activate the project. The public value means discoverable to verified accounts. Only anyone allows anonymous discovery. Private projects require an invitation to apply even when the method is apply. The invite_only method requires an invitation even on a public project. Closed intake blocks submissions while letting reviewers finish pending decisions on active projects. Draft or archived projects block decisions and ordinary discovery.
 4. Use discover() for signed-in discovery, discover(undefined, false) for anonymous discovery and get(id) for a direct lookup. Call apply(id, user, displayedQuestions, answers) after profile completion. Firestore verifies the profile, email and exact displayed prompts against current records. Reviewers see the snapshot only. Profile edits do not rewrite past submissions.
-5. Call applications(id, 'pending') for the review queue. Use decide(id, uid, reviewer, 'accepted', attempt) or 'rejected'. Self-review and overwriting completed decisions are denied. Use applications(id, 'accepted') for the roster. Call revoke(id, uid, reviewer) to end membership while preserving the decision. Cancel a separate invitation with cancelInvite if private visibility should end too.
+5. Call applications(id, 'pending') for the review queue. Use decide(id, uid, reviewer, 'accepted', attempt) or 'rejected'. Self-review is denied by default. Completed decisions cannot be overwritten. Use applications(id, 'accepted') for the roster. Call revoke(id, uid, reviewer) to end membership while preserving the decision. Cancel a separate invitation with cancelInvite if private visibility should end too.
 6. Rejected applicants can immediately apply again while eligible. The same batch must save an exact immutable copy under applications/{uid}/history/{attempt} and increment the attempt number. Read history(id, uid) for earlier decisions. Pass the displayed attempt number when deciding to avoid reviewing a superseded submission. Pending, accepted and revoked records cannot be resubmitted.
 7. Use getApplication(id, uid) to read an individual outcome. List queries return up to 50 documents. Pass the last document snapshot as the final cursor argument to request another page. Each applicant writes a separate document, so submissions never contend on a shared counter or roster.
 
@@ -69,3 +71,5 @@ The queue opens on Pending. Expand an applicant to read their submitted profile,
 Choose Accept or Reject, verify the applicant and project, then confirm. Refresh after a conflict before making a new decision.
 Accepted, Rejected and Revoked show current outcomes. Earlier attempts stay attached to the current application.
 Closing intake leaves decisions available on active projects. Approval grants project membership only.
+
+Self-approval is an operator-only boolean on the verified user's existing projectAdmins document. Only an explicit canApproveOwnApplications value of true permits accepting one's own pending application on an active project. The standard confirmation, audit fields and attempt checks still apply. This grants no self-rejection or self-revocation. Remove the field or set it to false to disable the exception. Profile edits and assignment records cannot change it.

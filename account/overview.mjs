@@ -1,4 +1,4 @@
-import { projectEditor, scheduleLabel, audiences, projectCopy } from './project-details.mjs?v=8';
+import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=9';
 
 // Drop results from an earlier screen or session, even if a read finishes after sign-out.
 export function overview(projects, review) {
@@ -29,12 +29,7 @@ export function overview(projects, review) {
     schedule.className = 'schedule';
     schedule.textContent = scheduleLabel(project);
     details.append(summary, intake, schedule);
-    if (project.synopsis) {
-      const synopsis = document.createElement('p');
-      synopsis.className = 'project-synopsis';
-      synopsis.textContent = project.synopsis;
-      details.append(synopsis);
-    }
+    if (project.synopsis) details.append(synopsisCopy(project.synopsis));
     if (project.description) details.append(projectCopy(project.description));
     const edit = document.createElement('button');
     edit.type = 'button';

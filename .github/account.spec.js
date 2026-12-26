@@ -668,3 +668,68 @@ test('cards and search use the synopsis while descriptions link only named HTTPS
   await expect(page.locator('a[href="#project/web"] small')).toContainText('Read the paper or data.');
   await checkLayout(page);
 });
+
+test('self-approval needs the live admin flag and a confirmed acceptance', async ({ page }) => {
+  const path = 'projects/signed/applications/sample';
+  const dialog = reviewDialog(page);
+  await adminQueue(page, { [path]: { ...applicant, ...profile } }, { canApproveOwnApplications: true });
+  await dialog.locator('summary').click();
+  await expect(dialog.getByRole('button', { name: 'Reject' })).toHaveCount(0);
+  await choose(page, 'Approve my application');
+  await expect(dialog).toContainText('Approve your own application for Members study?');
+  await choose(page, 'Cancel');
+  expect((await readState(page)).writes).toEqual([]);
+  await update(page, { canApproveOwnApplications: false });
+  await page.evaluate(() => window.refreshRole());
+  await expect(dialog).toBeHidden();
+  await reviewButton(page).click();
+  await dialog.locator('summary').click();
+  await expect(dialog).toContainText('Another reviewer must decide your application.');
+  await update(page, { canApproveOwnApplications: true });
+  await page.evaluate(() => window.refreshRole());
+  await reviewButton(page).click();
+  await dialog.locator('summary').click();
+  await choose(page, 'Approve my application');
+  await choose(page, 'Confirm acceptance');
+  await expect(dialog).toContainText('Alex Lee was accepted.');
+  expect((await readState(page)).writes).toEqual([{ path, data: {
+    status: 'accepted', attempt: 1, decidedBy: 'sample', decidedAt: 'server-time',
+  } }]);
+});
+
+test('Markdown in project cards, details, admin and editor previews keeps project markup inert', async ({ page }) => {
+  const synopsis = 'Review **clinical** photos with [the *team*](https://example.org/team).';
+  const description = '## Steps\n\n- Read the **guide**\n- Mark *yes* or *no*\n\n![Site example](/assets/1.webp)\n\n' +
+    '![Remote](https://example.org/pixel.png) [No](javascript:void) <img src=x onerror=alert(1)>';
+  await signIn(page, { profile, admin: true, projects: [{ ...webStudy, synopsis, description }] });
+  const card = page.locator('.project-link');
+  await expect(card.locator('small strong')).toHaveText('clinical');
+  await expect(card.locator('small em')).toHaveText('team');
+  await expect(card.locator('a,img')).toHaveCount(0);
+  await page.getByRole('searchbox').fill('clinical photos');
+  await card.click();
+  await expect(page.locator('.project-about a')).toHaveCount(1);
+  await expect(page.locator('.project-about a')).toHaveAttribute('href', 'https://example.org/team');
+  await expect(page.locator('.project-copy h3')).toHaveText('Steps');
+  await expect(page.locator('.project-copy li')).toHaveCount(2);
+  await expect(page.locator('.project-copy img')).toHaveCount(1);
+  await expect(page.locator('.project-copy img')).toHaveAttribute('alt', 'Site example');
+  await expect(page.locator('.project-copy')).toContainText('<img src=x');
+  await checkLayout(page);
+  await page.locator('#project-return').click();
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await expect(page.locator('#project-list .project-synopsis strong')).toHaveText('clinical');
+  await expect(page.locator('#project-list li')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Edit project' }).click();
+  await expect(page.locator('#project-synopsis')).toHaveValue(synopsis);
+  await page.locator('#project-preview summary').click();
+  await expect(page.locator('#project-render li')).toHaveCount(2);
+  await page.locator('#project-synopsis').fill('New *goal*');
+  await page.locator('#project-description').fill('**Short** example');
+  await expect(page.locator('#project-render em')).toHaveText('goal');
+  await expect(page.locator('#project-render strong')).toHaveText('Short');
+  await page.locator('#project-save').click();
+  await expect(page.locator('#project-list .project-synopsis em')).toHaveText('goal');
+  expect((await readState(page)).writes[0].data).toMatchObject({ synopsis: 'New *goal*', description: '**Short** example' });
+});

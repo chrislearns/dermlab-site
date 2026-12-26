@@ -82,6 +82,7 @@ export function onSnapshot(path, options, change, fail) {
     change({
       metadata: { fromCache: !!state.cached, hasPendingWrites: !!state.pending },
       exists: () => !!state.admin,
+      data: () => ({ canApproveOwnApplications: state.canApproveOwnApplications }),
     });
   };
   window.refreshRole = refresh;
@@ -139,7 +140,8 @@ export async function updateDoc(path, changes) {
   const [, id, group, uid] = path.split('/');
   if (group === 'applications') {
     const record = state.records[path];
-    if (!canReview(id) || state.writeFails || uid === 'sample' || changes.decidedBy !== 'sample' ||
+    const ownApproval = state.admin && state.canApproveOwnApplications === true && changes.status === 'accepted';
+    if (!canReview(id) || state.writeFails || (uid === 'sample' && !ownApproval) || changes.decidedBy !== 'sample' ||
         record.status !== 'pending' || changes.attempt !== record.attempt ||
         !state.projects.some(p => p.id === id && p.status === 'active')) throw new Error('Invalid decision');
     state.writes.push({ path, data: changes });

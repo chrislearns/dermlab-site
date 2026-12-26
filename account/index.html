@@ -8,12 +8,13 @@
   <meta name="theme-color" content="#080808">
   <link rel="icon" href="/assets/mark.svg">
   <link rel="stylesheet" href="./account.css?v=6">
-  <link rel="stylesheet" href="./discovery.css?v=8">
+  <link rel="stylesheet" href="./discovery.css?v=9">
+  <link rel="stylesheet" href="./markdown.css?v=9">
   <link rel="stylesheet" href="./reviews.css?v=7">
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="./account.js?v=8"></script>
+  <script type="module" src="./account.js?v=9"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -90,9 +91,10 @@
       <div class="eyebrow">Project administration</div>
       <h2 id="project-title"><span id="project-action">Edit</span> <em>project<span>.</span></em></h2>
       <label>Project name<input name="name" id="project-name" required maxlength="120" autocomplete="off" autofocus></label>
-      <label>Synopsis (optional)<input name="synopsis" id="project-synopsis" maxlength="180" placeholder="Describe the goal in one sentence"></label>
-      <label>Description<textarea name="description" id="project-description" rows="4" maxlength="4000" aria-describedby="description-help" required></textarea></label>
-      <small id="description-help">Link to a resource with [link text](https://example.org).</small>
+      <label>Synopsis · Markdown (optional)<input name="synopsis" id="project-synopsis" maxlength="180" placeholder="Describe the goal in one sentence"></label>
+      <label>Description · Markdown<textarea name="description" id="project-description" rows="4" maxlength="4000" aria-describedby="description-help" required></textarea></label>
+      <small id="description-help">Use **bold**, *italics* or [link text](https://example.org). Descriptions also support headings, lists and site images like ![Alt text](/assets/photo.webp).</small>
+      <details id="project-preview"><summary>Preview Markdown</summary><div id="project-render"></div></details>
       <div class="row project-dates">
         <label>Start date<input id="project-start" name="startDate" required type="date" min="0001-01-01" max="9999-12-31"></label>
         <label>End date (optional)<input id="project-end" name="endDate" type="date" max="9999-12-31"></label>

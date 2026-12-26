@@ -33,7 +33,7 @@ function submission(data) {
   return copy;
 }
 
-export function applicationReview(api) {
+export function applicationReview(api, canApproveOwn = () => false) {
   const dialog = node('dialog');
   dialog.id = 'review-dialog';
   dialog.setAttribute('aria-labelledby', 'review-title review-project');
@@ -119,8 +119,9 @@ export function applicationReview(api) {
         row.append(history, previous);
       }
       if (data.status !== 'pending') return row;
-      if (doc.id === user.uid || project.status !== 'active') {
-        row.append(node('p', doc.id === user.uid ? 'Another reviewer must decide your application.' :
+      const own = doc.id === user.uid;
+      if ((own && !canApproveOwn()) || project.status !== 'active') {
+        row.append(node('p', own && !canApproveOwn() ? 'Another reviewer must decide your application.' :
           'Decisions are available only for active projects.'));
         return row;
       }
@@ -130,13 +131,14 @@ export function applicationReview(api) {
       warning.setAttribute('role', 'alert');
       row.append(controls, warning);
       function options() {
-        controls.replaceChildren(action('Accept', () => confirm('accepted'), 'primary'),
-          action('Reject', () => confirm('rejected')));
+        controls.replaceChildren(action(own ? 'Approve my application' : 'Accept', () => confirm('accepted'), 'primary'));
+        if (!own) controls.append(action('Reject', () => confirm('rejected')));
       }
       function confirm(outcome) {
         if (saving || !current()) return;
         const accept = outcome === 'accepted';
-        const question = node('strong', (accept ? 'Accept ' : 'Reject ') + person + ' for ' + project.name + '?');
+        const question = node('strong', own ? 'Approve your own application for ' + project.name + '?' :
+          (accept ? 'Accept ' : 'Reject ') + person + ' for ' + project.name + '?');
         const consequence = node('small', accept ? 'This grants project membership only.' :
           'They may apply again if eligible.');
         const prompt = node('div');
