@@ -1,6 +1,8 @@
 const { test, expect, checkLayout } = require('./browser');
 const { firebasePage } = require('./firebase-page');
 const path = require('node:path');
+const { createCipheriv, randomBytes, randomUUID } = require('node:crypto');
+const { readFileSync } = require('node:fs');
 
 test.beforeEach(firebasePage);
 
@@ -51,12 +53,33 @@ async function visit(page, mode = '', status = 'open') {
         return json({
           ...task,
           ...defaults,
+          bufferSize: state.preview ? 5 : undefined,
           acknowledged: state.acknowledged,
           status: state.status,
           batch: '00',
           totals: { count: state.votes.length },
           lastVote: state.votes.at(-1)?.requestId,
         });
+      case 'prefetch':
+        return json({
+          previews: state.preview
+            .slice(state.votes.length + Number(input.token === 'corrected'), state.votes.length + 5)
+            .map(({ id }) => ({ id, until: lease.until })),
+        });
+      case 'preview': {
+        const ticket = state.preview.find((p) => p.id === input.id);
+        const iv = randomBytes(12);
+        const cipher = createCipheriv('aes-256-gcm', ticket.key, iv);
+        cipher.setAAD(Buffer.from(input.id));
+        const body = Buffer.concat([
+          iv,
+          cipher.update(ticket.photo),
+          cipher.final(),
+          cipher.getAuthTag(),
+          Buffer.from(ticket.receipt),
+        ]);
+        return route.fulfill({ headers, contentType: 'application/octet-stream', body });
+      }
       case 'next':
         return json(state.votes.length === 3 ? { cursor: null } : lease);
       case 'image':
@@ -67,11 +90,24 @@ async function visit(page, mode = '', status = 'open') {
         });
       case 'vote':
         state.votes.push(input);
+        if (state.preview) {
+          const { id, receipt, key } = state.preview[state.votes.length - 1];
+          if (input.token === 'corrected')
+            return json({ vote: input.requestId, next: { ...lease, token: id } });
+          expect(input.ready).toContain(receipt);
+          const next = {
+            ...lease,
+            token: id,
+            preview: { id, key: (state.corrupt ? randomBytes(32) : key).toString('base64') },
+          };
+          return json({ vote: input.requestId, next });
+        }
         if (state.votes.length === 3) state.status = 'complete';
         return json({ vote: input.requestId });
       case 'undo':
         expect(input.vote).toBe(state.votes.pop().requestId);
         state.status = 'open';
+        if (state.preview) return json({ ...lease, token: 'corrected', reuse: true });
         return json(lease);
       case 'report':
         return json({
@@ -309,4 +345,94 @@ test('unknown projects and duplicate task parameters fail closed', async ({ page
     await expect(page.locator('#gateNote')).toContainText('invalid');
     await expect(page.locator('#review')).toBeEmpty();
   }
+});
+
+test('the queue refills one at a time, reuses an approved undo and recovers from a damaged preview', async ({
+  page,
+}) => {
+  const state = await visit(page);
+  await expect(page.locator('#begin')).toBeVisible();
+  const actions = (name) => state.events.filter((event) => event.action === name);
+  const photo = readFileSync(path.join(__dirname, '../assets/1.webp'));
+  state.preview = Array.from({ length: 9 }, () => ({
+    id: randomUUID(),
+    receipt: randomUUID(),
+    key: randomBytes(32),
+    photo,
+  }));
+  await page.evaluate(() => {
+    const read = Response.prototype.arrayBuffer;
+    window.downloaded = 0;
+    Response.prototype.arrayBuffer = async function () {
+      const bytes = await read.call(this);
+      if (this.headers.get('content-type')?.includes('application/octet-stream')) window.downloaded++;
+      return bytes;
+    };
+  });
+  const done = (count) => expect.poll(() => page.evaluate(() => window.downloaded)).toBe(count);
+  await page.locator('#begin').click();
+  await done(5);
+  expect(actions('image')).toHaveLength(1);
+  const answer = page.locator('#yes');
+  for (let n = 1; n <= 2; n++) {
+    await answer.click();
+    await expect(page.locator('.confirmation')).toBeVisible();
+    await expect(answer).toBeEnabled();
+    await done(n + 5);
+    expect(actions('vote').at(-1).ready).toHaveLength(5);
+    expect(actions('image')).toHaveLength(1);
+    expect(actions('next')).toHaveLength(1);
+  }
+  await page.keyboard.press('Control+z');
+  await expect(answer).toBeEnabled();
+  expect(actions('undo')[0].token).toBe(state.preview[0].id);
+  expect(actions('image')).toHaveLength(1);
+  await page.locator('#no').click();
+  await expect(answer).toBeEnabled();
+  expect(actions('image')).toHaveLength(1);
+  await done(8);
+  state.corrupt = true;
+  await answer.click();
+  await expect(answer).toBeEnabled();
+  expect(actions('image')).toHaveLength(2);
+  expect(actions('image').at(-1).token).toBe(state.preview[2].id);
+  await page.locator('#pause').click();
+  await expect(page.locator('#photo')).not.toHaveAttribute('src', /.+/);
+  await page.evaluate(() => {
+    window.fakeFirebase.records = {};
+    window.refreshAssignment();
+  });
+  await expect(page.locator('#review')).toBeEmpty();
+});
+
+test('the browser retains only five previous photos and drops background work on stop', async ({ page }) => {
+  await visit(page, '', 'unreleased');
+  const result = await page.evaluate(async () => {
+    const { previewBuffer } = await import('/account/review/buffer.mjs?v=1');
+    const until = Date.now() + 10000;
+    const pending = [];
+    const buffer = previewBuffer(async (action, data, signal) => {
+      if (action === 'prefetch') return { previews: Array.from({ length: 8 }, (_, id) => ({ id, until })) };
+      pending.push(signal);
+      return new Promise((resolve) => signal.addEventListener('abort', () => resolve(new ArrayBuffer(80))));
+    });
+    const votes = Array.from({ length: 7 }, (_, index) => 'v' + index);
+    for (const token of votes) buffer.remember(token, { token, until, blob: new Blob(['fixture']) });
+    const retained = votes.filter(buffer.token);
+    await buffer.start({ token: 'current', until });
+    buffer.stop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      retained,
+      after: votes.filter(buffer.token),
+      aborted: pending.map((signal) => signal.aborted),
+      ready: buffer.ready(),
+    };
+  });
+  expect(result).toEqual({
+    retained: ['v2', 'v3', 'v4', 'v5', 'v6'],
+    after: [],
+    aborted: [true, true],
+    ready: [],
+  });
 });

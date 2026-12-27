@@ -1,3 +1,5 @@
+import { previewBuffer } from './buffer.mjs?v=1';
+
 const get = (id) => document.getElementById(id);
 const el = (tag, text, cls) => {
   const node = document.createElement(tag);
@@ -17,7 +19,7 @@ export function review(call, adjudicate) {
   const hints = Array.from(feedback.children);
   const undoButtons = [get('undo'), get('undoFinal')];
   const dialogOpen = () => !!document.querySelector('dialog[open]');
-  let task, options, assignment, objectURL, expiry, drag, retry;
+  let task, options, assignment, objectURL, stagedURL, expiry, drag, retry;
   let busy = false;
   let paused = false;
   let lastClick = -Infinity;
@@ -37,6 +39,8 @@ export function review(call, adjudicate) {
     clearTimeout(expiry);
     photo.hidden = true;
     photo.removeAttribute('src');
+    if (stagedURL) URL.revokeObjectURL(stagedURL);
+    stagedURL = null;
     if (objectURL) URL.revokeObjectURL(objectURL);
     objectURL = null;
     assignment = null;
@@ -52,7 +56,8 @@ export function review(call, adjudicate) {
     get('totalUnsure').textContent = (adjudicate ? t.exclude : t.unsure) || 0;
     get('totalUnsure').parentNode.lastChild.textContent = adjudicate ? 'Unreviewable' : 'Unsure';
   }
-  function finish(title, message) {
+  function finish(title, message, keepHistory = false) {
+    buffer.stop(keepHistory);
     clear();
     screen('finished');
     get('finishedTitle').textContent = title;
@@ -70,7 +75,7 @@ export function review(call, adjudicate) {
     try {
       await work();
     } catch (error) {
-      if (!get('review')?.childElementCount) return;
+      if (paused || !get('review')?.childElementCount) return;
       if (error.status === 409) {
         retry = null;
         if (task) task.lastVote = null;
@@ -85,8 +90,11 @@ export function review(call, adjudicate) {
       if (get('photo')) refresh();
     }
   }
-  const request = (action, fields = {}) =>
-    call(action, { batch: task.batch, version: task.version, ...fields });
+  const request = (action, fields = {}, signal) =>
+    call(action, { batch: task.batch, version: task.version, ...fields }, signal);
+  const buffer = previewBuffer(request);
+  const enabled = () => task.bufferSize === 5 && !!crypto.subtle;
+  const ready = () => (enabled() ? { ready: buffer.ready() } : {});
   function controlsForTask() {
     const q = task.question;
     const subject = el('span', '', 'subject');
@@ -142,50 +150,63 @@ export function review(call, adjudicate) {
   }
 
   function onboarding() {
+    buffer.stop();
     clear();
     screen('onboard');
     get('begin').textContent = task.acknowledged ? 'Return to review' : 'Start reviewing';
     get('introTitle').focus();
   }
-  async function show(lease) {
-    clear();
+  async function show(lease, feedbackDone, undoVote) {
     if (paused) return;
     screen('workspace');
+    if (document.hidden || lease.until <= Date.now()) return pause();
     get('position').textContent = 'Batch ' + task.batch.toUpperCase() + (adjudicate ? ' · Adjudication' : '');
-    get('photoMessage').hidden = false;
+    get('photoMessage').hidden = !!objectURL;
     totals();
-    const blob = await request('image', { token: lease.token });
-    if (paused || !photo.isConnected) return;
-    objectURL = URL.createObjectURL(blob);
-    photo.src = objectURL;
-    try {
-      await photo.decode();
-    } catch (error) {
-      if (!paused) throw error;
-    }
+    const cached = enabled() && (await buffer.take(lease, undoVote, assignment));
     if (paused) return;
-    assignment = lease;
+    const blob = cached || (await request('image', { token: lease.token }));
+    if (paused || !photo.isConnected) return;
+    if (enabled()) buffer.start({ token: lease.token, until: lease.until });
+    const image = new Image();
+    stagedURL = URL.createObjectURL(blob);
+    image.src = stagedURL;
+    await Promise.all([image.decode(), feedbackDone]);
+    if (paused || !photo.isConnected) return;
+    if (lease.until <= Date.now() || document.hidden) return pause();
+    // Keep the old photo in place through feedback and decoding. Swap only
+    // once the next authorized image is ready to paint.
+    const url = stagedURL;
+    stagedURL = null;
+    clear();
+    objectURL = url;
+    photo.src = url;
+    assignment = { token: lease.token, until: lease.until, blob };
     photo.hidden = false;
     get('photoMessage').hidden = true;
     progress.textContent = '';
-    expiry = setTimeout(pause, Math.max(0, lease.until - Date.now()));
+    expiry = setTimeout(pause, lease.until - Date.now());
   }
-  async function next() {
-    clear();
-    progress.textContent = 'Checking your queue…';
+  async function next(result, feedbackDone) {
+    if (!objectURL) progress.textContent = 'Checking your queue…';
     let cursor;
     do {
       if (paused) return;
-      const result = await request('next', { cursor });
-      if (result.token) return show(result);
+      result ??= await request('next', { cursor, ...ready() });
+      if (result.token) return show(result, feedbackDone);
       cursor = result.cursor;
+      result = null;
     } while (cursor);
-    task = await call('info');
+    const [updated] = await Promise.all([call('info'), feedbackDone]);
+    if (paused) return;
+    const keep = !!updated.lastVote && updated.batch === task.batch && updated.version === task.version;
+    task = updated;
     progress.textContent = '';
-    if (task.status === 'complete') return finish('Batch complete', 'All required reviews are in.');
-    finish('All caught up', 'There are no photos waiting for you right now.');
+    if (task.status === 'complete') return finish('Batch complete', 'All required reviews are in.', keep);
+    finish('All caught up', 'There are no photos waiting for you right now.', keep && task.status === 'open');
   }
   async function load() {
+    buffer.stop();
     progress.textContent = 'Checking access…';
     task = await call('info');
     controlsForTask();
@@ -203,15 +224,20 @@ export function review(call, adjudicate) {
   async function commit(action, fields, delay = 0) {
     const requestId = crypto.randomUUID();
     const send = async () => {
-      const [result] = await Promise.all([request(action, { ...fields, requestId }), wait(delay)]);
+      const feedbackDone = wait(delay);
+      const extra = action === 'vote' ? ready() : {};
+      const result = await request(action, { ...fields, ...extra, requestId });
       retry = null;
+      if (paused || !photo.isConnected) return;
       if (action === 'undo') {
-        task = await call('info');
-        return show(result);
+        task.lastVote = null;
+        task.totals.count = Math.max(0, (task.totals.count || 0) - 1);
+        return show(result, feedbackDone, fields.vote);
       }
+      if (enabled()) buffer.remember(result.vote, assignment);
       task.lastVote = result.vote;
       task.totals.count = (task.totals.count || 0) + 1;
-      return next();
+      return next(result.next, feedbackDone);
     };
     retry = send;
     return send();
@@ -234,12 +260,13 @@ export function review(call, adjudicate) {
   }
   function undo() {
     if (!busy && !paused && !retry && !dialogOpen() && task?.lastVote && get('onboard').hidden) {
-      run(() => commit('undo', { vote: task.lastVote }));
+      run(() => commit('undo', { vote: task.lastVote, token: buffer.token(task.lastVote) }));
     }
   }
   function pause() {
     if (paused || !get('workspace') || get('workspace').hidden || !get('onboard')?.hidden) return;
     paused = true;
+    buffer.stop();
     clear();
     refresh();
     get('guide').close();
@@ -269,7 +296,10 @@ export function review(call, adjudicate) {
   get('reset').onclick = () => run(retry || load);
   for (const button of undoButtons) button.onclick = undo;
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && !get('workspace')?.hidden) pause();
+    if (document.hidden) {
+      buffer.stop();
+      pause();
+    }
   });
   document.addEventListener('keydown', (event) => {
     if (event.repeat || event.altKey || event.shiftKey || dialogOpen() || !get('workspace')) return;
@@ -317,6 +347,7 @@ export function review(call, adjudicate) {
   run(load);
   return () => {
     paused = true;
+    buffer.stop();
     clear();
   };
 }
