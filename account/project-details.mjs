@@ -1,5 +1,5 @@
-import { types } from './qualification.mjs?v=11';
-import { markdown } from './markdown.mjs?v=11';
+import { types } from './qualification.mjs?v=12';
+import { markdown } from './markdown.mjs?v=12';
 
 export const audiences = { private: 'Private', public: 'Signed-in users', anyone: 'Anyone' };
 

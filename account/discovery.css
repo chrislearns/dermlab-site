@@ -73,3 +73,5 @@ a.project-link:hover,a.project-link:focus-visible{border-color:#ff946c99;backgro
 #project-list .project-synopsis{font-weight:550;color:var(--ink)}
 #description-help{display:block;margin-top:6px;color:var(--muted);overflow-wrap:anywhere}
 .project-link small.project-synopsis{display:block}
+
+#home .application-box a.primary{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}

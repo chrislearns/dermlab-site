@@ -15,7 +15,11 @@ export const serverTimestamp = () => 'server-time';
 export class GoogleAuthProvider {}
 export function onAuthStateChanged(_, callback) {
   notify = callback;
-  return callback(null);
+  if (state.initialSession) {
+    auth.currentUser = { uid: 'sample', email: 'alex@example.test', emailVerified: true,
+      getIdToken: async () => 'synthetic-test-only' };
+  }
+  return callback(auth.currentUser);
 }
 export async function signInWithPopup(client, provider) {
   if (client !== auth || !(provider instanceof GoogleAuthProvider) || state.popupFails) {
@@ -70,6 +74,7 @@ export function onSnapshot(path, options, change, fail) {
     const refresh = () => change({
       metadata: { fromCache: false, hasPendingWrites: false },
       exists: () => Boolean(state.records?.[path]),
+      data: () => state.records?.[path],
     });
     window.refreshAssignment = refresh;
     queueMicrotask(refresh);
@@ -98,7 +103,10 @@ export function writeBatch() {
     async commit() {
       if (state.writeFails) throw new Error('Write failed');
       state.records ??= {};
-      for (const { path, data } of writes) state.records[path] = data;
+      for (const { path, data } of writes) {
+        if (path === 'profiles/sample') state.profile = data;
+        else state.records[path] = data;
+      }
       state.writes.push(...writes);
     },
   };

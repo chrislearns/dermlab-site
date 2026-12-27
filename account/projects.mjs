@@ -1,3 +1,5 @@
+import { completeQualification } from './qualification.mjs?v=12';
+
 // Supply the same modular Firestore SDK used by the signed-in account.
 // Firestore rules enforce permissions and transitions even for raw SDK callers.
 export function projects(db, sdk) {
@@ -62,7 +64,7 @@ export function projects(db, sdk) {
         const current = await getDocFromServer(project(id));
         batch.set(doc(index(user.uid, 'projectApplications'), id), { name: current.data().name });
       }
-      if (previous?.status === 'rejected' || (previous?.status === 'pending' && !previous.qualification)) {
+      if (previous?.status === 'rejected' || (previous?.status === 'pending' && !completeQualification(previous.qualification))) {
         batch.set(doc(target, 'history', String(previous.attempt)), previous);
       }
       batch.set(target, {

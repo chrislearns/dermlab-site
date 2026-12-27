@@ -9,7 +9,7 @@ const { updateDoc, query, limit } = sdk;
 let service, admin;
 let env;
 const profile = () => ({
-  agreement:{version:1,acceptedAt:serverTimestamp()},
+  agreement:{version:2,acceptedAt:serverTimestamp()},
   firstName: 'Alex', lastName: 'Lee', institution: 'Lab', qualification: { type:'attending', email:'a@lab.edu' }, updatedAt: serverTimestamp(),
 });
 const user = (uid, verified = true) => env.authenticatedContext(uid, {
@@ -26,7 +26,9 @@ before(async () => {
   const { projects } = await import('../account/projects.mjs');
   service = db => projects(db, sdk);
   await env.withSecurityRulesDisabled(async context => {
-    await setDoc(doc(context.firestore(), 'projectAdmins', 'admin'), { createdAt: serverTimestamp() });
+    const seed = context.firestore();
+    await setDoc(doc(seed, 'projectAdmins', 'admin'), { createdAt: serverTimestamp() });
+    for (const uid of ['admin','lead','reviewer','reader']) await setDoc(ref(seed,uid),profile());
   });
   admin = service(user('admin'));
 });
@@ -37,7 +39,7 @@ test('verified owners can create, read and update, but cannot enumerate or delet
   const own = ref(db, 'owner');
   await assertSucceeds(setDoc(own, profile()));
   await assertSucceeds(getDoc(own));
-  await assertFails(updateDoc(own,{agreement:{version:1,acceptedAt:new Date(0)},updatedAt:serverTimestamp()}));
+  await assertFails(updateDoc(own,{agreement:{version:2,acceptedAt:new Date(0)},updatedAt:serverTimestamp()}));
   await assertSucceeds(updateDoc(own, {institution:'New Lab',updatedAt:serverTimestamp()}));
   await assertFails(getDocs(collection(db, 'profiles')));
   await assertFails(deleteDoc(own));
@@ -56,7 +58,7 @@ test('reject invalid, oversized, missing and additional fields or a forged times
   const target = ref(user('validation'), 'validation');
   const { institution, ...missing } = profile();
   for (const data of [
-    missing, {...profile(),agreement:null}, {...profile(),agreement:{version:2,acceptedAt:serverTimestamp()}}, { ...profile(), firstName: '   ' }, { ...profile(), lastName: 123 },
+    missing, {...profile(),agreement:null}, {...profile(),agreement:{version:1,acceptedAt:serverTimestamp()}}, {...profile(),agreement:{version:3,acceptedAt:serverTimestamp()}}, { ...profile(), firstName: '   ' }, { ...profile(), lastName: 123 },
     { ...profile(), lastName: 'a'.repeat(81) }, { ...profile(), institution: 'a'.repeat(161) },
     { ...profile(), role: 'admin' }, { ...profile(), updatedAt: new Date(0) },
   ]) await assertFails(setDoc(target, data));
@@ -388,9 +390,10 @@ test('only a verified admin with the protected account flag can accept their own
 test('role requirements, eligibility, frozen applications and server-only tasks', async () => {
   const {db, api, who} = await applicant('trainee');
   const save = qualification => updateDoc(ref(db, who.uid), {updatedAt:serverTimestamp(), qualification});
-  const medical = {type:'medical', email:'a@hospital.org', year:new Date().getUTCFullYear()+2};
+  const medical = {type:'medical', email:'a@hospital.org', month:6, year:new Date().getUTCFullYear()+2};
   for (const q of [{}, {type:'other',other:' '}, {type:'other',other:'x'.repeat(26)},
-    {...medical,year:2000}, {...medical,type:'admin'}, {...medical,email:'a@gmail.com'},
+    {type:'medical',year:medical.year,email:medical.email}, {...medical,month:0}, {...medical,month:13},
+    {...medical,month:1.5}, {...medical,month:'May'}, {...medical,year:2000}, {...medical,type:'admin'}, {...medical,email:'a@gmail.com'},
     {type:'resident',email:medical.email}, {...medical,type:'attending'}, {...medical,email:'a@none'}])
     await assertFails(save(q));
   await save({type:'other',other:'Researcher'});
@@ -438,10 +441,10 @@ test('legacy pending attempts require a signed profile, an exact archive and a f
   const accept = attempt => admin.decide(id, who.uid, identity('admin'), 'accepted', attempt);
   await assertFails(accept(1));
   const values = profile();
-  await assertFails(setDoc(ref(db, who.uid), { ...values, agreement: { version: 1, acceptedAt: new Date(0) } }));
+  await assertFails(setDoc(ref(db, who.uid), { ...values, agreement: { version: 2, acceptedAt: new Date(0) } }));
   await setDoc(ref(db, who.uid), values);
   const signed = (await getDoc(ref(db, who.uid))).data().agreement;
-  await assertFails(updateDoc(ref(db, who.uid), { 'agreement.version': 2, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref(db, who.uid), { 'agreement.version': 3, updatedAt: serverTimestamp() }));
   await assertFails(setDoc(entry(db, id, who.uid), {
     ...old, attempt: 2, qualification: values.qualification, submittedAt: serverTimestamp(),
   }));
@@ -469,4 +472,66 @@ test('task assignments, decisions, counters and archives are server-only, includ
       await assertFails(setDoc(target, { status: 'open' }));
     }
   }
+});
+
+test('a year-only pending submission needs a month and keeps its original signed receipt and history', async () => {
+  const id = 'legacy-month';
+  const {db,api,who} = await applicant('year-only');
+  await admin.create(projectData(id));
+  await admin.update(id, {...open,eligibleUserTypes:['resident']});
+  const qualification = {type:'resident',email:'resident@hospital.org',year:2090};
+  const saved = (await getDoc(ref(db,who.uid))).data();
+  const {agreement,updatedAt,...details} = saved;
+  const pending = {...details,qualification,email:who.email,status:'pending',attempt:1,
+    submittedAt:updatedAt,questions:[],answers:[]};
+  await env.withSecurityRulesDisabled(async context=>{
+    const seed = context.firestore();
+    await updateDoc(ref(seed,who.uid),{qualification});
+    await setDoc(entry(seed,id,who.uid),pending);
+  });
+  await assertFails(admin.decide(id,who.uid,identity('admin'),'accepted',1));
+  await assertFails(api.apply(id,who));
+  await updateDoc(ref(db,who.uid),{qualification:{...qualification,month:12},updatedAt:serverTimestamp()});
+  await api.apply(id,who);
+  assert.deepEqual((await api.history(id,who.uid)).docs[0].data(), pending);
+  assert.deepEqual((await getDoc(ref(db,who.uid))).data().agreement,agreement);
+  assert.equal((await api.getApplication(id,who.uid)).data().qualification.month,12);
+  await admin.decide(id,who.uid,identity('admin'),'accepted',2);
+});
+
+test('reauthorization preserves the exact earlier signature and requires a new server timestamp', async () => {
+  const uid = 'signed-earlier';
+  const db = user(uid);
+  const own = ref(db,uid);
+  const history = doc(own,'agreementHistory','1');
+  const previous = {version:1,acceptedAt:sdk.Timestamp.fromMillis(123000)};
+  await env.withSecurityRulesDisabled(async context=>{
+    await setDoc(ref(context.firestore(),uid),{...profile(),agreement:previous});
+  });
+  await assertFails(service(db).get('listed'));
+  await assertFails(service(db).apply('listed',identity(uid)));
+  await assertFails(setDoc(own,profile()));
+  await assertFails(setDoc(history,previous));
+  const upgrade = (old,agreement=profile().agreement)=>{
+    const batch = sdk.writeBatch(db);
+    batch.set(history,old);
+    batch.set(own,{...profile(),agreement});
+    return batch.commit();
+  };
+  await assertFails(upgrade({...previous,acceptedAt:new Date(0)}));
+  await assertFails(upgrade(previous,{version:2,acceptedAt:new Date(0)}));
+  await assertFails(upgrade(previous,{version:3,acceptedAt:serverTimestamp()}));
+  await upgrade(previous);
+  await assertSucceeds(service(db).get('listed'));
+  assert.deepEqual((await getDoc(history)).data(),previous);
+  const current = (await getDoc(own)).data().agreement;
+  assert.equal(current.version,2);
+  assert.ok(current.acceptedAt.toMillis()>previous.acceptedAt.toMillis());
+  await assertFails(updateDoc(history,{version:2}));
+  await assertFails(deleteDoc(history));
+  await assertFails(getDoc(doc(ref(user('admin'),uid),'agreementHistory','1')));
+  await assertFails(setDoc(own,{...profile(),agreement:previous}));
+  await assertFails(upgrade(previous));
+  await updateDoc(own,{institution:'New Lab',updatedAt:serverTimestamp()});
+  assert.deepEqual((await getDoc(own)).data().agreement,current);
 });

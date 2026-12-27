@@ -155,7 +155,7 @@ h1 em:empty:after{content:none}
 
 #project-list .schedule{font-size:14px;color:#ffb79e}
 @media(max-width:480px){#project-dialog{padding:22px}#project-dialog .project-dates{display:block}#project-dialog .actions{gap:16px}}
-#userType{width:100%;border:1px solid #ffffff36;border-radius:12px;padding:0 12px;background:#161514;color:white;font:inherit;font-size:16px;height:50px}
+#userType,#graduationMonth{width:100%;border:1px solid #ffffff36;border-radius:12px;padding:0 12px;background:#161514;color:white;font:inherit;font-size:16px;height:50px}
 #project-types{border:1px solid #ffffff30;border-radius:14px;margin:20px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;padding:16px}
 #project-types legend{font-size:14px;padding:0 6px}
 #project-types label{display:flex;margin:0;align-items:center;cursor:pointer}
@@ -165,3 +165,11 @@ h1 em:empty:after{content:none}
 .terms label{display:flex;align-items:flex-start;gap:12px}
 .terms input{flex:0 0 20px;height:20px;accent-color:var(--accent)}
 .terms a{display:inline;text-decoration:underline;text-underline-offset:3px;color:var(--accent)}
+
+#graduation{margin-top:17px}
+#profile .row{align-items:flex-start}
+#profile [aria-invalid=true]{border-color:#ff9c82}
+#profile [aria-invalid=true]:focus{outline:2px solid #ff9c82;outline-offset:2px}
+.field-error{color:#ffb39e;line-height:1.45;font-size:13px;font-weight:500}
+#consent:has(.field-error){display:grid;grid-template-columns:20px 1fr}
+#consent .field-error{grid-column:2}

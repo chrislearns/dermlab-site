@@ -110,16 +110,41 @@ export async function history(ctx, input) {
   const snapshot = await photo.get();
   const item = snapshot.data();
   requireThat(item.tier === 0, 409, 'Decision history opens after resolution');
-  const path = replay(item.id, item.votes, batch, definition);
-  const results = path.results.find((r) => r.id === vote.id);
-  const creditOnly = vote.counted === false;
-  const verified =
+  const refs = photo.collection('actions');
+  const source = await ctx.db.getAll(...item.votes.map((v) => refs.doc(v.id)));
+  const votes = source.map((doc) => doc.data());
+  const consistent = votes.every(
+    (event, i) =>
+      event?.kind === 'vote' &&
+      Object.entries(item.votes[i]).every(([key, value]) => event[key] === value) &&
+      (!i || event.sequence > votes[i - 1].sequence),
+  );
+  const path = replay(item.id, consistent ? votes : item.votes, batch, definition);
+  const result = path.results.find((r) => r.id === vote.id);
+  let verified =
+    consistent &&
     isDeepStrictEqual(path.state, item.state) &&
-    (creditOnly
-      ? !results && (await photo.collection('actions').doc(vote.closedBy).get()).exists
-      : vote.active
-        ? !!results && Object.entries(results).every(([k, v]) => isDeepStrictEqual(v, vote[k]))
-        : !!vote.reversedBy && !results);
+    path.chain.every(
+      (step, i) =>
+        isDeepStrictEqual(step.before, votes[i].before) &&
+        isDeepStrictEqual(step.after, votes[i].after) &&
+        isDeepStrictEqual(step.sampling, votes[i].sampling),
+    );
+  if (vote.counted === false) {
+    const closing = (await refs.doc(vote.closedBy).get()).data();
+    verified &&= !result && closing?.tier === vote.tier && closing.after.tier !== vote.tier;
+  } else if (vote.active) {
+    const origin = votes.find((v) => v.id === vote.id);
+    verified &&=
+      !!result &&
+      origin.uid === vote.uid &&
+      origin.answer === vote.answer &&
+      Object.entries(result).every(([key, value]) => isDeepStrictEqual(value, vote[key]));
+  } else {
+    const reversal = (await refs.doc(vote.reversedBy).get()).data();
+    verified &&=
+      !result && reversal?.kind === 'undo' && reversal.reverses === vote.id && reversal.uid === vote.uid;
+  }
   const cursor = Number(input.cursor || 0);
   requireThat(Number.isSafeInteger(cursor) && cursor >= 0, 400, 'Invalid cursor');
   const actions = await photo.collection('actions').orderBy('sequence').startAfter(cursor).limit(50).get();

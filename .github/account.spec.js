@@ -1,28 +1,11 @@
+const { firebasePage } = require('./firebase-page');
 const { test, expect, checkLayout } = require('./browser');
-const path = require('node:path');
 
-const profile = { firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital', agreement:{version:1,acceptedAt:'server-time'}, qualification: {type:'attending',email:'alex@clinic.edu'} };
+const profile = { firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital', agreement:{version:2,acceptedAt:'server-time'}, qualification: {type:'attending',email:'alex@clinic.edu'} };
 const readState = page => page.evaluate(() => window.fakeFirebase);
 const update = (page, values) => page.evaluate(v => Object.assign(window.fakeFirebase, v), values);
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    window.fakeFirebase = { verified: true, reads: [], writes: [], sent: [] };
-  });
-  await page.route('https://www.gstatic.com/firebasejs/*/firebase-app-compat.js', route =>
-    route.fulfill({ contentType: 'text/javascript', body: 'window.firebase = {};' }));
-  await page.route('https://dermlab-223b5.firebaseapp.com/__/firebase/init.js', route =>
-    route.fulfill({
-      contentType: 'text/javascript',
-      body: "window.firebase.app = () => ({ options: { projectId: 'dermlab-223b5', authDomain: 'example.test', appId: 'test', apiKey: 'test' } });",
-    }));
-  await page.route(/^https:\/\/www\.gstatic\.com\/firebasejs\/[^/]+\/firebase-(app|auth|firestore)\.js$/, route =>
-    route.fulfill({
-      path: path.join(__dirname, 'firebase-double.js'),
-      contentType: 'text/javascript',
-      headers: { 'Access-Control-Allow-Origin': '*' },
-    }));
-});
+test.beforeEach(firebasePage);
 
 test('missing runtime configuration fails closed with a clear message', async ({ page }) => {
   await page.route('https://dermlab-223b5.firebaseapp.com/__/firebase/init.js', route =>
@@ -126,7 +109,7 @@ test('signup validates, trims and saves only the expected profile fields', async
   await expect(page.locator('#agree')).not.toBeChecked();
   await page.locator('#save-profile').click();
   expect((await readState(page)).writes).toEqual([]);
-  await expect(page.locator('#consent a')).toHaveAttribute('href','agreement-v1.html');
+  await expect(page.locator('#consent a')).toHaveAttribute('href','agreement-v2.html');
   await page.locator('#agree').check();
   await page.locator('#institution').fill('   ');
   await page.locator('#save-profile').click();
@@ -752,11 +735,13 @@ test('existing profiles complete a role before entering and ineligible applicant
   await page.locator('#agree').check();
   await page.locator('#userType').selectOption('resident');
   await page.locator('#institutionalEmail').fill('a@gmail.com');
+  await page.locator('#graduationMonth').selectOption('5');
   await page.locator('#graduationYear').fill('2090');
   await page.locator('#save-profile').click();
   expect((await readState(page)).writes).toHaveLength(0);
   await page.locator('#userType').selectOption('other');
   await expect(page.locator('#graduationYear')).toBeHidden();
+  await expect(page.locator('#graduationMonth')).toBeHidden();
   await expect(page.locator('#otherType')).toHaveAttribute('maxlength','25');
   await page.locator('#otherType').fill('Scientist');
   await page.locator('#save-profile').click();
@@ -783,6 +768,7 @@ test('a pending legacy applicant updates their role while preserving the first a
   await expect(page.locator('#agree')).not.toBeChecked();
   await page.locator('#userType').selectOption('medical');
   await page.locator('#institutionalEmail').fill('alex@clinic.edu');
+  await page.locator('#graduationMonth').selectOption('5');
   await page.locator('#graduationYear').fill('2090');
   await page.locator('#agree').check();
   await page.locator('#save-profile').click();
@@ -793,7 +779,113 @@ test('a pending legacy applicant updates their role while preserving the first a
   const { records } = await readState(page);
   expect(records[path + '/history/1']).toEqual(old);
   expect(records[path]).toMatchObject({
-    status: 'pending', attempt: 2, qualification: { type: 'medical', year: 2090, email: 'alex@clinic.edu' },
+    status: 'pending', attempt: 2, qualification: { type: 'medical', month: 5, year: 2090, email: 'alex@clinic.edu' },
   });
   await checkLayout(page);
+});
+
+test('accepted members and admins have separate photo review entry points', async ({ page }) => {
+  const study = { ...webStudy, id: 'derm1m-review' };
+  const key = 'projects/derm1m-review/applications/sample';
+  await signIn(page, { profile, admin:true, projects:[study], records:{[key]:{status:'pending',qualification:profile.qualification}} });
+  await page.locator('.project-link').first().click();
+  await expect(page.getByRole('link', { name:'Review photos' })).toHaveCount(0);
+  await page.locator('#project-return').click();
+  await update(page, {records:{[key]:{status:'accepted',qualification:profile.qualification}}});
+  await page.locator('.project-link').first().click();
+  await expect(page.getByRole('link', { name:'Review photos' })).toHaveAttribute('href','./review/');
+  await page.locator('#project-return').click();
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await expect(page.getByRole('link', { name:'Manage photo reviews' })).toHaveAttribute('href','./review/?mode=admin');
+  await checkLayout(page);
+});
+
+test('year-only profiles supply a graduation month once, preserving their signature and prior attempt', async ({page}) => {
+  const qualification = { type:'resident',email:'alex@hospital.org',year:2090 };
+  const key = 'projects/web/applications/sample';
+  const old = { qualification, status:'pending', attempt:1 };
+  await signIn(page,{profile:{...profile,qualification},projects:[{...webStudy,eligibleUserTypes:['resident'],questions:[]}],
+    records:{[key]:old}});
+  const month = page.locator('#graduationMonth');
+  await expect(page.locator('#agree')).toBeHidden();
+  await expect(month).toHaveValue('');
+  await expect(page.locator('#graduationYear')).toHaveValue('2090');
+  await page.locator('#save-profile').click();
+  expect((await readState(page)).writes).toHaveLength(0);
+  for (const type of ['attending','other','undergraduate','medical','resident']) {
+    await page.locator('#userType').selectOption(type);
+    expect(await month.isVisible()).toBe(!['attending','other'].includes(type));
+  }
+  await month.selectOption({label:'June'});
+  await checkLayout(page);
+  await page.locator('#save-profile').click();
+  await page.locator('.project-link').first().click();
+  await page.getByRole('button',{name:'Update application'}).click();
+  await expect(page.locator('.application-box:visible')).toContainText('June 2090');
+  await page.getByRole('button',{name:'Submit application'}).click();
+  await expect(page.locator('.application-box')).toContainText('Application submitted');
+  const state = await readState(page);
+  expect(state.profile.agreement).toEqual(profile.agreement);
+  expect(state.records[key+'/history/1']).toEqual(old);
+  expect(state.records[key].qualification.month).toBe(6);
+  await page.locator('#project-return').click();
+  await page.getByRole('link',{name:'Edit profile'}).click();
+  await expect(month).toHaveValue('6');
+});
+
+test('updated data rules gate login until signed and keep each signed version', async ({page}) => {
+  const previous = {version:1,acceptedAt:'first-signature'};
+  await signIn(page,{profile:{...profile,agreement:previous},admin:true});
+  await expect(page.locator('#consent a')).toHaveAttribute('href','agreement-v2.html');
+  await expect(page.locator('#agree')).not.toBeChecked();
+  await expect(page.locator('#consent')).toContainText('rules for every dataset');
+  await expect(page.locator('#intro')).toContainText('Version 2');
+  await expect(page.locator('#admin-view')).toBeHidden();
+  await page.evaluate(()=>{location.hash='#home';});
+  await page.locator('#save-profile').click();
+  expect((await readState(page)).writes).toHaveLength(0);
+  await page.locator('#agree').check();
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#admin-view')).toBeVisible();
+  const state = await readState(page);
+  expect(state.profile.agreement).toEqual(profile.agreement);
+  expect(state.records['profiles/sample/agreementHistory/1']).toEqual(previous);
+  await page.locator('#sign-out').click();
+  await page.locator('#sign-in').click();
+  await expect(page.locator('#admin-view')).toBeVisible();
+  await expect(page.locator('#consent')).toBeHidden();
+  expect((await readState(page)).writes).toHaveLength(2);
+  await page.goto('/account/agreement-v2.html');
+  await expect(page.locator('main')).toContainText('all rules that apply to any data you access');
+  await expect(page.locator('main')).toContainText('volunteers');
+  await checkLayout(page);
+});
+
+test('a signed-in user missing several fields must save the update page before entering a project', async ({page})=>{
+  await signIn(page, { admin:true, profile:{ ...profile,lastName:' ',institution:'',
+    qualification:{type:'medical',year:2090} },projects:[webStudy] });
+  await expect(page).toHaveURL('/account/#update-profile');
+  await expect(page.locator('#heading')).toHaveText('Update your profile');
+  await expect(page.locator('#firstName')).toHaveValue('Alex');
+  await expect(page.locator('#graduationYear')).toHaveValue('2090');
+  await expect(page.locator('#agree')).toBeHidden();
+  await page.evaluate(()=>{location.hash='#project/web';});
+  await page.getByRole('button',{name:'Save profile'}).click();
+  await expect(page.locator('#lastName')).toBeFocused();
+  await expect(page.locator('#profile [aria-invalid=true]')).toHaveCount(4);
+  for (const label of ['Last name','Institution','Institutional email','Graduation month'])
+    await expect(page.locator('#message')).toContainText(label);
+  await expect(page.locator('#graduationMonth-error')).toHaveText('Choose your graduation month.');
+  await expect(page.locator('#views')).toBeHidden();
+  await expect(page.locator('#home')).toBeHidden();
+  await checkLayout(page);
+  await page.locator('#lastName').fill('Lee');
+  await page.locator('#institution').fill('Lab');
+  await page.locator('#institutionalEmail').fill('alex@hospital.org');
+  await page.locator('#graduationMonth').selectOption('6');
+  await expect(page.locator('#profile [aria-invalid=true]')).toHaveCount(0);
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#admin-view')).toBeVisible();
+  expect((await readState(page)).profile.qualification.month).toBe(6);
 });

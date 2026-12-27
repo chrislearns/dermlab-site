@@ -58,8 +58,11 @@ function assign(tx, ctx, s, item, session, previous = {}) {
   const leases = [...item.leases.filter((l) => l.until > now), lease];
   tx.update(imageRef(s, item.id), { leases, ready: availability(item, leases, now) });
   const seen = Buffer.from(previous.seen || Buffer.alloc(Math.ceil(s.batch.size / 8)));
-  seen[item.slot >> 3] |= 1 << item.slot % 8;
-  tx.set(participant(s, ctx), { ...previous, seen, [sessionKey(s)]: { ...session, current } });
+  const bit = 1 << item.slot % 8;
+  const index = item.slot >> 3;
+  const seenCount = (previous.seenCount || 0) + Number(!(seen[index] & bit));
+  seen[index] |= bit;
+  tx.set(participant(s, ctx), { ...previous, seen, seenCount, [sessionKey(s)]: { ...session, current } });
   return { token: current.token, until };
 }
 function publicLease(current) {
@@ -72,6 +75,7 @@ async function info(ctx, input) {
     const { definition: d, batch } = s;
     const totals = (await tx.get(totalRef(ctx, ctx.user.uid))).data();
     const session = batch && (await tx.get(participant(s, ctx))).data()?.[sessionKey(s)];
+    const last = session?.lastVote && (await tx.get(imageRef(s, session.lastPhoto))).data();
     if (input.action === 'acknowledge') {
       conflict(input.version === d.version && input.revision === d.onboarding.revision);
       if (!s.acknowledged)
@@ -79,6 +83,7 @@ async function info(ctx, input) {
       s.acknowledged = true;
     }
     return {
+      tasks: ctx.tasks,
       name: d.name,
       question: d.question,
       presentation: d.presentation,
@@ -89,7 +94,10 @@ async function info(ctx, input) {
       batch: batch?.id || null,
       status: batch?.status || 'unreleased',
       totals: totals || {},
-      lastVote: session?.lastVote || null,
+      lastVote:
+        last && last.latest === session.lastVote && last.votes.at(-1)?.tier === s.tier
+          ? session.lastVote
+          : null,
     };
   });
 }
@@ -97,6 +105,7 @@ async function info(ctx, input) {
 async function next(ctx, input) {
   return ctx.db.runTransaction(async (tx) => {
     const s = await scope(ctx, tx, input.admin);
+    if (s.batch?.status === 'complete' && s.batch.id === input.batch) return { cursor: null };
     validate(s, input);
     const previous = (await tx.get(participant(s, ctx))).data() || {};
     const session = previous[sessionKey(s)] || {};
@@ -105,6 +114,7 @@ async function next(ctx, input) {
       if (leased(item, session.current, ctx.user.uid, ctx.clock())) return publicLease(session.current);
     }
     const seen = previous.seen || [];
+    if (s.batch.preventRepeats && previous.seenCount === s.batch.size) return { cursor: null };
     const start = guardInput(input.cursor || '', /^(?:[1-4]\/\d{13}\/[a-f0-9]{64})?$/);
     if (start) conflict(start.startsWith(s.tier + '/'));
     // The index is only a hint. Read a projection outside the transaction's
@@ -423,7 +433,8 @@ export function createService({ db, bucket, store = archive, projects = catalog,
       'Unknown task',
     );
     const root = db.collection('projects').doc(project);
-    const ctx = { user, db, bucket, root, ref: root.collection('tasks').doc(task), store, clock };
+    const tasks = projects[project].map(({ id, name }) => ({ id, name }));
+    const ctx = { user, db, bucket, root, ref: root.collection('tasks').doc(task), store, clock, tasks };
     switch (action) {
       case 'info':
       case 'acknowledge':

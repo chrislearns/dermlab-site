@@ -7,14 +7,14 @@
   <title>Account · DermLab</title>
   <meta name="theme-color" content="#080808">
   <link rel="icon" href="/assets/mark.svg">
-  <link rel="stylesheet" href="./account.css?v=11">
-  <link rel="stylesheet" href="./discovery.css?v=11">
-  <link rel="stylesheet" href="./markdown.css?v=11">
-  <link rel="stylesheet" href="./reviews.css?v=11">
+  <link rel="stylesheet" href="./account.css?v=12">
+  <link rel="stylesheet" href="./discovery.css?v=12">
+  <link rel="stylesheet" href="./markdown.css?v=12">
+  <link rel="stylesheet" href="./reviews.css?v=12">
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="./account.js?v=11"></script>
+  <script type="module" src="./account.js?v=12"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -64,7 +64,7 @@
         <p id="project-status" role="status"></p>
         <button class="text" type="button" id="project-more" hidden>Load more projects</button>
       </div>
-      <form id="profile" hidden>
+      <form id="profile" hidden novalidate>
         <p id="role-note" hidden>Project administrator · Your personal details are shared across both views.</p>
         <div class="identity">
 <div class="user"><span class="avatar" id="initials"></span><div><input type="email" id="email" aria-label="Verified email" readonly autocomplete="email">
@@ -79,11 +79,14 @@
         <label>Institution<input id="institution" placeholder="University, hospital or lab" required maxlength="160" autocomplete="organization"></label>
         <label>User type<select id="userType" required><option value="">Select your role</option></select></label>
         <label hidden>Institutional email<input id="institutionalEmail" type="email" maxlength="254" autocomplete="off" placeholder="name@hospital.org"></label>
-        <label hidden>Anticipated graduation year<input id="graduationYear" type="number" max="9999" inputmode="numeric" placeholder="YYYY"></label>
+        <div class="row" id="graduation" hidden>
+          <label>Graduation month<select id="graduationMonth"><option value="">Month</option></select></label>
+          <label>Graduation year<input id="graduationYear" type="number" max="9999" inputmode="numeric" placeholder="YYYY"></label>
+        </div>
         <label hidden>Describe your role (25 characters max)<input id="otherType" maxlength="25"></label>
         <div class="terms">
-          <label id="consent"><input id="agree" type="checkbox" required><span>I have read and agree to the <a href="agreement-v1.html" target="_blank" rel="noopener">Contributor Agreement</a>. I electronically sign it, assign my contribution rights to DRM, Inc. and authorize public display of my name, institution and role across DermLab. I accept the release, liability limits and indemnity protecting DRM and its volunteers.</span></label>
-          <a id="receipt" href="agreement-v1.html" target="_blank" rel="noopener" hidden>View signed Contributor Agreement · v1</a>
+          <label id="consent"><input id="agree" type="checkbox" required><span>I have read and agree to the <a href="agreement-v2.html" target="_blank" rel="noopener">Contributor Agreement · v2</a>. I agree to follow all rules for every dataset I access. I electronically sign it, assign my contribution rights to DRM, Inc. and authorize public display of my name, institution and role across DermLab. I accept the release, liability limits and indemnity protecting DRM and its volunteers.</span></label>
+          <a id="receipt" href="agreement-v2.html" target="_blank" rel="noopener" hidden>View signed Contributor Agreement · v2</a>
         </div>
         <div class="actions">
           <button class="primary" type="submit" id="save-profile">Create profile</button>

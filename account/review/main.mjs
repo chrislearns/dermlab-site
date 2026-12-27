@@ -1,0 +1,125 @@
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
+import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
+import { profileIssues } from '../qualification.mjs?v=12';
+import { hasCurrentAgreement } from '../agreement.mjs?v=12';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  onSnapshot,
+} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+import { review } from './review.mjs?v=1';
+import { management } from './admin.mjs?v=1';
+
+const project = 'derm1m-review';
+const task = new URLSearchParams(location.search).get('task') || 'relevance';
+const mode = new URLSearchParams(location.search).get('mode');
+const admin = mode === 'admin' || mode === 'adjudicate';
+const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';
+const get = (id) => document.getElementById(id);
+const status = get('status');
+let dispose;
+let started = false;
+let revoked = false;
+const controller = new AbortController();
+
+function lock(message) {
+  revoked = true;
+  controller.abort();
+  dispose?.();
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  get('review').replaceChildren();
+  status.textContent = message;
+}
+
+function start() {
+  const config = window.firebase?.app().options;
+  if (window.self !== window.top || config?.projectId !== 'dermlab-223b5') throw Error();
+  const app = initializeApp(config);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+  onAuthStateChanged(auth, async (user) => {
+    if (started || revoked || !user?.emailVerified) {
+      lock('Sign in to your verified account and return to the project.');
+      return;
+    }
+    started = true;
+    const permission = admin
+      ? doc(db, 'projectAdmins', user.uid)
+      : doc(db, 'projects', project, 'applications', user.uid);
+    const deny = () => lock('Review access is unavailable. Return to your project.');
+    try {
+      const profile = await getDocFromServer(doc(db, 'profiles', user.uid));
+      if (revoked) return;
+      if (!hasCurrentAgreement(profile.data()) || Object.keys(profileIssues(profile.data())).length) {
+        location.replace('/account/#project/' + project);
+        return;
+      }
+    } catch {
+      deny();
+      return;
+    }
+    const call = async (action, fields = {}) => {
+      const token = await user.getIdToken();
+      if (revoked || auth.currentUser?.uid !== user.uid) throw Error('Sign in again.');
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(action === 'release' ? 125000 : 25000),
+        ]),
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...fields, action, project, task, admin }),
+      });
+      if ([401, 403].includes(response.status)) {
+        deny();
+        throw Error('Access denied.');
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw Object.assign(Error(data.error || 'Connection interrupted. Try again.'), {
+          status: response.status,
+        });
+      }
+      if (action === 'image') return response.blob();
+      const result = await response.json();
+      if (result.tasks?.length > 1 && !get('taskChoice')) {
+        const select = document.createElement('select');
+        select.id = 'taskChoice';
+        select.setAttribute('aria-label', 'Project task');
+        for (const option of result.tasks) select.add(new Option(option.name, option.id));
+        select.value = task;
+        select.onchange = () => {
+          const url = new URL(location.href);
+          url.searchParams.set('task', select.value);
+          location.assign(url);
+        };
+        document.querySelector('footer').prepend(select);
+      }
+      return result;
+    };
+    onSnapshot(
+      permission,
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+        if (!snap.exists() || (!admin && snap.data().status !== 'accepted')) deny();
+      },
+      deny,
+    );
+    if (mode === 'admin') management(call);
+    else dispose = review(call, mode === 'adjudicate');
+  });
+}
+window.addEventListener('pagehide', () => lock('Review closed.'));
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) location.reload();
+});
+try {
+  start();
+} catch {
+  lock('Unable to check your account. Refresh to try again.');
+}

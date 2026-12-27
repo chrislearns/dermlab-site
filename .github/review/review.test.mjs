@@ -46,7 +46,7 @@ async function fixture(samplePercent = [0, 0], size = 1) {
     await profile(name).set({
       firstName: 'Test',
       lastName: name,
-      agreement: { version: 1, acceptedAt: new Date() },
+      agreement: { version: 2, acceptedAt: new Date() },
     });
     if (name !== 'admin')
       await application(name).set({
@@ -121,9 +121,9 @@ test('private pre-release, immutable definitions, batch pinning, permissions and
   await rejects(f.submit('a', 'image', lease), 409);
   await f.admin('resume', { batch: '00' });
   assert.ok(await f.submit('a', 'image', lease));
-  await f.profile('a').update({ 'agreement.version': 2 });
-  await rejects(f.vote('a', 'yes', lease));
   await f.profile('a').update({ 'agreement.version': 1 });
+  await rejects(f.vote('a', 'yes', lease));
+  await f.profile('a').update({ 'agreement.version': 2 });
   f.advance(901000);
   await rejects(f.vote('a', 'yes', lease), 409);
   assert.equal((await f.lease('a')).token, undefined);
@@ -137,7 +137,12 @@ test('private pre-release, immutable definitions, batch pinning, permissions and
     { ...task, id: 'second' },
   ];
   await provision(db, f.projects);
-  assert.equal((await f.call('a', 'info')).version, 1);
+  const pinned = await f.call('a', 'info');
+  assert.equal(pinned.version, 1);
+  assert.deepEqual(
+    pinned.tasks.map((t) => t.id),
+    ['relevance', 'second'],
+  );
   assert.equal((await f.call('a', 'info', { task: 'second' })).acknowledged, false);
   assert.equal((await f.admin('dashboard')).activeVersion, 2);
 });
@@ -165,6 +170,7 @@ test('two simultaneous votes after the first Yes give two credits, one decision,
   assert.ok(totals.matches);
   assert.equal((await f.admin('dashboard')).batches[0].status, 'complete');
   const winner = results[0].vote ? 'b' : 'c';
+  assert.deepEqual(await f.submit(winner, 'next'), { cursor: null });
   const final = results.find((r) => r.vote).vote;
   const op = randomUUID();
   const correction = await f.undo(winner, final, op);
@@ -229,6 +235,15 @@ test('a sampled decision locks when a resident responds, even if it remains unse
   assert.equal((await f.admin('report', { outcome: 'higherTier' })).rows.length, 2);
   const audit = await f.admin('history', { vote: b.vote });
   assert.equal(audit.actions.length, 5);
+  const ledger = (await f.ref.collection('votes').doc(b.vote).get()).data();
+  const actions = f.ref
+    .collection('batches')
+    .doc('00')
+    .collection('items')
+    .doc(ledger.photo)
+    .collection('actions');
+  await actions.doc(b.vote).update({ answer: 'no' });
+  assert.equal((await f.admin('history', { vote: b.vote })).verified, false);
   assert.ok(audit.verified);
   assert.equal((await f.admin('report', { to: 2 })).rows.length, 0);
   assert.equal((await f.admin('dashboard')).batches[0].status, 'complete');
