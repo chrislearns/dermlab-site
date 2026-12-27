@@ -58,8 +58,8 @@ h1 em{display:block;margin:-.03em 0 .045em}
 .confirmation{display:flex;align-items:center;justify-content:center;gap:7px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;border:1px solid rgb(var(--signal)/.60);color:var(--label);background:rgb(var(--signal)/.20);border-radius:99px;padding:7px 13px;white-space:nowrap;line-height:1.3}
 .confirmation svg{width:18px;height:18px;stroke-width:2.6}
 #last-result{min-height:36px;display:grid;place-items:center}
-#review[data-answer] .stage:not([data-drag]){animation:signal var(--flash-ms,720ms) ease-out both}
-#review[data-answer] .confirmation{animation:acknowledge var(--flash-ms,720ms) ease-out both}
+#review[data-answer] .stage:not([data-drag]){animation:signal var(--flash-ms) ease-out both}
+#review[data-answer] .confirmation{animation:acknowledge var(--flash-ms) ease-out both}
 @keyframes signal{
   0%,26%{box-shadow:0 0 0 calc(3px + 5pt) rgb(var(--signal)/1),0 0 30px rgb(var(--signal)/.3)}
   100%{box-shadow:0 0 0 calc(3px + 5pt) rgb(var(--signal)/0),0 0 30px rgb(var(--signal)/0)}
