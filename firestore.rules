@@ -24,13 +24,19 @@ service cloud.firestore {
           request.auth.token.email_verified == true && request.auth.token.email is string;
       }
 
+      function signed(receipt) {
+        return receipt is map && receipt.keys().hasOnly(['version', 'acceptedAt']) &&
+          receipt.version == 1 && receipt.acceptedAt is timestamp &&
+          ((resource == null || !('agreement' in resource.data))
+            ? receipt.acceptedAt == request.time : receipt == resource.data.agreement);
+      }
       function validProfile() {
         let profile = request.resource.data;
-        let keys = ['firstName', 'lastName', 'institution', 'qualification', 'updatedAt'];
+        let keys = ['firstName', 'lastName', 'institution', 'qualification', 'agreement', 'updatedAt'];
         return profile.keys().hasAll(keys) && profile.keys().hasOnly(keys) &&
           providedText(profile.firstName, 80) && providedText(profile.lastName, 80) &&
           providedText(profile.institution, 160) && profile.updatedAt == request.time &&
-          validQualification(profile.qualification);
+          validQualification(profile.qualification) && signed(profile.agreement);
       }
 
       allow get: if isOwner();
@@ -176,7 +182,7 @@ service cloud.firestore {
             a.attempt is int && a.status == 'pending' && a.submittedAt == request.time &&
             a.email == request.auth.token.email && a.firstName == profile.firstName &&
             a.lastName == profile.lastName && a.institution == profile.institution &&
-            a.qualification == profile.qualification && validQualification(a.qualification) &&
+            profile.agreement.version == 1 && a.qualification == profile.qualification && validQualification(a.qualification) &&
             a.qualification.type in get(root()).data.eligibleUserTypes &&
             a.questions == get(root()).data.questions &&
             textList(a.answers, 3000) && a.answers.size() == a.questions.size();

@@ -142,6 +142,8 @@ async function initialize() {
     showProjects(adminHome);
     get('role-note').hidden = !editing || !adminView;
     profile.hidden = !(editing || enrolling);
+    get('consent').hidden = get('agree').disabled = !enrolling;
+    get('receipt').hidden = !editing;
     get('change').hidden = !editing;
     get('back').hidden = !editing;
     save.textContent = editing ? 'Save changes' : 'Create account';
@@ -229,8 +231,9 @@ async function initialize() {
       const saved = await getDocFromServer(profileRef(user));
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
       const stored = saved.data();
-      savedProfile = stored?.qualification?.type ? stored : null;
+      savedProfile = stored?.qualification?.type && stored.agreement?.version === 1 ? stored : null;
       if (stored && !savedProfile) {
+        picker.load(stored.qualification);
         for (const field of fields) get(field).value = stored[field] || '';
       }
       watchRole(user, active);
@@ -265,7 +268,10 @@ async function initialize() {
     saving = true;
     refreshForm();
     try {
-      await setDoc(profileRef(user), { ...values, updatedAt: serverTimestamp() });
+      const agreement = savedProfile?.agreement || { version: 1, acceptedAt: serverTimestamp() };
+      await setDoc(profileRef(user), { ...values, agreement, updatedAt: serverTimestamp() });
+      if (!savedProfile) values.agreement = (await getDocFromServer(profileRef(user))).data().agreement;
+      else values.agreement = agreement;
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
       savedProfile = values;
       navigate(returnProject);

@@ -9,6 +9,7 @@ const { updateDoc, query, limit } = sdk;
 let service, admin;
 let env;
 const profile = () => ({
+  agreement:{version:1,acceptedAt:serverTimestamp()},
   firstName: 'Alex', lastName: 'Lee', institution: 'Lab', qualification: { type:'attending', email:'a@lab.edu' }, updatedAt: serverTimestamp(),
 });
 const user = (uid, verified = true) => env.authenticatedContext(uid, {
@@ -36,7 +37,8 @@ test('verified owners can create, read and update, but cannot enumerate or delet
   const own = ref(db, 'owner');
   await assertSucceeds(setDoc(own, profile()));
   await assertSucceeds(getDoc(own));
-  await assertSucceeds(setDoc(own, { ...profile(), institution: 'New Lab' }));
+  await assertFails(updateDoc(own,{agreement:{version:1,acceptedAt:new Date(0)},updatedAt:serverTimestamp()}));
+  await assertSucceeds(updateDoc(own, {institution:'New Lab',updatedAt:serverTimestamp()}));
   await assertFails(getDocs(collection(db, 'profiles')));
   await assertFails(deleteDoc(own));
 });
@@ -54,7 +56,7 @@ test('reject invalid, oversized, missing and additional fields or a forged times
   const target = ref(user('validation'), 'validation');
   const { institution, ...missing } = profile();
   for (const data of [
-    missing, { ...profile(), firstName: '   ' }, { ...profile(), lastName: 123 },
+    missing, {...profile(),agreement:null}, {...profile(),agreement:{version:2,acceptedAt:serverTimestamp()}}, { ...profile(), firstName: '   ' }, { ...profile(), lastName: 123 },
     { ...profile(), lastName: 'a'.repeat(81) }, { ...profile(), institution: 'a'.repeat(161) },
     { ...profile(), role: 'admin' }, { ...profile(), updatedAt: new Date(0) },
   ]) await assertFails(setDoc(target, data));
@@ -385,7 +387,7 @@ test('only a verified admin with the protected account flag can accept their own
 
 test('role requirements, eligibility, frozen applications and server-only tasks', async () => {
   const {db, api, who} = await applicant('trainee');
-  const save = qualification => setDoc(ref(db, who.uid), {...profile(), qualification});
+  const save = qualification => updateDoc(ref(db, who.uid), {updatedAt:serverTimestamp(), qualification});
   const medical = {type:'medical', email:'a@hospital.org', year:new Date().getUTCFullYear()+2};
   for (const q of [{}, {type:'other',other:' '}, {type:'other',other:'x'.repeat(26)},
     {...medical,year:2000}, {...medical,type:'admin'}, {...medical,email:'a@gmail.com'},

@@ -161,3 +161,7 @@ h1 em:empty:after{content:none}
 #project-types label{display:flex;margin:0;align-items:center;cursor:pointer}
 #project-types input{width:18px;height:18px;accent-color:var(--accent)}
 .project-link .eligible-list{display:block;font-size:13px;line-height:1.5;overflow:visible}
+.terms{margin:21px 0 0;font-size:14px;line-height:1.55}
+.terms label{display:flex;align-items:flex-start;gap:12px}
+.terms input{flex:0 0 20px;height:20px;accent-color:var(--accent)}
+.terms a{display:inline;text-decoration:underline;text-underline-offset:3px;color:var(--accent)}

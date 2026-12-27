@@ -81,6 +81,10 @@
         <label hidden>Institutional email<input id="institutionalEmail" type="email" maxlength="254" autocomplete="off" placeholder="name@hospital.org"></label>
         <label hidden>Anticipated graduation year<input id="graduationYear" type="number" max="9999" inputmode="numeric" placeholder="YYYY"></label>
         <label hidden>Describe your role (25 characters max)<input id="otherType" maxlength="25"></label>
+        <div class="terms">
+          <label id="consent"><input id="agree" type="checkbox" required><span>I have read and agree to the <a href="agreement-v1.html" target="_blank" rel="noopener">Contributor Agreement</a>. I electronically sign it, assign my contribution rights to DRM, Inc. and authorize public display of my name, institution and role across DermLab. I accept the release, liability limits and indemnity protecting DRM and its volunteers.</span></label>
+          <a id="receipt" href="agreement-v1.html" target="_blank" rel="noopener" hidden>View signed Contributor Agreement · v1</a>
+        </div>
         <div class="actions">
           <button class="primary" type="submit" id="save-profile">Create profile</button>
           <a id="back" class="text" href="#home" hidden>Cancel</a>

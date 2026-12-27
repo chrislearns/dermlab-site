@@ -1,7 +1,7 @@
 const { test, expect, checkLayout } = require('./browser');
 const path = require('node:path');
 
-const profile = { firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital', qualification: {type:'attending',email:'alex@clinic.edu'} };
+const profile = { firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital', agreement:{version:1,acceptedAt:'server-time'}, qualification: {type:'attending',email:'alex@clinic.edu'} };
 const readState = page => page.evaluate(() => window.fakeFirebase);
 const update = (page, values) => page.evaluate(v => Object.assign(window.fakeFirebase, v), values);
 
@@ -120,9 +120,14 @@ test('signup validates, trims and saves only the expected profile fields', async
   await page.locator('#userType').selectOption('attending');
   await page.locator('#institutionalEmail').fill(profile.qualification.email);
   for (const [key, value] of Object.entries(profile)) {
-    if (key === 'qualification') continue;
+    if (key === 'qualification' || key === 'agreement') continue;
     await page.locator('#' + key).fill('  ' + value + '  ');
   }
+  await expect(page.locator('#agree')).not.toBeChecked();
+  await page.locator('#save-profile').click();
+  expect((await readState(page)).writes).toEqual([]);
+  await expect(page.locator('#consent a')).toHaveAttribute('href','agreement-v1.html');
+  await page.locator('#agree').check();
   await page.locator('#institution').fill('   ');
   await page.locator('#save-profile').click();
   await expect(page.locator('#message')).toContainText('Please enter');
@@ -649,7 +654,7 @@ test('cards and search use the synopsis while descriptions link only named HTTPS
   await signIn(page, { profile, admin: true, projects: [{ ...webStudy, synopsis, description }, signedStudy] });
   const search = page.getByRole('searchbox');
   await search.fill('unrelated');
-  await expect(page.locator('.project-link small')).toHaveText(synopsis);
+  await expect(page.locator('.project-link small.project-synopsis')).toHaveText(synopsis);
   await search.fill('review images');
   await page.locator('.project-link').click();
   const copy = page.locator('.project-copy');
@@ -742,6 +747,7 @@ test('Markdown in project cards, details, admin and editor previews keeps projec
 test('existing profiles complete a role before entering and ineligible applicants see requirements',async({page})=>{
   await signIn(page,{profile:{...profile,qualification:null},projects:[webStudy]});
   await expect(page.locator('#firstName')).toHaveValue('Alex');
+  await page.locator('#agree').check();
   await page.locator('#userType').selectOption('resident');
   await page.locator('#institutionalEmail').fill('a@gmail.com');
   await page.locator('#graduationYear').fill('2090');
@@ -755,4 +761,11 @@ test('existing profiles complete a role before entering and ineligible applicant
   await page.locator('.project-link').first().click();
   await expect(page.locator('.application-box')).toContainText('Attending physician');
   await expect(page.locator('.application-box')).toContainText('outside');
+});
+
+test('agreement can be read independently and protects volunteers',async({page})=>{
+  await page.goto('/account/agreement-v1.html');
+  await expect(page.locator('main')).toContainText('volunteers');
+  await expect(page.locator('main')).toContainText('DRM, Inc.');
+  await checkLayout(page);
 });
