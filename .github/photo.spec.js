@@ -13,6 +13,7 @@ async function visit(page, mode = '', status = 'open') {
     acknowledged: false,
     admin: mode === 'admin',
     preventRepeats: true,
+    extraTiers: [],
   };
   await page.addInitScript((admin) => {
     Object.assign(window.fakeFirebase, {
@@ -123,7 +124,10 @@ async function visit(page, mode = '', status = 'open') {
       case 'resume':
       case 'release':
       case 'dashboard':
-        if (input.action === 'configure') state.preventRepeats = input.preventRepeats;
+        if (input.action === 'configure') {
+          if (input.preventRepeats !== undefined) state.preventRepeats = input.preventRepeats;
+          if (input.extraTiers) state.extraTiers = input.extraTiers;
+        }
         if (input.action === 'pause') state.status = 'paused';
         if (['resume', 'release'].includes(input.action)) state.status = 'open';
         return json({
@@ -132,6 +136,7 @@ async function visit(page, mode = '', status = 'open') {
           current: state.status === 'unreleased' ? null : '00',
           queues: [1, 1619, 2, 3, 1],
           preventRepeats: state.preventRepeats,
+          extraTiers: state.extraTiers,
         });
       default:
         throw Error('Unexpected request');
@@ -144,6 +149,7 @@ async function visit(page, mode = '', status = 'open') {
 test('a member sees the unreleased message without asking for a photo', async ({ page }) => {
   const state = await visit(page, '', 'unreleased');
   await expect(page.locator('#finishedTitle')).toHaveText('No batch released');
+  await expect(page).toHaveURL('/account/review/?project=derm1m-review&task=relevance');
   expect(state.events.map((x) => x.action)).toEqual(['info']);
   await checkLayout(page);
 });
@@ -233,4 +239,75 @@ test('batch release requires confirmation, controls work and admins can verify o
   await expect(page.locator('#timeline article')).toHaveCount(4);
   await expect(page.locator('#timeline')).toContainText('Deciding action event4');
   await checkLayout(page);
+});
+
+const memberPath = '/account/review/?project=derm1m-review&task=relevance';
+test('admins can copy a safe member link and confirm overlapping tiers', async ({ page, baseURL }) => {
+  const state = await visit(page, 'admin', 'unreleased');
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (value) => {
+          window.copied = value;
+        },
+      },
+    }),
+  );
+  await page.locator('#copyReview').click();
+  await expect(page.locator('#adminMessage')).toContainText('Review link copied');
+  expect(await page.evaluate(() => window.copied)).toBe(baseURL + memberPath);
+  await page.locator('#tierPanel summary').click();
+  await page.getByLabel('Residents in Tier 1').check();
+  await expect(page.locator('#release')).toBeDisabled();
+  await page.getByLabel('Attendings in Tier 2').check();
+  await page.locator('#saveTiers').click();
+  await expect(page.locator('#tierStatus')).toContainText('Saved');
+  expect(state.extraTiers).toEqual(['resident/1', 'attending/2']);
+  await checkLayout(page);
+  await page.locator('#release').click();
+  await expect(page.locator('#releaseDetails')).toContainText('medical students and residents');
+  await expect(page.locator('#releaseDetails')).toContainText('residents and attendings');
+  await page.locator('#cancel').click();
+  expect(state.events.some((e) => e.action === 'release')).toBe(false);
+});
+
+test('the shared link carries only the task through sign-in and profile completion', async ({ page }) => {
+  await page.goto(memberPath + '&token=ignore&return=https://example.org');
+  await expect(page).toHaveURL(memberPath);
+  const login = page.getByRole('link', { name: 'Sign in to DermLab' });
+  await expect(login).toHaveAttribute(
+    'href',
+    '/account/?review=1&project=derm1m-review&task=relevance#signin',
+  );
+  await checkLayout(page);
+  await login.click();
+  await expect(page.locator('#sign-in')).toBeVisible();
+  const old = {
+    firstName: 'Test',
+    lastName: 'User',
+    institution: 'Hospital',
+    qualification: { type: 'resident', email: 'test@hospital.org', year: 2090 },
+    agreement: { version: 1, acceptedAt: 'earlier' },
+  };
+  await page.evaluate((profile) => {
+    window.fakeFirebase.profile = profile;
+  }, old);
+  await page.locator('#sign-in').click();
+  await expect(page).toHaveURL(/#update-profile$/);
+  await page.locator('#graduationMonth').selectOption('5');
+  await page.locator('#agree').check();
+  await page.locator('#save-profile').click();
+  await expect(page).toHaveURL(memberPath);
+});
+
+test('unknown projects and duplicate task parameters fail closed', async ({ page }) => {
+  for (const link of [
+    '/account/review/?project=unlisted&task=relevance',
+    memberPath + '&task=other',
+    memberPath + '&mode=promote',
+  ]) {
+    await page.goto(link);
+    await expect(page.locator('#gateNote')).toContainText('invalid');
+    await expect(page.locator('#review')).toBeEmpty();
+  }
 });

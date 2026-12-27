@@ -1,3 +1,4 @@
+import { reviewPath, screening } from './review-link.mjs?v=1';
 import { audience } from './qualification.mjs?v=12';
 import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=12';
 
@@ -54,7 +55,7 @@ export function overview(projects, review) {
     actions.append(reviewButton, edit);
     if (project.id === 'derm1m-review' && project.status === 'active') {
       const manage = document.createElement('a');
-      manage.href = './review/?mode=admin';
+      manage.href = reviewPath({ ...screening, mode: 'admin' });
       manage.className = 'text';
       manage.textContent = 'Manage photo reviews';
       actions.append(manage);

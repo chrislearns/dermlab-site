@@ -1,3 +1,4 @@
+import { reviewPath } from './review-link.mjs?v=1';
 import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=12';
 import { plainCopy } from './markdown.mjs?v=12';
 
@@ -304,7 +305,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
     }
   } else if (p.outcome === 'rejected') box.append(el('p', 'Reapplication is currently unavailable.'));
   if (p.id === 'derm1m-review' && p.outcome === 'accepted') {
-    box.append(link('Review photos', './review/', 'primary'));
+    box.append(link('Review photos', reviewPath(), 'primary'));
   }
   const overview = el('div', '', 'project-about');
   const meta = el('div', '', 'project-meta');

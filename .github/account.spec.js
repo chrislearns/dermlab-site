@@ -793,11 +793,11 @@ test('accepted members and admins have separate photo review entry points', asyn
   await page.locator('#project-return').click();
   await update(page, {records:{[key]:{status:'accepted',qualification:profile.qualification}}});
   await page.locator('.project-link').first().click();
-  await expect(page.getByRole('link', { name:'Review photos' })).toHaveAttribute('href','./review/');
+  await expect(page.getByRole('link', { name:'Review photos' })).toHaveAttribute('href','/account/review/?project=derm1m-review&task=relevance');
   await page.locator('#project-return').click();
   await page.locator('#admin-view').click();
   await page.locator('#project-list summary').click();
-  await expect(page.getByRole('link', { name:'Manage photo reviews' })).toHaveAttribute('href','./review/?mode=admin');
+  await expect(page.getByRole('link', { name:'Manage photo reviews' })).toHaveAttribute('href','/account/review/?project=derm1m-review&task=relevance&mode=admin');
   await checkLayout(page);
 });
 

@@ -11,7 +11,19 @@ const button = (text, action, style = 'pill') => {
   control.onclick = action;
   return control;
 };
-const roles = ['Resolved', 'Students', 'Residents', 'Attendings', 'Admin'];
+const roles = ['Resolved', 'Tier 1', 'Tier 2', 'Tier 3', 'Admin'];
+const members = { medical: 'Medical student', resident: 'Resident', attending: 'Attending', admin: 'Admin' };
+const reviewer = (row) =>
+  [roles[row.tier], row.role !== 'admin' && members[row.role]].filter(Boolean).join(' · ');
+function describeTiers(extra = []) {
+  const first = ['medical students'];
+  const second = ['residents'];
+  if (extra.includes('resident/1')) first.push('residents');
+  if (extra.includes('attending/1')) first.push('attendings');
+  if (extra.includes('attending/2')) second.push('attendings');
+  const list = new Intl.ListFormat('en');
+  return 'Tier 1 · ' + list.format(first) + '\nTier 2 · ' + list.format(second) + '\nTier 3 · attendings';
+}
 const date = (at) => new Date(at).toLocaleString();
 const count = (value) => (value || 0).toLocaleString();
 const describe = (r) =>
@@ -27,7 +39,7 @@ const describe = (r) =>
 const state = (value) =>
   value.final || [roles[value.tier], value.route, value.step].filter(Boolean).join(' · ');
 
-export function management(call) {
+export function management(call, memberLink) {
   const message = get('adminMessage');
   const list = get('batch');
   const filters = get('filters');
@@ -35,6 +47,10 @@ export function management(call) {
   const confirm = get('confirmRelease');
   const release = get('release');
   const history = get('history');
+  const choices = Array.from(document.querySelectorAll('#tierPanel input'));
+  const selectedTiers = () => choices.filter((c) => c.checked).map((c) => c.value);
+  const changedTiers = () => choices.some((c) => c.checked !== data.extraTiers.includes(c.value));
+  const saveTiers = get('saveTiers');
   let data,
     selection,
     busy = false,
@@ -61,6 +77,7 @@ export function management(call) {
     selection = data.batches.find((b) => b.id === list.value);
     const current = data.batches.find((b) => b.id === data.current);
     release.disabled =
+      changedTiers() ||
       !selection ||
       !['unreleased', 'staging'].includes(selection.status) ||
       (data.staging && selection.id !== data.staging) ||
@@ -68,7 +85,7 @@ export function management(call) {
     release.textContent = selection?.status === 'staging' ? 'Continue release' : 'Release batch';
   }
   function display(snapshot) {
-    data = snapshot;
+    data = { extraTiers: [], ...snapshot };
     get('admin').hidden = false;
     get('status').textContent = 'Derm1M Review · v' + data.activeVersion;
     const active = data.batches.find((b) => b.id === data.current);
@@ -126,10 +143,45 @@ export function management(call) {
     list.value =
       data.staging || selected || data.batches.find((b) => b.status === 'unreleased')?.id || data.current;
     get('filterBatch').value = previous;
+    get('activeTiers').hidden = !active && !staging;
+    get('activeTiers').textContent = describeTiers((staging || active)?.extraTiers);
+    for (const choice of choices) {
+      choice.checked = data.extraTiers.includes(choice.value);
+      choice.disabled = !!data.staging;
+    }
+    saveTiers.disabled = true;
+    get('tierStatus').textContent = data.staging ? 'Tier settings are locked during staging.' : '';
     get('prevent').checked = data.preventRepeats;
     get('prevent').disabled = !!data.staging;
     selectBatch();
   }
+  get('copyReview').onclick = async () => {
+    const fallback = get('linkFallback');
+    fallback.hidden = true;
+    try {
+      await navigator.clipboard.writeText(memberLink);
+      message.textContent = 'Review link copied. Each approved member will open their own queue.';
+    } catch {
+      if (!message.isConnected) return;
+      fallback.hidden = false;
+      get('memberLink').value = memberLink;
+      get('memberLink').select();
+      message.textContent = 'Copy this link to share the review task.';
+    }
+  };
+  for (const choice of choices)
+    choice.onchange = () => {
+      const dirty = changedTiers();
+      saveTiers.disabled = !dirty;
+      get('prevent').disabled = dirty;
+      get('tierStatus').textContent = dirty ? 'Save your changes before releasing a batch.' : '';
+      selectBatch();
+    };
+  saveTiers.onclick = () =>
+    run(async () => {
+      display(await call('configure', { extraTiers: selectedTiers(), previousTiers: data.extraTiers }));
+      get('tierStatus').textContent = 'Saved for future batches.';
+    });
   list.onchange = selectBatch;
   get('prevent').onchange = () =>
     run(async () => {
@@ -146,7 +198,9 @@ export function management(call) {
     get('releaseDetails').textContent =
       count(selection.size) +
       ' photos will become available to approved reviewers. Repeat prevention is ' +
-      (data.preventRepeats ? 'on.' : 'off.');
+      (data.preventRepeats ? 'on.' : 'off.') +
+      '\n\n' +
+      describeTiers(data.extraTiers);
     get('confirmId').value = '';
     get('confirm').disabled = true;
     confirm.showModal();
@@ -163,7 +217,12 @@ export function management(call) {
     run(async () => {
       message.textContent = 'Checking the inventory and preparing assignments…';
       display(
-        await call('release', { batch: selection.id, confirm: typed, preventRepeats: data.preventRepeats }),
+        await call('release', {
+          batch: selection.id,
+          confirm: typed,
+          preventRepeats: data.preventRepeats,
+          extraTiers: data.extraTiers,
+        }),
       );
       message.textContent = 'Batch released.';
     });
@@ -194,7 +253,7 @@ export function management(call) {
     for (const action of details.actions) {
       const entry = node('article');
       const active = action.id === row.id;
-      const headline = '#' + action.sequence + ' · ' + roles[action.tier] + ' · ' + (action.answer || 'Undo');
+      const headline = '#' + action.sequence + ' · ' + reviewer(action) + ' · ' + (action.answer || 'Undo');
       entry.append(node('strong', headline, active ? 'selected' : linked.has(action.id) ? 'linked' : ''));
       entry.append(node('small', date(action.at) + ' · ' + action.uid));
       entry.append(node('p', state(action.before) + ' → ' + state(action.after)));
@@ -275,7 +334,7 @@ export function management(call) {
       const facts = node('div');
       facts.append(
         node('span', [row.answer, describe(row)].filter(Boolean).join(' · ')),
-        node('small', row.batch.toUpperCase() + ' · ' + roles[row.tier] + ' · ' + date(row.at)),
+        node('small', row.batch.toUpperCase() + ' · ' + reviewer(row) + ' · ' + date(row.at)),
       );
       entry.append(identity, facts);
       if (!row.hidden) entry.append(button('View history', () => run(() => inspect(row))));
