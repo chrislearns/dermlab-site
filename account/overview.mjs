@@ -1,5 +1,5 @@
-import { types, audience, describe, eligibleType } from './qualification.mjs?v=10';
-import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=10';
+import { audience } from './qualification.mjs?v=11';
+import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=11';
 
 // Drop results from an earlier screen or session, even if a read finishes after sign-out.
 export function overview(projects, review) {

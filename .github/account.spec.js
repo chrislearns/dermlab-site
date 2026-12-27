@@ -674,7 +674,9 @@ test('cards and search use the synopsis while descriptions link only named HTTPS
   await expect(page.locator('#project-dialog')).toBeHidden();
   expect((await readState(page)).writes[0].data.synopsis).toBe('');
   await page.locator('#personal-view').click();
-  await expect(page.locator('a[href="#project/web"] small')).toContainText('Read the paper or data.');
+  const card = page.locator('a[href="#project/web"]');
+  await expect(card.locator('.project-caption')).toContainText('Read the paper or data.');
+  await expect(card.locator('.eligible-list')).toHaveText('Eligible · Attending physician');
   await checkLayout(page);
 });
 
@@ -745,7 +747,7 @@ test('Markdown in project cards, details, admin and editor previews keeps projec
 });
 
 test('existing profiles complete a role before entering and ineligible applicants see requirements',async({page})=>{
-  await signIn(page,{profile:{...profile,qualification:null},projects:[webStudy]});
+  await signIn(page,{profile:{...profile,qualification:null,agreement:null},projects:[webStudy]});
   await expect(page.locator('#firstName')).toHaveValue('Alex');
   await page.locator('#agree').check();
   await page.locator('#userType').selectOption('resident');
@@ -767,5 +769,31 @@ test('agreement can be read independently and protects volunteers',async({page})
   await page.goto('/account/agreement-v1.html');
   await expect(page.locator('main')).toContainText('volunteers');
   await expect(page.locator('main')).toContainText('DRM, Inc.');
+  await checkLayout(page);
+});
+
+test('a pending legacy applicant updates their role while preserving the first attempt', async ({ page }) => {
+  const project = { ...webStudy, id: 'derm1m-review', questions: [], eligibleUserTypes: ['medical', 'resident', 'attending'] };
+  const path = 'projects/derm1m-review/applications/sample';
+  const old = { status: 'pending', attempt: 1, submittedAt: 'earlier', answers: [], questions: [] };
+  await signIn(page, {
+    projects: [project], profile: { firstName: 'Alex', lastName: 'Lee', institution: 'Lab' },
+    records: { [path]: old, 'profiles/sample/projectApplications/derm1m-review': { name: project.name } },
+  });
+  await expect(page.locator('#agree')).not.toBeChecked();
+  await page.locator('#userType').selectOption('medical');
+  await page.locator('#institutionalEmail').fill('alex@clinic.edu');
+  await page.locator('#graduationYear').fill('2090');
+  await page.locator('#agree').check();
+  await page.locator('#save-profile').click();
+  await page.locator('.project-link').first().click();
+  await page.getByRole('button', { name: 'Update application' }).click();
+  await page.getByRole('button', { name: 'Submit application' }).click();
+  await expect(page.locator('.application-box')).toContainText('Pending review');
+  const { records } = await readState(page);
+  expect(records[path + '/history/1']).toEqual(old);
+  expect(records[path]).toMatchObject({
+    status: 'pending', attempt: 2, qualification: { type: 'medical', year: 2090, email: 'alex@clinic.edu' },
+  });
   await checkLayout(page);
 });

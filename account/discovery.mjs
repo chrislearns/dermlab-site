@@ -1,7 +1,7 @@
-import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=10';
-import { plainCopy } from './markdown.mjs?v=10';
+import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=11';
+import { plainCopy } from './markdown.mjs?v=11';
 
-import { types, audience, describe, eligibleType } from './qualification.mjs?v=10';
+import { audience, describe, eligibleType } from './qualification.mjs?v=11';
 const outcomes = { pending: 'Pending review', accepted: 'Member', rejected: 'Not accepted', revoked: 'Membership ended' };
 const el = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -43,10 +43,10 @@ function row(p) {
     arrow.setAttribute('aria-hidden', 'true');
     top.append(arrow);
   }
-  const caption = el('small');
+  const caption = el('small', '', 'project-caption');
   if (p.unavailable) caption.textContent = 'Project unavailable';
   else if (p.synopsis) {
-    caption.className = 'project-synopsis';
+    caption.classList.add('project-synopsis');
     caption.append(synopsisCopy(p.synopsis, true));
   } else caption.textContent = plainCopy(p.description);
   item.append(top, el('strong', p.name), caption);

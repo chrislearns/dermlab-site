@@ -415,3 +415,47 @@ test('role requirements, eligibility, frozen applications and server-only tasks'
     await assertFails(setDoc(target,{active:'00'}));
   }
 });
+
+test('legacy pending attempts require a signed profile, an exact archive and a fresh decision', async () => {
+  const id = 'derm1m-review';
+  const who = identity('legacy');
+  const db = user(who.uid);
+  const api = service(db);
+  const old = {
+    email: who.email, firstName: 'Alex', lastName: 'Lee', institution: 'Lab',
+    questions: [], answers: [], status: 'pending', attempt: 1, submittedAt: new Date(1000),
+  };
+  await admin.create(projectData(id));
+  for (const type of ['other', 'undergraduate']) {
+    await assertFails(admin.update(id, { ...open, eligibleUserTypes: ['medical', type] }));
+  }
+  await admin.update(id, { ...open, eligibleUserTypes: ['medical', 'resident', 'attending'] });
+  await env.withSecurityRulesDisabled(async context => {
+    const seed = context.firestore();
+    await setDoc(entry(seed, id, who.uid), old);
+    await setDoc(ref(seed, who.uid), { firstName: 'Alex', lastName: 'Lee', institution: 'Lab' });
+  });
+  const accept = attempt => admin.decide(id, who.uid, identity('admin'), 'accepted', attempt);
+  await assertFails(accept(1));
+  const values = profile();
+  await assertFails(setDoc(ref(db, who.uid), { ...values, agreement: { version: 1, acceptedAt: new Date(0) } }));
+  await setDoc(ref(db, who.uid), values);
+  const signed = (await getDoc(ref(db, who.uid))).data().agreement;
+  await assertFails(updateDoc(ref(db, who.uid), { 'agreement.version': 2, updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(entry(db, id, who.uid), {
+    ...old, attempt: 2, qualification: values.qualification, submittedAt: serverTimestamp(),
+  }));
+  const original = (await api.getApplication(id, who.uid)).data();
+  await api.apply(id, who);
+  assert.deepEqual((await api.history(id, who.uid)).docs[0].data(), original);
+  const updated = (await api.getApplication(id, who.uid)).data();
+  assert.equal(updated.status, 'pending');
+  assert.equal(updated.attempt, 2);
+  await assertFails(api.apply(id, who));
+  await assertFails(accept(1));
+  await admin.update(id, { eligibleUserTypes: ['medical'] });
+  await assertFails(accept(2));
+  await admin.update(id, { eligibleUserTypes: ['attending'] });
+  await accept(2);
+  assert.deepEqual((await getDoc(ref(db, who.uid))).data().agreement, signed);
+});

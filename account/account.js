@@ -1,14 +1,14 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { projects } from './projects.mjs?v=10';
-import { discovery } from './discovery.mjs?v=10';
-import { overview } from './overview.mjs?v=10';
-import { applicationReview } from './reviews.mjs?v=10';
+import { projects } from './projects.mjs?v=11';
+import { discovery } from './discovery.mjs?v=11';
+import { overview } from './overview.mjs?v=11';
+import { applicationReview } from './reviews.mjs?v=11';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
 const projectRoute = () => /^#project\/([a-z0-9][a-z0-9-]{0,79})$/.exec(location.hash)?.[1];
-import { typePicker } from './qualification.mjs?v=10';
+import { typePicker } from './qualification.mjs?v=11';
 const fields = ['firstName', 'lastName', 'institution'];
 const profile = get('profile');
 const picker = typePicker(profile);
@@ -48,6 +48,7 @@ async function initialize() {
   let adminView = false;
   const profileRef = user => doc(database, 'profiles', user.uid);
   let savedProfile = null;
+  let receipt = null;
   let loading = true;
   let revision = 0;
   const dialog = get('email-dialog');
@@ -142,8 +143,8 @@ async function initialize() {
     showProjects(adminHome);
     get('role-note').hidden = !editing || !adminView;
     profile.hidden = !(editing || enrolling);
-    get('consent').hidden = get('agree').disabled = !enrolling;
-    get('receipt').hidden = !editing;
+    get('consent').hidden = get('agree').disabled = !enrolling || !!receipt;
+    get('receipt').hidden = !editing && !(enrolling && receipt);
     get('change').hidden = !editing;
     get('back').hidden = !editing;
     save.textContent = editing ? 'Save changes' : 'Create account';
@@ -208,6 +209,7 @@ async function initialize() {
     canApproveOwnApplications = false;
     adminView = false;
     savedProfile = null;
+    receipt = null;
     profile.reset();
     emailForm.reset();
     emailMessage.textContent = '';
@@ -231,7 +233,8 @@ async function initialize() {
       const saved = await getDocFromServer(profileRef(user));
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
       const stored = saved.data();
-      savedProfile = stored?.qualification?.type && stored.agreement?.version === 1 ? stored : null;
+      receipt = stored?.agreement?.version === 1 ? stored.agreement : null;
+      savedProfile = stored?.qualification?.type && receipt ? stored : null;
       if (stored && !savedProfile) {
         picker.load(stored.qualification);
         for (const field of fields) get(field).value = stored[field] || '';
@@ -268,12 +271,12 @@ async function initialize() {
     saving = true;
     refreshForm();
     try {
-      const agreement = savedProfile?.agreement || { version: 1, acceptedAt: serverTimestamp() };
+      const agreement = receipt || { version: 1, acceptedAt: serverTimestamp() };
       await setDoc(profileRef(user), { ...values, agreement, updatedAt: serverTimestamp() });
-      if (!savedProfile) values.agreement = (await getDocFromServer(profileRef(user))).data().agreement;
-      else values.agreement = agreement;
+      const stored = receipt ? { ...values, agreement } : (await getDocFromServer(profileRef(user))).data();
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
-      savedProfile = values;
+      savedProfile = stored;
+      receipt = stored.agreement;
       navigate(returnProject);
       returnProject = '';
       message.textContent = 'Profile saved.';

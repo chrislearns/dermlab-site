@@ -116,6 +116,7 @@ service cloud.firestore {
         let types = d.get('eligibleUserTypes', []);
         return types is list && types.size() <= 5 && types.size() == types.toSet().size() &&
           types.hasOnly(['attending','resident','medical','undergraduate','other']) &&
+          (projectId != 'derm1m-review' || types.hasOnly(['medical', 'resident', 'attending'])) &&
           (d.applicationMethod == 'closed' || types.size() > 0);
       }
       function validProject() {
@@ -220,13 +221,13 @@ service cloud.firestore {
           (verified() && request.auth.uid == uid && ownApproval() && decision());
 
         match /history/{number} {
-          function archivesRejection() {
+          function archivesAttempt() {
             let current = /databases/$(database)/documents/projects/$(projectId)/applications/$(uid);
             let old = get(current).data;
             return (old.status == 'rejected' || (old.status == 'pending' && !('qualification' in old))) && number == string(old.attempt) &&
               request.resource.data == old && getAfter(current).data.attempt == old.attempt + 1;
           }
-          allow create: if verified() && request.auth.uid == uid && archivesRejection();
+          allow create: if verified() && request.auth.uid == uid && archivesAttempt();
           allow get: if (verified() && request.auth.uid == uid) || reviewer();
           allow list: if page() && ((verified() && request.auth.uid == uid) || reviewer());
         }
