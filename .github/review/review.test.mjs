@@ -227,9 +227,11 @@ test('a sampled decision locks when a resident responds, even if it remains unse
   const f = await fixture([100, 100]);
   await f.release();
   await f.vote('a', 'yes');
-  const b = await f.vote('b', 'yes');
+  const photo = await f.lease('b');
+  const b = await f.vote('b', 'yes', photo);
   await f.vote('resident', 'no');
   await rejects(f.undo('b', b.vote), 409);
+  await rejects(f.submit('b', 'undo', { token: photo.token, vote: b.vote, requestId: randomUUID() }), 409);
   await f.vote('attending', 'unsure');
   assert.deepEqual((await f.admin('dashboard')).queues, [0, 0, 0, 0, 1]);
   await f.vote('admin', 'no');
@@ -593,4 +595,147 @@ test('the same resident can resolve a different photo at Tier 2 and work at Tier
   const rows = (await f.admin('report', { uid: f.uid('resident') })).rows;
   assert.deepEqual(rows.map((r) => r.tier).sort(), [1, 2]);
   assert.equal(rows.find((r) => r.tier === 2).final, 'yes');
+});
+
+const participantData = async (f, name) =>
+  (await f.ref.collection('batches').doc('00').collection('participants').doc(f.uid(name)).get()).data();
+const receipt = (body) => body.subarray(-36).toString();
+
+test('five queued downloads lease nothing, unlock once and refill without repeating work', async () => {
+  const f = await fixture([0, 0], 9);
+  await f.release();
+  assert.equal((await f.ack('a')).bufferSize, 5);
+  const first = await f.submit('a', 'next');
+  await rejects(f.submit('a', 'prefetch', first), 409);
+  await f.submit('a', 'image', first);
+  const { previews } = await f.submit('a', 'prefetch', first);
+  assert.equal(previews.length, 5);
+  assert.deepEqual((await f.submit('a', 'prefetch', first)).previews, previews);
+  for (const ticket of previews) assert.deepEqual(Object.keys(ticket).sort(), ['id', 'until']);
+  const bodies = await Promise.all(previews.map((p) => f.submit('a', 'preview', p)));
+  const ready = bodies.map(receipt);
+  assert.equal(new Set(ready).size, 5);
+  const person = await participantData(f, 'a');
+  assert.equal(person.firstTier.filter(Boolean).length, 1);
+  assert.equal(new Set(person.reviewBuffer.map((p) => p.photo)).size, 5);
+  const items = await f.ref.collection('batches').doc('00').collection('items').get();
+  assert.equal(items.docs.flatMap((x) => x.data().leases).length, 1);
+  assert.deepEqual((await f.call('a', 'info')).totals, {});
+  await rejects(f.submit('a', 'image', { token: previews[0].id }), 409);
+  await rejects(f.vote('a', 'no', { token: ready[0] }), 409);
+  assert.deepEqual(await f.submit('a', 'next', { ready }), first);
+  await f.lease('b');
+  await rejects(f.submit('b', 'preview', previews[0]), 409);
+
+  const args = { token: first.token, requestId: randomUUID(), answer: 'yes', ready };
+  const { vote, next } = await f.submit('a', 'vote', args);
+  assert.equal(next.preview.id, previews[0].id);
+  const bytes = bodies[0];
+  const key = await crypto.subtle.importKey(
+    'raw',
+    Buffer.from(next.preview.key, 'base64'),
+    'AES-GCM',
+    false,
+    ['decrypt'],
+  );
+  const plain = await crypto.subtle.decrypt(
+    {
+      name: 'AES-GCM',
+      iv: bytes.subarray(0, 12),
+      additionalData: Buffer.from(next.preview.id),
+    },
+    key,
+    bytes.subarray(12, -36),
+  );
+  assert.equal(Buffer.from(plain).toString(), 'fixture');
+  assert.equal((await participantData(f, 'a')).firstTier.filter(Boolean).length, 2);
+  await rejects(f.submit('a', 'preview', previews[0]), 409);
+  const again = await f.submit('a', 'vote', args);
+  assert.equal(again.vote, vote);
+  assert.equal(again.next.token, next.token);
+  assert.equal(again.next.preview, undefined);
+  const snapshot = await f.ref.collection('requests').doc(vote).get();
+  assert.ok(!JSON.stringify(snapshot.data()).includes(next.preview.key));
+  const refill = await f.submit('a', 'prefetch', next);
+  assert.deepEqual(refill.previews.slice(0, 4), previews.slice(1));
+  assert.equal(refill.previews.length, 5);
+  const undo = { token: first.token, requestId: randomUUID(), vote };
+  const correction = await f.submit('a', 'undo', undo);
+  assert.equal(correction.reuse, true);
+  assert.equal((await f.submit('a', 'prefetch', correction)).previews.length, 4);
+  const fixed = await f.submit('a', 'vote', {
+    token: correction.token,
+    requestId: randomUUID(),
+    answer: 'no',
+    ready,
+  });
+  assert.equal(fixed.next.token, next.token);
+  await rejects(f.submit('a', 'undo', undo), 409);
+  await f.vote('a', 'yes', fixed.next);
+  assert.equal((await f.call('a', 'info')).totals.count, 2);
+});
+
+test('expired, fabricated or revoked background downloads cannot authorize an image', async () => {
+  const f = await fixture([0, 0], 4);
+  await f.release();
+  const first = await f.lease('a');
+  const { previews } = await f.submit('a', 'prefetch', first);
+  assert.equal(previews.length, 3);
+  const valid = await f.submit('a', 'preview', previews[0]);
+  await rejects(f.submit('a', 'preview', { id: randomUUID() }), 409);
+  await f.admin('pause', { batch: '00' });
+  await rejects(f.submit('a', 'preview', previews[0]), 409);
+  await rejects(f.submit('a', 'prefetch', first), 409);
+  await f.admin('resume', { batch: '00' });
+  const preview = f.store.preview;
+  f.store.preview = async () => {
+    await f.application('a').update({ status: 'revoked' });
+    return Buffer.from('fixture');
+  };
+  await rejects(f.submit('a', 'preview', previews[0]));
+  await rejects(f.submit('a', 'next', { ready: [receipt(valid)] }));
+  await f.application('a').update({ status: 'accepted' });
+  f.store.preview = preview;
+  const result = await f.submit('a', 'vote', {
+    token: first.token,
+    requestId: randomUUID(),
+    answer: 'yes',
+    ready: [previews[0].id],
+  });
+  assert.equal(result.next.preview, undefined);
+  await rejects(f.vote('a', 'no', result.next), 409);
+  f.advance(901000);
+  await rejects(f.submit('a', 'preview', previews[0]), 409);
+  const later = await f.submit('a', 'next', { ready: [receipt(valid)] });
+  assert.equal(later.preview, undefined);
+  assert.equal((await participantData(f, 'a')).firstTier.filter(Boolean).length, 1);
+});
+
+test('a concurrent escalation invalidates a queued preview without counting as a lower-tier view', async () => {
+  const f = await fixture([0, 0], 2);
+  await overlap(f, ['resident/1']);
+  const current = await f.lease('resident');
+  const { previews } = await f.submit('resident', 'prefetch', current);
+  const ready = [receipt(await f.submit('resident', 'preview', previews[0]))];
+  for (const name of ['a', 'b']) {
+    await f.vote(name, 'unsure');
+    await f.vote(name, 'unsure');
+  }
+  await rejects(f.submit('resident', 'preview', previews[0]), 409);
+  const { vote, next } = await f.submit('resident', 'vote', {
+    token: current.token,
+    requestId: randomUUID(),
+    ready,
+    answer: 'no',
+  });
+  assert.equal(vote, null);
+  assert.ok(next.token);
+  assert.equal(next.preview, undefined);
+  const person = await participantData(f, 'resident');
+  assert.equal(person.review.current.tier, 2);
+  assert.equal(person.firstTier.filter(Boolean).length, 1);
+  assert.equal((await f.call('resident', 'info')).totals.creditOnly, 1);
+  await f.submit('resident', 'image', next);
+  await f.vote('resident', 'yes', next);
+  assert.deepEqual(await f.submit('resident', 'next', { ready }), { cursor: null });
 });

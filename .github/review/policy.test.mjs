@@ -145,6 +145,10 @@ test('HTTP checks origin, Firebase verification, revocation, request size and no
   assert.equal(image.status, 200);
   assert.equal(image.headers.get('cache-control'), 'private, no-store');
   assert.equal(image.headers.get('content-type'), 'image/webp');
+  const encrypted = await send({}, JSON.stringify({ action: 'preview', project: 'a', task: 'b' }));
+  assert.equal(encrypted.headers.get('content-type'), 'application/octet-stream');
+  assert.equal(encrypted.headers.get('cache-control'), 'private, no-store');
+  assert.equal(await encrypted.text(), 'fixture');
   validSince = 13;
   assert.equal((await send()).status, 401);
 });

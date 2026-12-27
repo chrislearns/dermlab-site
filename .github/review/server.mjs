@@ -14,6 +14,8 @@ const actions = new Set([
   'acknowledge',
   'next',
   'image',
+  'prefetch',
+  'preview',
   'vote',
   'undo',
   'dashboard',
@@ -97,6 +99,7 @@ export function server(verify, perform) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Vary', 'Origin');
     res.setHeader('Content-Type', 'application/json');
+    let background = false;
     try {
       const origin = req.headers.origin;
       if (origin) {
@@ -122,13 +125,17 @@ export function server(verify, perform) {
         throw new ReviewError(401, 'Sign in again');
       });
       const input = await parse(req);
+      background = input.action === 'prefetch' || input.action === 'preview';
       const result = await perform(user, input);
-      if (input.action === 'image') {
-        res.setHeader('Content-Type', 'image/webp');
+      if (input.action === 'image' || input.action === 'preview') {
+        res.setHeader('Content-Type', input.action === 'image' ? 'image/webp' : 'application/octet-stream');
         res.end(result);
       } else res.end(JSON.stringify(result));
     } catch (error) {
       const known = error instanceof ReviewError;
+      // A concurrent change can invalidate speculative work. The foreground
+      // endpoints still return full assignment errors.
+      if (background && known && error.status === 409) return res.writeHead(204).end();
       if (!known) console.error('Review request failed', error.name);
       res.statusCode = known ? error.status : 503;
       res.end(JSON.stringify({ error: known ? error.message : 'Review unavailable. Retry shortly.' }));

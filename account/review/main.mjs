@@ -8,7 +8,7 @@ import {
   getFirestore,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import { review } from './review.mjs?v=1';
+import { review } from './review.mjs?v=2';
 import { management } from './admin.mjs?v=3';
 import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=1';
 
@@ -71,21 +71,24 @@ function start() {
       deny();
       return;
     }
-    const call = async (action, fields = {}) => {
+    const call = async (action, fields = {}, signal) => {
       const token = await user.getIdToken();
       if (revoked || auth.currentUser?.uid !== user.uid) throw Error('Sign in again.');
       const response = await fetch(endpoint, {
         method: 'POST',
         credentials: 'omit',
         cache: 'no-store',
+        priority: action === 'preview' || action === 'prefetch' ? 'low' : 'auto',
         redirect: 'error',
         signal: AbortSignal.any([
           controller.signal,
+          ...(signal ? [signal] : []),
           AbortSignal.timeout(action === 'release' ? 125000 : 25000),
         ]),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...fields, action, project, task, admin }),
       });
+      signal?.throwIfAborted();
       if (response.status === 404) {
         lock('This review task is unavailable. Check the link or open the project.');
         throw Error('Task unavailable.');
@@ -100,7 +103,9 @@ function start() {
           status: response.status,
         });
       }
+      if (action === 'prefetch' && response.status === 204) return { previews: [] };
       if (action === 'image') return response.blob();
+      if (action === 'preview') return response.arrayBuffer();
       const result = await response.json();
       if (result.tasks?.length > 1 && !get('taskChoice')) {
         const select = document.createElement('select');

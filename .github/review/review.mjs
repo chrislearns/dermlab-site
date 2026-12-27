@@ -1,4 +1,4 @@
-import { randomUUID, randomInt } from 'node:crypto';
+import { randomUUID, randomInt, randomBytes, createCipheriv } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { FieldValue } from 'firebase-admin/firestore';
 import {
@@ -70,7 +70,13 @@ function allowed(s, person, item, tier) {
   return s.tiers.includes(tier) && independent(person, item.slot, tier);
 }
 
-function assign(tx, ctx, s, item, session, previous = {}) {
+function servedTier(s, person, item) {
+  const firstTier = Buffer.from(person.firstTier || Buffer.alloc(s.batch.size));
+  firstTier[item.slot] = item.tier;
+  return firstTier;
+}
+
+function assign(tx, ctx, s, item, session, previous, { unlock, reuse } = {}) {
   conflict(allowed(s, previous, item, item.tier));
   const now = ctx.clock();
   const until = now + lifetime;
@@ -81,17 +87,21 @@ function assign(tx, ctx, s, item, session, previous = {}) {
     until,
     epoch: item.epoch,
     tier: item.tier,
-    served: false,
+    served: !!(unlock || reuse),
   };
   const leases = [...item.leases.filter((l) => l.until > now), lease];
   const ready = availability(item, leases, now);
   setReady(tx, s, item.slot, ready);
   tx.update(imageRef(s, item.id), { leases, ready });
-  tx.set(participant(s, ctx), {
-    ...previous,
-    [sessionKey(s)]: { ...session, current },
-  });
-  return { token: current.token, until };
+  const person = { ...previous, [sessionKey(s)]: { ...session, current } };
+  if (current.served) person.firstTier = servedTier(s, person, item);
+  if (person[bufferKey(s)])
+    person[bufferKey(s)] = buffered(s, ctx, person).filter((t) => t.photo !== item.id);
+  tx.set(participant(s, ctx), person);
+  const result = publicLease(current);
+  if (unlock) result.preview = { id: unlock.id, key: unlock.key };
+  if (reuse) result.reuse = true;
+  return result;
 }
 function publicLease(current) {
   return { token: current.token, until: current.until };
@@ -112,6 +122,7 @@ async function info(ctx, input) {
     }
     return {
       tasks: ctx.tasks,
+      bufferSize,
       name: d.name,
       question: d.question,
       presentation: d.presentation,
@@ -130,6 +141,72 @@ async function info(ctx, input) {
   });
 }
 
+const bufferSize = 5;
+const bufferKey = (s) => sessionKey(s) + 'Buffer';
+const buffered = (s, ctx, person) =>
+  (person[bufferKey(s)] || []).filter((entry) => entry.until > ctx.clock());
+
+function eligible(ctx, s, person, item, hint) {
+  return (
+    item &&
+    item.slot === hint.slot &&
+    item.tier === hint.tier &&
+    allowed(s, person, item, hint.tier) &&
+    (hint.ticket ? item.epoch === hint.ticket.epoch : item.ready === hint.ready) &&
+    !item.votes.some((v) => v.uid === ctx.user.uid) &&
+    item.leases.filter((l) => l.until > ctx.clock()).length < (item.tier === 1 ? 2 : 1)
+  );
+}
+
+// Buffered hints never jump ahead of a higher round. The directory is only
+// used for discovery. The transaction checks the actual photo before use.
+async function* candidates(ctx, s, person, preferred) {
+  const skip = person.answered || [];
+  const excluded = (slot) => !!(skip[slot >> 3] & (1 << slot % 8));
+  const pages = [];
+  for (let base = 0; base < s.batch.size; base += queueWidth) {
+    const end = Math.min(s.batch.size, base + queueWidth);
+    for (let slot = base; slot < end; slot++) {
+      if (!excluded(slot)) {
+        pages.push(queueRef(s.ref, base));
+        break;
+      }
+    }
+  }
+  const limits = new Map(s.tiers.map((tier) => [tier, readyKey(tier, ctx.clock(), '~')]));
+  const byTier = new Map(s.tiers.map((tier) => [tier, []]));
+  const pending = new Set(s.tiers);
+  let width = 0;
+  do {
+    // Try ready downloads in the highest tier before reading any directories.
+    const group = [];
+    while (pages.length && group.length < width) group.push(pages.splice(randomInt(pages.length), 1)[0]);
+    const hints = group.length ? await ctx.db.getAll(...group) : [];
+    width = width ? 8 : 2;
+    for (const hint of hints) {
+      conflict(hint.exists);
+      const base = Number(hint.id) * queueWidth;
+      for (const [key, ready] of Object.entries(hint.data())) {
+        const slot = base + Number(key.slice(1));
+        if (!ready || excluded(slot)) continue;
+        const [level, , photo] = ready.split('/');
+        const tier = Number(level);
+        if (limits.has(tier) && ready <= limits.get(tier) && independent(person, slot, tier))
+          byTier.get(tier).push({ slot, ready, tier, photo });
+      }
+    }
+    for (const [tier, choices] of byTier) {
+      if (pages.length && tier !== s.tiers[0]) break;
+      if (pending.delete(tier)) {
+        for (const ticket of preferred)
+          if (ticket.tier === tier && !excluded(ticket.slot))
+            yield { tier, slot: ticket.slot, photo: ticket.photo, ticket };
+      }
+      while (choices.length) yield choices.splice(randomInt(choices.length), 1)[0];
+    }
+  } while (pages.length);
+}
+
 async function next(ctx, input) {
   return ctx.db.runTransaction(async (tx) => {
     const s = await scope(ctx, tx, input.admin);
@@ -146,63 +223,82 @@ async function next(ctx, input) {
       )
         return publicLease(session.current);
     }
-    const skip = previous.answered || [];
-    const excluded = (slot) => !!(skip[slot >> 3] & (1 << slot % 8));
-    const pages = [];
-    for (let base = 0; base < s.batch.size; base += queueWidth) {
-      const end = Math.min(s.batch.size, base + queueWidth);
-      for (let slot = base; slot < end; slot++) {
-        if (!excluded(slot)) {
-          pages.push(queueRef(s.ref, base));
-          break;
-        }
-      }
-    }
-    // Read small private directories outside the lock set. Start in different
-    // places for concurrent reviewers. Never return directory keys to a client.
-    const limits = new Map(s.tiers.map((tier) => [tier, readyKey(tier, ctx.clock(), '~')]));
-    const byTier = new Map(s.tiers.map((tier) => [tier, []]));
-    let width = 2;
-    while (pages.length) {
-      const group = [];
-      while (pages.length && group.length < width) group.push(pages.splice(randomInt(pages.length), 1)[0]);
-      const hints = await ctx.db.getAll(...group);
-      width = 8;
-      for (const hint of hints) {
-        conflict(hint.exists);
-        const base = Number(hint.id) * queueWidth;
-        for (const [key, ready] of Object.entries(hint.data())) {
-          const slot = base + Number(key.slice(1));
-          if (!ready || excluded(slot)) continue;
-          const tier = Number(ready.split('/', 1)[0]);
-          if (limits.has(tier) && ready <= limits.get(tier) && independent(previous, slot, tier))
-            byTier.get(tier).push({ slot, ready });
-        }
-      }
-      // The photo is authoritative. A stale hint cannot grant a lease or
-      // override the tier, a previous vote, or the active reviewers' slots.
-      // Give higher rounds priority without disclosing the queue or previous answers.
-      for (const [tier, choices] of byTier) {
-        if (pages.length && tier !== s.tiers[0]) break;
-        while (choices.length) {
-          const { slot, ready } = choices.splice(randomInt(choices.length), 1)[0];
-          const item = (await tx.get(imageRef(s, ready.split('/')[2]))).data();
-          if (
-            !item ||
-            item.slot !== slot ||
-            item.tier !== tier ||
-            !allowed(s, previous, item, tier) ||
-            item.ready !== ready ||
-            item.votes.some((v) => v.uid === ctx.user.uid) ||
-            item.leases.filter((lease) => lease.until > ctx.clock()).length >= (tier === 1 ? 2 : 1)
-          )
-            continue;
-          return assign(tx, ctx, s, item, { ...session, suspended: null }, previous);
-        }
-      }
+    const ready = Array.isArray(input.ready) ? input.ready.slice(0, bufferSize) : [];
+    const preferred = buffered(s, ctx, previous).filter((t) => ready.includes(t.receipt));
+    for await (const hint of candidates(ctx, s, previous, preferred)) {
+      const item = (await tx.get(imageRef(s, hint.photo))).data();
+      if (!eligible(ctx, s, previous, item, hint)) continue;
+      const unlock = hint.ticket?.until > ctx.clock() ? hint.ticket : null;
+      return assign(tx, ctx, s, item, { ...session, suspended: null }, previous, { unlock });
     }
     return { cursor: null };
   });
+}
+
+async function prefetch(ctx, input) {
+  return ctx.db.runTransaction(async (tx) => {
+    const s = await scope(ctx, tx, input.admin);
+    validate(s, input);
+    const { person, session } = await loadLease(tx, ctx, s, input);
+    conflict(session.current.served);
+    const skip = new Set([session.current.photo, session.suspended?.photo]);
+    const limit = bufferSize - Number(!!session.suspended);
+    const window = [];
+    for await (const hint of candidates(ctx, s, person, buffered(s, ctx, person))) {
+      if (skip.has(hint.photo)) continue;
+      const item = (await tx.get(imageRef(s, hint.photo))).data();
+      if (!eligible(ctx, s, person, item, hint)) continue;
+      skip.add(item.id);
+      window.push(
+        hint.ticket || {
+          id: randomUUID(),
+          photo: item.id,
+          slot: item.slot,
+          tier: item.tier,
+          epoch: item.epoch,
+          until: ctx.clock() + lifetime,
+          key: randomBytes(32).toString('base64'),
+          receipt: randomUUID(),
+        },
+      );
+      if (window.length === limit) break;
+    }
+    const prior = person[bufferKey(s)] || [];
+    if (window.length !== prior.length || window.some((entry, i) => entry.id !== prior[i].id))
+      tx.update(participant(s, ctx), { [bufferKey(s)]: window });
+    return { previews: window.map(({ id, until }) => ({ id, until })) };
+  });
+}
+
+// No speculative leases, exposure records or plaintext photos. Only a
+// successful next assignment can return a key to the matching reviewer.
+async function preview(ctx, input) {
+  const check = () =>
+    ctx.db.runTransaction(async (tx) => {
+      const s = await scope(ctx, tx, input.admin);
+      validate(s, input);
+      const person = (await tx.get(participant(s, ctx))).data();
+      const ticket = person && buffered(s, ctx, person).find((entry) => entry.id === input.id);
+      const current = person?.[sessionKey(s)]?.current;
+      conflict(ticket && current?.served && current.until > ctx.clock());
+      const item = (await tx.get(imageRef(s, ticket.photo))).data();
+      conflict(eligible(ctx, s, person, item, { slot: ticket.slot, tier: ticket.tier, ticket }));
+      return { item, ticket };
+    });
+  const { item, ticket } = await check();
+  const bytes = await ctx.store.preview(ctx.bucket, input.batch, item);
+  await check();
+  // The trailing receipt lets the browser confirm a complete transfer.
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', Buffer.from(ticket.key, 'base64'), iv);
+  cipher.setAAD(Buffer.from(ticket.id));
+  return Buffer.concat([
+    iv,
+    cipher.update(bytes),
+    cipher.final(),
+    cipher.getAuthTag(),
+    Buffer.from(ticket.receipt),
+  ]);
 }
 
 async function loadLease(tx, ctx, s, input) {
@@ -227,8 +323,7 @@ async function image(ctx, input) {
       const { item, session, person } = await loadLease(tx, ctx, s, input);
       if (served && !session.current.served) {
         // A reservation or failed download alone must not restrict future assignments.
-        const firstTier = Buffer.from(person.firstTier || Buffer.alloc(s.batch.size));
-        firstTier[item.slot] = item.tier;
+        const firstTier = servedTier(s, person, item);
         tx.update(participant(s, ctx), { firstTier, [sessionKey(s) + '.current.served']: true });
       }
       return item;
@@ -372,6 +467,11 @@ async function decide(ctx, input) {
     const old = (await tx.get(op)).data();
     if (old) {
       conflict(old.signature === signature);
+      // A retry cannot authorize cached bytes after the replacement lease has changed.
+      if (undo && old.response.reuse) {
+        validate(s, input);
+        await loadLease(tx, ctx, s, old.response);
+      }
       return old.response;
     }
     if (!undo && s.batch?.id !== input.batch) {
@@ -419,6 +519,7 @@ async function decide(ctx, input) {
         { ...item, tier, epoch: item.epoch + 1, leases: [] },
         { lastVote: null, suspended: session.current || null, replaces: input.vote },
         answered(s, person, item.slot, false),
+        { reuse: !!session.lastToken && input.token === session.lastToken },
       );
     } else {
       requireThat(
@@ -499,7 +600,7 @@ async function decide(ctx, input) {
       });
       tx.set(participant(s, ctx), {
         ...answered(s, person, item.slot, true),
-        [key]: { lastVote: id, lastPhoto: item.id, current },
+        [key]: { lastVote: id, lastPhoto: item.id, lastToken: issued.token, current },
       });
       response = { vote: id, checkCompletion: !!state.final };
     }
@@ -562,7 +663,23 @@ export function createService({ db, bucket, store = archive, projects = catalog,
         return requestLease(ctx, input);
       case 'image':
         return image(ctx, input);
-      case 'vote':
+      case 'prefetch':
+        return retryClosed(() => prefetch(ctx, input));
+      case 'preview':
+        return preview(ctx, input);
+      case 'vote': {
+        const result = await retryClosed(() => decide(ctx, input));
+        if (Array.isArray(input.ready)) {
+          // Keep short-lived keys out of idempotency and vote records. If the
+          // next lease fails, the client can request it again independently.
+          try {
+            result.next = await requestLease(ctx, input);
+          } catch (error) {
+            if (!error.status) console.warn('Next assignment unavailable', error.name);
+          }
+        }
+        return result;
+      }
       case 'undo':
         return retryClosed(() => decide(ctx, input));
       case 'dashboard':
