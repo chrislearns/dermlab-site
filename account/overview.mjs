@@ -1,5 +1,5 @@
-import { audience } from './qualification.mjs?v=11';
-import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=11';
+import { audience } from './qualification.mjs?v=12';
+import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=12';
 
 // Drop results from an earlier screen or session, even if a read finishes after sign-out.
 export function overview(projects, review) {
@@ -52,6 +52,13 @@ export function overview(projects, review) {
     reviewButton.textContent = 'Review applications';
     reviewButton.onclick = () => review(project);
     actions.append(reviewButton, edit);
+    if (project.id === 'derm1m-review' && project.status === 'active') {
+      const manage = document.createElement('a');
+      manage.href = './review/?mode=admin';
+      manage.className = 'text';
+      manage.textContent = 'Manage photo reviews';
+      actions.append(manage);
+    }
     details.append(actions);
     if (project.status === 'active') {
       const page = document.createElement('a');

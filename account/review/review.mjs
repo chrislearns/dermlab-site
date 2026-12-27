@@ -1,0 +1,326 @@
+const get = (id) => document.getElementById(id);
+const el = (tag, text, cls) => {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+};
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function review(call, adjudicate) {
+  const photo = get('photo');
+  const stage = get('stage');
+  const controls = document.querySelector('.choices');
+  const tools = document.querySelector('.tools');
+  const progress = get('status');
+  const feedback = get('feedback');
+  const hints = Array.from(feedback.children);
+  const undoButtons = [get('undo'), get('undoFinal')];
+  const dialogOpen = () => !!document.querySelector('dialog[open]');
+  let task, options, assignment, objectURL, expiry, drag, retry;
+  let busy = false;
+  let paused = false;
+  let lastClick = -Infinity;
+
+  function screen(id) {
+    for (const name of ['onboard', 'workspace', 'finished']) get(name).hidden = name !== id;
+    tools.hidden = id === 'onboard' || !task || !!retry;
+    get('pause').hidden = id !== 'workspace';
+  }
+  function refresh() {
+    for (const button of controls.children) button.disabled = busy || !objectURL || paused;
+    for (const button of undoButtons) button.disabled = busy || !task?.lastVote || paused;
+    get('resume').disabled = busy;
+    get('begin').disabled = get('reset').disabled = get('help').disabled = busy;
+  }
+  function clear() {
+    clearTimeout(expiry);
+    photo.hidden = true;
+    photo.removeAttribute('src');
+    if (objectURL) URL.revokeObjectURL(objectURL);
+    objectURL = null;
+    assignment = null;
+    drag = null;
+    delete stage.dataset.drag;
+    if (get('cue')) get('cue').hidden = true;
+  }
+  function totals() {
+    const t = task?.totals || {};
+    get('reviewed').textContent = (t.count || 0) + ' reviewed';
+    get('totalYes').textContent = t.yes || 0;
+    get('totalNo').textContent = t.no || 0;
+    get('totalUnsure').textContent = (adjudicate ? t.exclude : t.unsure) || 0;
+    get('totalUnsure').parentNode.lastChild.textContent = adjudicate ? 'Unreviewable' : 'Unsure';
+  }
+  function finish(title, message) {
+    clear();
+    screen('finished');
+    get('finishedTitle').textContent = title;
+    get('doneMessage').textContent = message;
+    get('reset').textContent = retry ? 'Retry' : 'Refresh';
+    document.querySelector('.totals').hidden = !task;
+    get('undoFinal').hidden = !task?.lastVote || !!retry;
+    totals();
+    get('finishedTitle').focus();
+  }
+  async function run(work) {
+    if (busy) return;
+    busy = true;
+    refresh();
+    try {
+      await work();
+    } catch (error) {
+      if (!get('review')?.childElementCount) return;
+      if (error.status === 409) {
+        retry = null;
+        if (task) task.lastVote = null;
+      }
+      finish(
+        error.status === 409 ? 'Review updated' : 'Review interrupted',
+        error.status === 409 ? error.message : 'Check your connection and try again.',
+      );
+      progress.textContent = '';
+    } finally {
+      busy = false;
+      if (get('photo')) refresh();
+    }
+  }
+  const request = (action, fields = {}) =>
+    call(action, { batch: task.batch, version: task.version, ...fields });
+  function controlsForTask() {
+    const q = task.question;
+    const subject = el('span', '', 'subject');
+    subject.append(el('em', q.emphasis), ' ' + q.end.replace(/\?$/, ''), el('span', '?', 'accent'));
+    get('question').replaceChildren(q.lead + ' ', subject);
+    get('instructions').textContent = [q.lead, q.emphasis, q.end].join(' ');
+    get('introTask').textContent = task.name;
+    get('introBody').textContent = task.onboarding.body;
+    controls.replaceChildren();
+    get('introChoices').replaceChildren();
+    const undoHelp = get('undoHelp');
+    get('answerHelp').replaceChildren();
+    options = task.presentation.choices.map((choice) =>
+      adjudicate && choice.id === 'unsure'
+        ? { ...choice, id: 'exclude', label: 'Unreviewable', key: 'X' }
+        : choice,
+    );
+    for (const choice of options) {
+      const button = el('button', '', 'choice');
+      button.id = choice.id;
+      button.type = 'button';
+      button.disabled = true;
+      button.setAttribute('aria-label', choice.label);
+      button.setAttribute('aria-keyshortcuts', [choice.key, choice.arrow].filter(Boolean).join(' '));
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      const use = document.createElementNS(icon.namespaceURI, 'use');
+      use.setAttribute('href', '#' + choice.icon);
+      icon.setAttribute('aria-hidden', 'true');
+      icon.append(use);
+      button.append(icon, choice.label, el('kbd', choice.key));
+      button.onclick = () => choose(choice);
+      controls.append(button);
+      const term = el('dt', choice.label);
+      term.dataset.tone = choice.tone;
+      const row = el('div', '', 'row');
+      const explanation = task.onboarding.examples[choice.id] || 'Set aside a photo that cannot be reviewed.';
+      row.append(term, el('dd', explanation));
+      get('introChoices').append(row);
+      const shortcut = el('div', '', 'row');
+      const keys = el('dd');
+      keys.append(el('kbd', choice.key));
+      if (choice.arrow) keys.append(' or ', el('kbd', choice.swipe === 'left' ? '←' : '→'));
+      shortcut.append(term.cloneNode(true), keys);
+      get('answerHelp').append(shortcut);
+    }
+    get('answerHelp').append(undoHelp);
+    if (adjudicate)
+      get('answerHelp').nextElementSibling.textContent =
+        'Make a final decision or set aside an unreviewable photo.';
+    if (/Mac|iPhone|iPad/.test(navigator.platform)) {
+      for (const key of document.querySelectorAll('.undo-key')) key.textContent = '⌘ Z';
+    }
+  }
+
+  function onboarding() {
+    clear();
+    screen('onboard');
+    get('begin').textContent = task.acknowledged ? 'Return to review' : 'Start reviewing';
+    get('introTitle').focus();
+  }
+  async function show(lease) {
+    clear();
+    if (paused) return;
+    screen('workspace');
+    get('position').textContent = 'Batch ' + task.batch.toUpperCase() + (adjudicate ? ' · Adjudication' : '');
+    get('photoMessage').hidden = false;
+    totals();
+    const blob = await request('image', { token: lease.token });
+    if (paused || !photo.isConnected) return;
+    objectURL = URL.createObjectURL(blob);
+    photo.src = objectURL;
+    try {
+      await photo.decode();
+    } catch (error) {
+      if (!paused) throw error;
+    }
+    if (paused) return;
+    assignment = lease;
+    photo.hidden = false;
+    get('photoMessage').hidden = true;
+    progress.textContent = '';
+    expiry = setTimeout(pause, Math.max(0, lease.until - Date.now()));
+  }
+  async function next() {
+    clear();
+    progress.textContent = 'Checking your queue…';
+    let cursor;
+    do {
+      if (paused) return;
+      const result = await request('next', { cursor });
+      if (result.token) return show(result);
+      cursor = result.cursor;
+    } while (cursor);
+    task = await call('info');
+    progress.textContent = '';
+    finish(
+      'All caught up',
+      task.status === 'complete'
+        ? 'This batch is complete.'
+        : 'There are no photos waiting for you right now.',
+    );
+  }
+  async function load() {
+    progress.textContent = 'Checking access…';
+    task = await call('info');
+    controlsForTask();
+    progress.textContent = '';
+    if (task.status === 'unreleased')
+      return finish('No batch released', 'Photos will appear here when a batch opens.');
+    if (task.status === 'paused') {
+      task.lastVote = null;
+      return finish('Review paused', 'The project team has paused this batch.');
+    }
+    if (task.status === 'complete') return finish('Batch complete', 'All required reviews are in.');
+    if (!task.acknowledged) return onboarding();
+    return next();
+  }
+  async function commit(action, fields, delay = 0) {
+    const requestId = crypto.randomUUID();
+    const send = async () => {
+      const [result] = await Promise.all([request(action, { ...fields, requestId }), wait(delay)]);
+      retry = null;
+      if (action === 'undo') {
+        task = await call('info');
+        return show(result);
+      }
+      task.lastVote = result.vote;
+      task.totals.count = (task.totals.count || 0) + 1;
+      return next();
+    };
+    retry = send;
+    return send();
+  }
+  function choose(choice) {
+    if (busy || paused || !assignment || dialogOpen() || performance.now() - lastClick < 240) return;
+    lastClick = performance.now();
+    run(async () => {
+      const token = assignment.token;
+      const panel = get('review');
+      panel.dataset.answer = choice.tone;
+      feedback.replaceChildren(el('span', choice.label, 'confirmation'));
+      try {
+        await commit('vote', { token, answer: choice.id }, task.presentation.flashMs);
+      } finally {
+        delete panel.dataset.answer;
+        feedback.replaceChildren(...hints);
+      }
+    });
+  }
+  function undo() {
+    if (!busy && !paused && !retry && !dialogOpen() && task?.lastVote && get('onboard').hidden) {
+      run(() => commit('undo', { vote: task.lastVote }));
+    }
+  }
+  function pause() {
+    if (paused || !get('workspace') || get('workspace').hidden || !get('onboard')?.hidden) return;
+    paused = true;
+    clear();
+    refresh();
+    get('guide').close();
+    get('paused').showModal();
+  }
+  get('pause').onclick = pause;
+  get('resume').onclick = () => {
+    if (busy) return;
+    paused = false;
+    get('paused').close();
+    run(retry || load);
+  };
+  get('paused').oncancel = (event) => event.preventDefault();
+  get('help').onclick = () => {
+    if (task) get('guide').showModal();
+  };
+  get('close').onclick = () => get('guide').close();
+  get('reopen').onclick = () => {
+    get('guide').close();
+    onboarding();
+  };
+  get('begin').onclick = () =>
+    run(async () => {
+      if (!task.acknowledged) await request('acknowledge', { revision: task.onboarding.revision });
+      await load();
+    });
+  get('reset').onclick = () => run(retry || load);
+  for (const button of undoButtons) button.onclick = undo;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && !get('workspace')?.hidden) pause();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.repeat || event.altKey || event.shiftKey || dialogOpen() || !get('workspace')) return;
+    if (event.ctrlKey || event.metaKey) {
+      if (event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        undo();
+      }
+      return;
+    }
+    const choice = options?.find((c) => c.key === event.key.toUpperCase() || c.arrow === event.key);
+    if (choice && assignment) {
+      event.preventDefault();
+      choose(choice);
+    }
+  });
+  stage.onpointerdown = (event) => {
+    if (!event.isPrimary || busy || !assignment || event.pointerType === 'mouse') return;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    if (event.isTrusted) stage.setPointerCapture(event.pointerId);
+  };
+  stage.onpointermove = (event) => {
+    if (drag?.id !== event.pointerId) return;
+    const x = event.clientX - drag.x;
+    const horizontal = Math.abs(x) > 22 && Math.abs(x) > Math.abs(event.clientY - drag.y) * 1.4;
+    get('cue').hidden = !horizontal;
+    if (!horizontal) {
+      delete stage.dataset.drag;
+      return;
+    }
+    stage.dataset.drag = x > 0 ? 'yes' : 'no';
+    get('cue').textContent = x > 0 ? 'Yes' : 'No';
+  };
+  stage.onpointerup = stage.onpointercancel = (event) => {
+    if (drag?.id !== event.pointerId) return;
+    const x = event.clientX - drag.x;
+    const y = event.clientY - drag.y;
+    drag = null;
+    delete stage.dataset.drag;
+    if (get('cue')) get('cue').hidden = true;
+    if (event.type === 'pointerup' && Math.abs(x) > 60 && Math.abs(x) > 1.4 * Math.abs(y)) {
+      choose(options.find((c) => c.swipe === (x > 0 ? 'right' : 'left')));
+    }
+  };
+  run(load);
+  return () => {
+    paused = true;
+    clear();
+  };
+}

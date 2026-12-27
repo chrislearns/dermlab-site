@@ -14,21 +14,41 @@ service cloud.firestore {
           q.email.matches('^[^@\\s]+@[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,}$') &&
           !q.email.matches('.*@(gmail|googlemail|yahoo|hotmail|live|outlook|icloud|me|aol|proton|protonmail|msn)\\.[a-z.]+') &&
           ((q.type == 'attending' && q.keys().hasOnly(['type', 'email'])) ||
-           (q.type != 'attending' && q.keys().hasOnly(['type', 'email', 'year']) &&
+           (q.type != 'attending' && q.keys().hasOnly(['type', 'email', 'month', 'year']) &&
+            q.month is int && q.month >= 1 && q.month <= 12 &&
             q.year is int && q.year >= request.time.year() && q.year <= 9999))));
     }
 
+    function currentAgreement() {
+      return 2;
+    }
     match /profiles/{uid} {
       function isOwner() {
         return request.auth != null && request.auth.uid == uid &&
           request.auth.token.email_verified == true && request.auth.token.email is string;
       }
 
+      function upgrade(old, receipt) {
+        let history = /databases/$(database)/documents/profiles/$(uid)/agreementHistory/$(string(old.version));
+        return old.version < currentAgreement() && receipt.acceptedAt == request.time &&
+          getAfter(history).data == old;
+      }
       function signed(receipt) {
         return receipt is map && receipt.keys().hasOnly(['version', 'acceptedAt']) &&
-          receipt.version == 1 && receipt.acceptedAt is timestamp &&
+          receipt.version is int && receipt.version == currentAgreement() && receipt.acceptedAt is timestamp &&
           ((resource == null || !('agreement' in resource.data))
-            ? receipt.acceptedAt == request.time : receipt == resource.data.agreement);
+            ? receipt.acceptedAt == request.time
+            : receipt == resource.data.agreement || upgrade(resource.data.agreement, receipt));
+      }
+      match /agreementHistory/{version} {
+        function archiveReceipt() {
+          let profile = /databases/$(database)/documents/profiles/$(uid);
+          let old = get(profile).data.agreement;
+          return old.version < currentAgreement() && version == string(old.version) &&
+            request.resource.data == old && getAfter(profile).data.agreement.version == currentAgreement();
+        }
+        allow get: if isOwner();
+        allow create: if isOwner() && archiveReceipt();
       }
       function validProfile() {
         let profile = request.resource.data;
@@ -43,9 +63,14 @@ service cloud.firestore {
       allow create, update: if isOwner() && validProfile();
     }
 
-    function verified() {
+    function verifiedLogin() {
       return request.auth != null && request.auth.token.email_verified == true &&
         request.auth.token.email is string;
+    }
+
+    function verified() {
+      return verifiedLogin() &&
+        get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.agreement.version == currentAgreement();
     }
 
     // Only the trusted operator can provision administrators.
@@ -54,7 +79,7 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/projectAdmins/$(request.auth.uid));
     }
     match /projectAdmins/{uid} {
-      allow get: if verified() && uid == request.auth.uid;
+      allow get: if verifiedLogin() && uid == request.auth.uid;
     }
 
     // Per-account references avoid scanning projects to find a user's activity.
@@ -183,15 +208,21 @@ service cloud.firestore {
             a.attempt is int && a.status == 'pending' && a.submittedAt == request.time &&
             a.email == request.auth.token.email && a.firstName == profile.firstName &&
             a.lastName == profile.lastName && a.institution == profile.institution &&
-            profile.agreement.version == 1 && a.qualification == profile.qualification && validQualification(a.qualification) &&
+            profile.agreement.version == currentAgreement() && a.qualification == profile.qualification && validQualification(a.qualification) &&
             a.qualification.type in get(root()).data.eligibleUserTypes &&
             a.questions == get(root()).data.questions &&
             textList(a.answers, 3000) && a.answers.size() == a.questions.size();
         }
+        function canReplace(old) {
+          let q = old.get('qualification', {});
+          return old.status == 'rejected' || (old.status == 'pending' &&
+            (!('qualification' in old) ||
+              (q.type in ['medical', 'resident', 'undergraduate'] && !('month' in q))));
+        }
         function reapply() {
           let old = resource.data;
           let history = /databases/$(database)/documents/projects/$(projectId)/applications/$(uid)/history/$(string(old.attempt));
-          return (old.status == 'rejected' || (old.status == 'pending' && !('qualification' in old))) && request.resource.data.attempt == old.attempt + 1 &&
+          return canReplace(old) && request.resource.data.attempt == old.attempt + 1 &&
             acceptingApplications() && validSubmission() && getAfter(history).data == old;
         }
         function ownApproval() {
@@ -201,7 +232,8 @@ service cloud.firestore {
         function decision() {
           let a = request.resource.data;
           return resource.data.status == 'pending' && get(root()).data.status == 'active' &&
-            (a.status == 'rejected' || (a.status == 'accepted' && a.qualification.type in get(root()).data.eligibleUserTypes)) && a.decidedBy == request.auth.uid &&
+            (a.status == 'rejected' || (a.status == 'accepted' &&
+              !canReplace(resource.data) && a.qualification.type in get(root()).data.eligibleUserTypes)) && a.decidedBy == request.auth.uid &&
             a.decidedAt == request.time &&
             a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy']);
         }
@@ -224,7 +256,7 @@ service cloud.firestore {
           function archivesAttempt() {
             let current = /databases/$(database)/documents/projects/$(projectId)/applications/$(uid);
             let old = get(current).data;
-            return (old.status == 'rejected' || (old.status == 'pending' && !('qualification' in old))) && number == string(old.attempt) &&
+            return canReplace(old) && number == string(old.attempt) &&
               request.resource.data == old && getAfter(current).data.attempt == old.attempt + 1;
           }
           allow create: if verified() && request.auth.uid == uid && archivesAttempt();

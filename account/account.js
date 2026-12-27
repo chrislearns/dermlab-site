@@ -1,14 +1,15 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { projects } from './projects.mjs?v=11';
-import { discovery } from './discovery.mjs?v=11';
-import { overview } from './overview.mjs?v=11';
-import { applicationReview } from './reviews.mjs?v=11';
+import { projects } from './projects.mjs?v=12';
+import { discovery } from './discovery.mjs?v=12';
+import { overview } from './overview.mjs?v=12';
+import { applicationReview } from './reviews.mjs?v=12';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
 const projectRoute = () => /^#project\/([a-z0-9][a-z0-9-]{0,79})$/.exec(location.hash)?.[1];
-import { typePicker } from './qualification.mjs?v=11';
+import { agreementVersion, hasCurrentAgreement } from './agreement.mjs?v=12';
+import { typePicker, profileIssues } from './qualification.mjs?v=12';
 const fields = ['firstName', 'lastName', 'institution'];
 const profile = get('profile');
 const picker = typePicker(profile);
@@ -49,6 +50,9 @@ async function initialize() {
   const profileRef = user => doc(database, 'profiles', user.uid);
   let savedProfile = null;
   let receipt = null;
+  let previousReceipt = null;
+  let updating = false;
+  let attempted = false;
   let loading = true;
   let revision = 0;
   const dialog = get('email-dialog');
@@ -100,7 +104,7 @@ async function initialize() {
       loading: ['DermLab', ''],
       signin: ['Welcome', 'back.'],
       signup: ['Join', 'DermLab.'],
-      complete: ['Join', 'DermLab.'],
+      complete: updating ? ['Update your', 'profile.'] : previousReceipt ? ['Updated', 'agreement.'] : ['Join', 'DermLab.'],
       home: ['My', 'projects.'],
       directory: ['Explore', 'projects.'],
       project: ['Project', ''],
@@ -112,7 +116,7 @@ async function initialize() {
     get('title').textContent = title;
     get('accent').textContent = accent.replace(/\.$/, '');
     get('context').textContent = id ? 'Research project' : directory ? 'Public directory' : adminView ? 'Project administration' : home ? 'Welcome, ' + savedProfile.firstName :
-      editing ? 'Account settings' : enrolling ? 'Create account' : 'Dermatology Research Lab';
+      editing ? 'Account settings' : enrolling ? (updating || previousReceipt ? 'Account settings' : 'Create account') : 'Dermatology Research Lab';
     document.querySelector('.shell').classList.toggle('details', editing || enrolling);
     const current = home ? '#home' : editing ? '#edit' : signup ? '#signup' : '#signin';
     get('tabs').hidden = loading || (!!user && !savedProfile);
@@ -147,11 +151,14 @@ async function initialize() {
     get('receipt').hidden = !editing && !(enrolling && receipt);
     get('change').hidden = !editing;
     get('back').hidden = !editing;
-    save.textContent = editing ? 'Save changes' : 'Create account';
+    save.textContent = editing ? 'Save changes' : updating ? 'Save profile' : previousReceipt ? 'Accept and continue' : 'Create account';
     get('intro').textContent = screen === 'signin' ? 'Sign in to DermLab to pick up where you left off.' :
       signup ? 'Use Google to create your DermLab account.' :
+      enrolling && previousReceipt ? 'Version ' + agreementVersion + ' requires you to follow the rules for every dataset you access. Check your profile and accept the updated agreement to continue.' :
+      enrolling && updating ? 'Complete the missing details and save your profile to continue.' :
       enrolling ? 'Confirm your details and role to continue.' : '';
     if (!editing && dialog.open) dialog.close();
+    if (!editing && !enrolling) clearValidation();
     if (editing && !wasEditing) {
       picker.load(savedProfile.qualification);
       for (const name of fields) get(name).value = savedProfile[name] || '';
@@ -166,7 +173,49 @@ async function initialize() {
     save.disabled = saving || (!!savedProfile && Object.keys(q).every(k => q[k] === savedProfile.qualification[k]) && fields.every(id => get(id).value.trim() === savedProfile[id]));
   }
   let saving = false;
-  profile.oninput = () => { message.textContent = ''; refreshForm(); };
+  function readProfile() {
+    const values = Object.fromEntries(fields.map(id => [id, get(id).value.trim()]));
+    return { ...values, qualification: picker.read() };
+  }
+
+  function clearValidation() {
+    attempted = false;
+    for (const error of profile.querySelectorAll('.field-error')) error.remove();
+    for (const field of profile.querySelectorAll('[aria-invalid]')) {
+      field.removeAttribute('aria-invalid');
+      field.removeAttribute('aria-describedby');
+    }
+  }
+
+  function validateProfile(submit) {
+    const errors = profileIssues(readProfile());
+    if (submit && !receipt && !get('agree').checked) errors.agree = 'Accept the Contributor Agreement to continue.';
+    clearValidation();
+    attempted = submit;
+    for (const [id, description] of Object.entries(errors)) {
+      const field = get(id);
+      const note = document.createElement('small');
+      note.id = id + '-error';
+      note.className = 'field-error';
+      note.textContent = description;
+      field.setAttribute('aria-invalid', 'true');
+      field.setAttribute('aria-describedby', note.id);
+      field.closest('label').append(note);
+    }
+    const missing = Object.keys(errors);
+    if (submit && missing.length) {
+      const names = missing.map(id => id === 'agree' ? 'Contributor Agreement' :
+        get(id).closest('label').firstChild.textContent.trim());
+      message.textContent = 'Please enter or check ' + new Intl.ListFormat('en').format(names) + '.';
+    }
+    return missing[0];
+  }
+
+  profile.oninput = () => {
+    message.textContent = '';
+    refreshForm();
+    if (attempted || updating) validateProfile(attempted);
+  };
 
   function navigate(hash) {
     history.replaceState(null, '', location.pathname + location.search + hash);
@@ -175,7 +224,14 @@ async function initialize() {
   }
 
   window.addEventListener('hashchange', () => {
-    if (loading || (auth.currentUser && !savedProfile)) return;
+    if (loading) return;
+    if (auth.currentUser && !savedProfile) {
+      if (!profile.hidden) {
+        const route = updating ? '#update-profile' : previousReceipt ? '#agreement' : '#complete';
+        history.replaceState(null, '', location.pathname + location.search + route);
+      }
+      return;
+    }
     message.textContent = '';
     render();
     get('heading').focus();
@@ -210,6 +266,9 @@ async function initialize() {
     adminView = false;
     savedProfile = null;
     receipt = null;
+    previousReceipt = null;
+    updating = false;
+    clearValidation();
     profile.reset();
     emailForm.reset();
     emailMessage.textContent = '';
@@ -233,8 +292,11 @@ async function initialize() {
       const saved = await getDocFromServer(profileRef(user));
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
       const stored = saved.data();
-      receipt = stored?.agreement?.version === 1 ? stored.agreement : null;
-      savedProfile = stored?.qualification?.type && receipt ? stored : null;
+      receipt = hasCurrentAgreement(stored) ? stored.agreement : null;
+      previousReceipt = receipt ? null : stored?.agreement;
+      if (previousReceipt?.version >= agreementVersion) throw new Error('Refresh the agreement');
+      updating = !!stored && Object.keys(profileIssues(stored)).length > 0;
+      savedProfile = !updating && receipt ? stored : null;
       if (stored && !savedProfile) {
         picker.load(stored.qualification);
         for (const field of fields) get(field).value = stored[field] || '';
@@ -244,7 +306,9 @@ async function initialize() {
       loading = false;
       message.textContent = '';
       returnProject = projectRoute() ? location.hash : '';
-      navigate(savedProfile ? (location.hash === '#edit' ? '#edit' : returnProject) : '#complete');
+      const setup = updating ? '#update-profile' : previousReceipt ? '#agreement' : '#complete';
+      navigate(savedProfile ? (location.hash === '#edit' ? '#edit' : returnProject) : setup);
+      if (updating) validateProfile(false);
       if (savedProfile) returnProject = '';
     } catch {
       if (active !== revision) return;
@@ -258,24 +322,35 @@ async function initialize() {
   profile.onsubmit = async event => {
     event.preventDefault();
     const user = auth.currentUser;
-    if (!user?.emailVerified || !user.email) return;
-    const values = Object.fromEntries(fields.map(id => [id, get(id).value.trim()]));
-    if (Object.values(values).some(value => !value)) {
-      message.textContent = 'Please enter your first name, last name, and institution.';
+    if (saving || !user?.emailVerified || !user.email) return;
+    const invalid = validateProfile(true);
+    if (invalid) {
+      get(invalid).focus();
       return;
     }
-    values.qualification = picker.read();
-    if (!profile.reportValidity()) return;
+    const values = readProfile();
     const active = revision;
     message.textContent = '';
     saving = true;
     refreshForm();
     try {
-      const agreement = receipt || { version: 1, acceptedAt: serverTimestamp() };
-      await setDoc(profileRef(user), { ...values, agreement, updatedAt: serverTimestamp() });
+      const agreement = receipt || { version: agreementVersion, acceptedAt: serverTimestamp() };
+      const data = { ...values, agreement, updatedAt: serverTimestamp() };
+      if (previousReceipt) {
+        const batch = firestore.writeBatch(database);
+        const history = doc(profileRef(user), 'agreementHistory', String(previousReceipt.version));
+        batch.set(history, previousReceipt);
+        batch.set(profileRef(user), data);
+        await batch.commit();
+      } else {
+        await setDoc(profileRef(user), data);
+      }
       const stored = receipt ? { ...values, agreement } : (await getDocFromServer(profileRef(user))).data();
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
+      if (!hasCurrentAgreement(stored) || Object.keys(profileIssues(stored)).length) throw new Error('Profile incomplete');
       savedProfile = stored;
+      updating = false;
+      previousReceipt = null;
       receipt = stored.agreement;
       navigate(returnProject);
       returnProject = '';

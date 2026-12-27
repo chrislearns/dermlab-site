@@ -1,7 +1,7 @@
-import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=11';
-import { plainCopy } from './markdown.mjs?v=11';
+import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=12';
+import { plainCopy } from './markdown.mjs?v=12';
 
-import { audience, describe, eligibleType } from './qualification.mjs?v=11';
+import { audience, describe, eligibleType, completeQualification } from './qualification.mjs?v=12';
 const outcomes = { pending: 'Pending review', accepted: 'Member', rejected: 'Not accepted', revoked: 'Membership ended' };
 const el = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -289,7 +289,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
   title(p.name);
   const box = el('div', '', 'application-box');
   box.append(el('h2', outcomes[p.outcome] || (p.reviewer ? 'Reviewer' : intake(p))));
-  const legacy = p.outcome === 'pending' && !submission.data().qualification;
+  const legacy = p.outcome === 'pending' && !completeQualification(submission.data().qualification);
   if (p.applicationMethod !== 'closed') box.append(el('p', 'Eligible applicants · ' + audience(p)));
   if (p.reviewer) {
     box.append(button('Review applications', () => openReview(p)));
@@ -303,6 +303,9 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
       : button('Sign in to apply', signIn));
     }
   } else if (p.outcome === 'rejected') box.append(el('p', 'Reapplication is currently unavailable.'));
+  if (p.id === 'derm1m-review' && p.outcome === 'accepted') {
+    box.append(link('Review photos', './review/', 'primary'));
+  }
   const overview = el('div', '', 'project-about');
   const meta = el('div', '', 'project-meta');
   meta.append(el('span', audiences[p.privacy], 'chip'), el('span', scheduleLabel(p), 'schedule'));

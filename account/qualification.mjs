@@ -1,15 +1,71 @@
 export const types = {
-  attending: 'Attending physician', resident: 'Resident physician',
-  medical: 'Medical student', undergraduate: 'Undergraduate student', other: 'Other',
+  attending: 'Attending physician',
+  resident: 'Resident physician',
+  medical: 'Medical student',
+  undergraduate: 'Undergraduate student',
+  other: 'Other',
 };
-export const audience = p => (p.eligibleUserTypes || []).map(t => types[t]).join(' · ');
-export const describe = q => q ? [types[q.type], q.other, q.email, q.year && 'Class of ' + q.year].filter(Boolean).join(' · ') : 'Profile update needed';
-export const eligibleType = (p, q) => !!q && !!p.eligibleUserTypes?.includes(q.type);
+export const audience = (p) => (p.eligibleUserTypes || []).map((t) => types[t]).join(' · ');
+const months = Array.from({ length: 12 }, (_, i) =>
+  new Date(Date.UTC(2000, i, 1)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' }),
+);
+const requiresDate = (type) => ['resident', 'medical', 'undergraduate'].includes(type);
+
+const institutional = (address) =>
+  typeof address === 'string' &&
+  address.length <= 254 &&
+  /^[^@\s]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(address) &&
+  !/@(gmail|googlemail|yahoo|hotmail|live|outlook|icloud|me|aol|proton|protonmail|msn)\.[a-z.]+$/.test(
+    address,
+  );
+const text = (value, limit) => typeof value === 'string' && !!value.trim() && value.length <= limit;
+
+function qualificationIssues(q) {
+  const errors = {};
+  if (!Object.hasOwn(types, q?.type)) return { userType: 'Choose your user type.' };
+  if (q.type === 'other') {
+    if (!text(q.other, 25)) errors.otherType = 'Describe your role in 25 characters or fewer.';
+  } else if (!institutional(q.email)) {
+    errors.institutionalEmail = 'Enter your university, hospital or other institutional email.';
+  }
+  if (requiresDate(q.type)) {
+    if (!Number.isInteger(q.month) || q.month < 1 || q.month > 12)
+      errors.graduationMonth = 'Choose your graduation month.';
+    const current = new Date().getUTCFullYear();
+    if (!Number.isInteger(q.year) || q.year < current || q.year > 9999)
+      errors.graduationYear = 'Enter a graduation year of ' + current + ' or later.';
+  }
+  return errors;
+}
+
+export function completeQualification(q) {
+  return !Object.keys(qualificationIssues(q)).length;
+}
+
+export function profileIssues(profile) {
+  const errors = {};
+  if (!text(profile?.firstName, 80)) errors.firstName = 'Enter your first name.';
+  if (!text(profile?.lastName, 80)) errors.lastName = 'Enter your last name.';
+  if (!text(profile?.institution, 160)) errors.institution = 'Enter your institution.';
+  return { ...errors, ...qualificationIssues(profile?.qualification) };
+}
+
+export function describe(q) {
+  if (!q) return 'Profile update needed';
+  const graduation =
+    q.year && (q.month ? 'Graduating ' + months[q.month - 1] + ' ' + q.year : 'Class of ' + q.year);
+  return [types[q.type], q.other, q.email, graduation].filter(Boolean).join(' · ');
+}
+export const eligibleType = (p, q) => completeQualification(q) && !!p.eligibleUserTypes?.includes(q.type);
 
 export function typePicker(form) {
-  const find = id => form.querySelector('#' + id);
-  const type = find('userType'), email = find('institutionalEmail');
-  const year = find('graduationYear'), other = find('otherType');
+  const find = (id) => form.querySelector('#' + id);
+  const type = find('userType'),
+    email = find('institutionalEmail');
+  const year = find('graduationYear'),
+    month = find('graduationMonth'),
+    other = find('otherType');
+  months.forEach((name, i) => month.add(new Option(name, String(i + 1))));
   for (const [key, label] of Object.entries(types)) type.add(new Option(label, key));
   year.min = new Date().getUTCFullYear();
   function field(input, active) {
@@ -20,21 +76,27 @@ export function typePicker(form) {
     const t = type.value;
     field(email, t && t !== 'other');
     field(other, t === 'other');
-    field(year, ['resident','medical','undergraduate'].includes(t));
+    const graduating = requiresDate(t);
+    find('graduation').hidden = !graduating;
+    field(month, graduating);
+    field(year, graduating);
     const address = email.value.trim().toLowerCase();
-    email.setCustomValidity(!email.disabled && address &&
-      (!/^[^@\s]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(address) ||
-       /@(gmail|googlemail|yahoo|hotmail|live|outlook|icloud|me|aol|proton|protonmail|msn)\.[a-z.]+$/.test(address))
-      ? 'Use your university, hospital or other institutional email.' : '');
-    other.setCustomValidity(!other.disabled && !other.value.trim() ? 'Describe your role.' : '');
     if (t === 'other') return { type: t, other: other.value.trim() };
-    return { type: t, email: address, ...(year.disabled ? {} : { year: Number(year.value) }) };
+    return {
+      type: t,
+      email: address,
+      ...(year.disabled ? {} : { month: Number(month.value), year: Number(year.value) }),
+    };
   }
-  return { read, load(q) {
-    type.value = q?.type || '';
-    email.value = q?.email || '';
-    year.value = q?.year || '';
-    other.value = q?.other || '';
-    read();
-  }};
+  return {
+    read,
+    load(q) {
+      type.value = q?.type || '';
+      email.value = q?.email || '';
+      month.value = q?.month || '';
+      year.value = q?.year || '';
+      other.value = q?.other || '';
+      read();
+    },
+  };
 }

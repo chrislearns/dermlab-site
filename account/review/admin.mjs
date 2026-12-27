@@ -1,0 +1,298 @@
+const get = (id) => document.getElementById(id);
+const node = (tag, text, style) => {
+  const result = document.createElement(tag);
+  if (text) result.textContent = text;
+  if (style) result.className = style;
+  return result;
+};
+const button = (text, action, style = 'pill') => {
+  const control = node('button', text, style);
+  control.type = 'button';
+  control.onclick = action;
+  return control;
+};
+const roles = ['Resolved', 'Students', 'Residents', 'Attendings', 'Admin'];
+const date = (at) => new Date(at).toLocaleString();
+const count = (value) => (value || 0).toLocaleString();
+const describe = (r) =>
+  !r.active
+    ? 'Undone'
+    : r.outcome === 'credit-only'
+      ? 'Credit only'
+      : r.outcome === 'overturned'
+        ? [r.sameTier && 'Same-tier overturn', r.higherTier && 'Higher-tier overturn']
+            .filter(Boolean)
+            .join(' · ')
+        : r.outcome[0].toUpperCase() + r.outcome.slice(1);
+const state = (value) =>
+  value.final || [roles[value.tier], value.route, value.step].filter(Boolean).join(' · ');
+
+export function management(call) {
+  const message = get('adminMessage');
+  const list = get('batch');
+  const filters = get('filters');
+  const results = get('results');
+  const confirm = get('confirmRelease');
+  const release = get('release');
+  const history = get('history');
+  let data,
+    selection,
+    busy = false,
+    query,
+    cursor;
+  async function run(work) {
+    if (busy) return;
+    busy = true;
+    get('admin').inert = true;
+    message.textContent = '';
+    try {
+      await work();
+    } catch (error) {
+      if (!message.isConnected) return;
+      history.close();
+      message.textContent = error.message || 'Unable to load review activity. Refresh to try again.';
+      message.scrollIntoView({ block: 'nearest' });
+    } finally {
+      busy = false;
+      if (message.isConnected) get('admin').inert = false;
+    }
+  }
+  function selectBatch() {
+    selection = data.batches.find((b) => b.id === list.value);
+    const current = data.batches.find((b) => b.id === data.current);
+    release.disabled =
+      !selection ||
+      !['unreleased', 'staging'].includes(selection.status) ||
+      (data.staging && selection.id !== data.staging) ||
+      !!(current && current.status !== 'complete');
+    release.textContent = selection?.status === 'staging' ? 'Continue release' : 'Release batch';
+  }
+  function display(snapshot) {
+    data = snapshot;
+    get('admin').hidden = false;
+    get('status').textContent = 'Derm1M Review · v' + data.activeVersion;
+    const active = data.batches.find((b) => b.id === data.current);
+    const staging = data.batches.find((b) => b.id === data.staging);
+    const completed = data.batches.filter((b) => b.status === 'complete').length;
+    const total = data.batches.reduce((sum, b) => sum + b.size, 0);
+    get('currentBatch').textContent = staging
+      ? 'Preparing batch ' + staging.id
+      : active
+        ? 'Batch ' + active.id.toUpperCase() + ' · ' + active.status
+        : 'Photo batches';
+    get('batchTitle').textContent = staging
+      ? count(staging.staged) + ' of ' + count(staging.size) + ' staged'
+      : active
+        ? count(data.queues[0]) + ' of ' + count(active.size) + ' resolved'
+        : 'No batch released';
+    get('inventory').textContent =
+      count(total) + ' photos · ' + completed + ' of ' + data.batches.length + ' batches complete';
+    const queues = get('queues');
+    const actions = get('batchActions');
+    queues.replaceChildren();
+    actions.replaceChildren();
+    if (active && !staging) {
+      data.queues.forEach((number, i) => {
+        const value = node('div');
+        value.append(node('strong', count(number)), roles[i]);
+        queues.append(value);
+      });
+      if (active.status !== 'complete') {
+        const pause = active.status === 'open';
+        actions.append(
+          button(pause ? 'Pause batch' : 'Resume batch', () =>
+            run(async () => {
+              display(await call(pause ? 'pause' : 'resume', { batch: active.id }));
+            }),
+          ),
+        );
+        if (pause && data.queues[4]) {
+          const link = node('a', 'Resolve cases');
+          const url = new URL(location.href);
+          url.searchParams.set('mode', 'adjudicate');
+          link.href = url.href;
+          actions.append(link);
+        }
+      }
+    }
+    const selected = list.value;
+    const previous = get('filterBatch').value;
+    list.replaceChildren();
+    get('filterBatch').replaceChildren(new Option('All batches', ''));
+    for (const b of data.batches) {
+      list.add(new Option(b.id.toUpperCase() + ' · ' + count(b.size) + ' photos · ' + b.status, b.id));
+      get('filterBatch').add(new Option(b.id.toUpperCase(), b.id));
+    }
+    list.value =
+      data.staging || selected || data.batches.find((b) => b.status === 'unreleased')?.id || data.current;
+    get('filterBatch').value = previous;
+    get('prevent').checked = data.preventRepeats;
+    get('prevent').disabled = !!data.staging;
+    selectBatch();
+  }
+  list.onchange = selectBatch;
+  get('prevent').onchange = () =>
+    run(async () => {
+      const next = get('prevent').checked;
+      try {
+        display(await call('configure', { preventRepeats: next }));
+      } finally {
+        if (get('prevent')) get('prevent').checked = data.preventRepeats;
+      }
+    });
+  release.onclick = () => {
+    if (release.disabled) return;
+    get('releaseTitle').textContent = 'Release batch ' + selection.id.toUpperCase() + '?';
+    get('releaseDetails').textContent =
+      count(selection.size) +
+      ' photos will become available to approved reviewers. Repeat prevention is ' +
+      (data.preventRepeats ? 'on.' : 'off.');
+    get('confirmId').value = '';
+    get('confirm').disabled = true;
+    confirm.showModal();
+    get('confirmId').focus();
+  };
+  get('cancel').onclick = () => confirm.close();
+  get('confirmId').oninput = () => {
+    get('confirm').disabled = get('confirmId').value.toLowerCase() !== selection.id;
+  };
+  get('confirm').onclick = () => {
+    const typed = get('confirmId').value.toLowerCase();
+    if (!confirm.open || typed !== selection.id || release.disabled) return;
+    confirm.close();
+    run(async () => {
+      message.textContent = 'Checking the inventory and preparing assignments…';
+      display(
+        await call('release', { batch: selection.id, confirm: typed, preventRepeats: data.preventRepeats }),
+      );
+      message.textContent = 'Batch released.';
+    });
+  };
+
+  async function inspect(row, after) {
+    const log = get('timeline');
+    const details = await call('history', { vote: row.id, cursor: after });
+    const linked = new Set(row.overturns.flatMap((r) => r.actionIds));
+    if (!after) {
+      log.replaceChildren(
+        node(
+          'p',
+          details.verified ? 'Replay matches the recorded outcome.' : 'Replay mismatch. Check this record.',
+        ),
+      );
+      log.append(
+        node('small', 'Batch ' + row.batch + ' · Task v' + details.version + ' · Photo ' + row.photo),
+      );
+      log.append(node('small', 'Contribution ' + row.id));
+      if (row.closedBy)
+        log.append(node('p', 'Credit only. The tier closed with action ' + row.closedBy + '.'));
+      for (const r of row.overturns) {
+        log.append(node('p', r.kind + ' overturn · ' + r.decision + ' by ' + roles[r.tier]));
+        log.append(node('small', 'Deciding action ' + r.by));
+      }
+    }
+    for (const action of details.actions) {
+      const entry = node('article');
+      const active = action.id === row.id;
+      const headline = '#' + action.sequence + ' · ' + roles[action.tier] + ' · ' + (action.answer || 'Undo');
+      entry.append(node('strong', headline, active ? 'selected' : linked.has(action.id) ? 'linked' : ''));
+      entry.append(node('small', date(action.at) + ' · ' + action.uid));
+      entry.append(node('p', state(action.before) + ' → ' + state(action.after)));
+      if (action.after.reason) entry.append(node('small', 'Reason · ' + action.after.reason));
+      if (action.sampling)
+        entry.append(
+          node(
+            'small',
+            'Confirmation draw ' +
+              action.sampling.draw.toFixed(3) +
+              '% · threshold ' +
+              action.sampling.percent +
+              '%',
+          ),
+        );
+      if (action.reverses) entry.append(node('code', 'Undoes ' + action.reverses));
+      if (action.replaces) entry.append(node('code', 'Corrects ' + action.replaces));
+      entry.append(node('code', 'Action ' + action.id));
+      if (linked.has(action.id)) entry.append(node('small', 'Part of this overturn', 'linked'));
+      log.append(entry);
+    }
+    get('moreActions').hidden = !details.cursor;
+    get('moreActions').textContent = 'More actions';
+    get('moreActions').onclick = () => run(() => inspect(row, details.cursor));
+    if (!history.open) history.showModal();
+  }
+  get('closeHistory').onclick = () => history.close();
+
+  async function report(more = false) {
+    if (!more) {
+      query = Object.fromEntries(new FormData(filters));
+      query.uid = query.uid.trim();
+      for (const key of ['from', 'to']) {
+        if (!query[key]) continue;
+        const day = new Date(query[key] + 'T00:00:00');
+        if (key === 'to') day.setDate(day.getDate() + 1);
+        query[key] = day.getTime();
+      }
+      cursor = null;
+      results.replaceChildren();
+      get('personal').replaceChildren();
+    }
+    const { rows, totals, cursor: next } = await call('report', { ...query, cursor });
+    if (!more && query.uid) {
+      const summary =
+        count(totals.count) +
+        ' total contributions · ' +
+        count(totals.creditOnly) +
+        ' credit only · ' +
+        count(totals.sameTier) +
+        ' same-tier overturns · ' +
+        count(totals.higherTier) +
+        ' higher-tier overturns';
+      const verify = button('Verify totals', () =>
+        run(async () => {
+          const result = await call('reconcile', { uid: query.uid });
+          verify.textContent = result.matches ? 'Totals verified' : 'Totals differ';
+        }),
+      );
+      get('personal').append(node('span', summary), verify);
+    }
+    cursor = next;
+    get('more').hidden = !next;
+    for (const row of rows) {
+      const entry = node('article', '', 'entry');
+      const identity = node('div');
+      identity.append(
+        node('strong', row.name),
+        button(
+          row.uid,
+          () => {
+            filters.elements.uid.value = row.uid;
+            run(() => report());
+          },
+          'text',
+        ),
+      );
+      const facts = node('div');
+      facts.append(
+        node('span', [row.answer, describe(row)].filter(Boolean).join(' · ')),
+        node('small', row.batch.toUpperCase() + ' · ' + roles[row.tier] + ' · ' + date(row.at)),
+      );
+      entry.append(identity, facts);
+      if (!row.hidden) entry.append(button('View history', () => run(() => inspect(row))));
+      results.append(entry);
+    }
+    if (!results.childElementCount && !cursor) results.textContent = 'No contributions match these filters.';
+  }
+  filters.onsubmit = (event) => {
+    event.preventDefault();
+    run(() => report());
+  };
+  get('more').onclick = () => run(() => report(true));
+  get('refresh').onclick = () =>
+    run(async () => {
+      display(await call('dashboard'));
+      await report();
+    });
+  get('admin').hidden = false;
+  get('refresh').click();
+}

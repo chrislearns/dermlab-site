@@ -70,7 +70,7 @@ export async function authorize(ctx, tx, admin = false) {
   );
   requireThat(
     project.data()?.status === 'active' &&
-      profile.data()?.agreement?.version === 1 &&
+      profile.data()?.agreement?.version === 2 &&
       profile.data().agreement.acceptedAt?.toMillis &&
       grant.exists &&
       current.exists,
@@ -256,5 +256,5 @@ export async function dashboard(ctx) {
   const batches = Object.entries(ctx.store.counts)
     .sort()
     .map(([id, size]) => ({ id, size, status: 'unreleased', ...states.get(id) }));
-  return { batches, queues, ...task };
+  return { batches, queues, tasks: ctx.tasks, ...task };
 }
