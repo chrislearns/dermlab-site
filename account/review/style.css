@@ -263,3 +263,63 @@ input:focus,select:focus{outline:2px solid var(--accent)}
 .tier-save{display:flex;align-items:center}
 #activeTiers,#releaseDetails{white-space:pre-line}
 #activeTiers{border-top:1px solid var(--line);padding-top:14px;width:100%}
+
+#photoNotes{margin:0 0 14px}
+#photoNotes textarea,#photoBrowser textarea{width:100%;display:block;color:var(--ink);background:#191817;border:1px solid #ffffff36;border-radius:14px;resize:vertical;font:400 16px/1.35 DM,Arial,sans-serif;padding:10px 13px;min-height:44px;max-height:135px}
+#photoNotes textarea:focus,#photoBrowser textarea:focus{outline:2px solid var(--accent);outline-offset:2px}
+#photoNotes textarea::placeholder,#photoBrowser textarea::placeholder{color:#bdb5b2}
+#earlierComments{margin:0 0 10px;color:var(--dim);font-size:14px}
+#earlierComments summary,#coverage summary{cursor:pointer;color:#ffb498;font-size:14px}
+#lowerNotes{max-height:124px;overflow:auto}
+#lowerNotes p,#photoComments p{white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0;color:var(--ink);line-height:1.45}
+#lowerNotes strong{color:var(--dim);font-size:12px;margin-right:5px}
+#coverage{width:100%}
+#coverage #activeTiers{margin:10px 0 0}
+#resolvedProgress{display:block;width:100%;height:12px;accent-color:var(--mint)}
+#queues .queue-status{display:block;text-align:left;border:1px solid var(--line);background:#ffffff05;border-radius:16px;padding:13px 16px;color:var(--dim);font-size:14px}
+#queues .queue-status:hover,#queues .queue-status:focus-visible{border-color:var(--accent);color:var(--ink)}
+#queues .queue-status:first-child strong{color:var(--mint)}
+#batchActions .action{min-height:46px;padding:10px 20px;font-size:15px}
+#photoBrowser{border:1px solid var(--line);border-radius:24px;background:#161514;padding:clamp(16px,2.2vw,28px);margin-top:16px;scroll-margin:18px}
+.browse-tools,.step-photos{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.browse-tools label{flex:1 1 175px}
+#browseMessage{margin:16px 0 0;color:var(--dim);font-size:15px}
+#browseMessage:empty{display:none}
+.inspect-layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(250px,1fr);gap:24px;margin-top:22px}
+.inspect-stage{height:clamp(240px,52svh,600px);background:#0b0b0b;border-radius:17px;overflow:hidden}
+.inspect-stage img{width:100%;height:100%;display:block;object-fit:contain;user-select:none;-webkit-user-select:none}
+.step-photos{margin-top:12px;align-items:center;justify-content:space-between;font-size:14px;color:var(--dim);font-variant-numeric:tabular-nums}
+.inspect-layout aside{min-width:0}
+.inspect-layout h3{font-size:24px;font-weight:520;letter-spacing:-.025em;margin:20px 0 12px}
+#photoComments{max-height:32svh;overflow:auto;font-size:15px;color:var(--dim)}
+#photoComments article{padding:10px 0;border-top:1px solid var(--line)}
+#olderNotes{color:var(--accent);margin:13px 0}
+#addAdminComment{margin-top:17px}
+#addAdminComment button{margin-top:12px}
+@container app (max-width:760px){
+  #photoNotes{margin:0 0 12px}
+  #workspace:has(#photoNotes:not([hidden])) .stage{height:clamp(155px,min(94cqw,calc(100svh - 473px)),490px)}
+  #photoNotes textarea{padding:9px 12px}
+  .inspect-layout{grid-template-columns:minmax(0,1fr)}
+  .inspect-stage{height:clamp(215px,40svh,420px)}
+  #queues{gap:9px}
+  #queues .queue-status{padding:10px}
+  .step-photos{gap:5px;font-size:13px}
+  .step-photos button{padding:7px 11px}
+  #batchActions{gap:12px}
+}
+
+#question.long-question{font-size:clamp(32px,min(3.2cqw,5svh),47px);line-height:1.08;margin:22px 0;letter-spacing:-.042em;text-wrap:balance}
+#question.long-question :is(.subject,em){display:inline;margin:0}
+@container app (max-width:760px){
+  #question.long-question{font-size:clamp(19px,5.9cqw,29px);margin:16px 0;line-height:1.12}
+  #workspace:has(#earlierComments:not([hidden])) .stage{height:clamp(145px,min(94cqw,calc(100svh - 524px)),490px)}
+  #workspace:has(#earlierComments[open]) .stage{height:clamp(145px,min(94cqw,calc(100svh - 564px)),490px)}
+  #earlierComments{margin-bottom:8px}
+  #earlierComments summary{padding:3px 0}
+  #photoNotes textarea{resize:none}
+  #queues .queue-status:last-child:nth-child(odd){grid-column:1/-1}
+}
+@media(max-height:740px){@container app (max-width:760px){
+  #question.long-question{font-size:clamp(18px,5.4cqw,24px);margin:10px 0}
+}}

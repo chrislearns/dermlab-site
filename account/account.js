@@ -2,8 +2,8 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/fireba
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=1';
 import { projects } from './projects.mjs?v=12';
-import { discovery } from './discovery.mjs?v=13';
-import { overview } from './overview.mjs?v=13';
+import { discovery } from './discovery.mjs?v=14';
+import { overview } from './overview.mjs?v=14';
 import { applicationReview } from './reviews.mjs?v=12';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
@@ -37,6 +37,7 @@ async function initialize() {
   const showDiscovery = discovery(api, () => signIn.click(), project => {
     const user = auth.currentUser;
     if (!user) return;
+    if (isAdmin && adminView) return reviews.open(project, user);
     const assignment = doc(database, 'projects', project.id, 'reviewers', user.uid);
     reviews.open(project, user, lostAccess => onSnapshot(assignment, { includeMetadataChanges: true },
       snapshot => {
@@ -70,6 +71,7 @@ async function initialize() {
       isAdmin = granted;
       canApproveOwnApplications = ownApproval;
       if (!granted) adminView = false;
+      else if (projectRoute() && new URLSearchParams(location.search).get('view') === 'admin') adminView = true;
       render();
     }
     // A cached role must never reveal the admin UI on a shared device.
@@ -84,6 +86,12 @@ async function initialize() {
   function switchView(useAdmin) {
     if (!savedProfile || !isAdmin || adminView === useAdmin) return;
     adminView = useAdmin;
+    if (projectRoute() || new URLSearchParams(location.search).has('view')) {
+      const url = new URL(location.href);
+      if (projectRoute() && adminView) url.searchParams.set('view', 'admin');
+      else url.searchParams.delete('view');
+      history.replaceState(null, '', url);
+    }
     render();
   }
   get('personal-view').onclick = () => switchView(false);
@@ -123,7 +131,8 @@ async function initialize() {
     document.querySelector('.shell').classList.toggle('details', editing || enrolling);
     const current = home ? '#home' : editing ? '#edit' : signup ? '#signup' : '#signin';
     get('tabs').hidden = loading || (!!user && !savedProfile);
-    get('views').hidden = !savedProfile || !isAdmin || !!id;
+    get('views').hidden = !savedProfile || !isAdmin;
+    get('personal-view').lastChild.textContent = id ? 'Member' : 'Personal';
     get('project-return').hidden = !id;
     get('project-return').href = user ? '#home' : '#projects';
     get('project-return').textContent = user ? (adminView ? '← Project overview' : '← My projects') : '← Explore projects';
@@ -146,7 +155,7 @@ async function initialize() {
     signIn.hidden = loading || !!user;
     get('new-member').hidden = signup;
     get('returning').hidden = !signup;
-    showDiscovery(screen, id || '', savedProfile ? { user, profile: savedProfile } : null);
+    showDiscovery(screen, id || '', savedProfile ? { user, profile: savedProfile, admin: isAdmin && adminView } : null);
     showProjects(adminHome);
     get('role-note').hidden = !editing || !adminView;
     profile.hidden = !(editing || enrolling);

@@ -889,3 +889,52 @@ test('a signed-in user missing several fields must save the update page before e
   await expect(page.locator('#admin-view')).toBeVisible();
   expect((await readState(page)).profile.qualification.month).toBe(6);
 });
+
+test('admins switch views directly on the project page and members get a compact landing page', async ({ page }) => {
+  const study = { ...webStudy, name:'Derm1M Review', id:'derm1m-review' };
+  await page.addInitScript(({ profile, study }) => Object.assign(window.fakeFirebase, {
+    admin:true, initialSession:true, signedIn:true, profile, projects:[study],
+    records:{'projects/derm1m-review/applications/sample':{status:'accepted',qualification:profile.qualification}},
+  }), {profile,study});
+  let requests = 0;
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review', async route => {
+    const req = route.request();
+    const headers = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
+    expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    expect(req.postDataJSON()).toEqual({admin:true,action:'progress',project:study.id,task:'relevance'});
+    requests++;
+    return route.fulfill({headers,json:{batch:'00',status:'open',size:1626,resolved:400}});
+  });
+  const path = '/account/#project/derm1m-review';
+  await page.goto(path);
+  const member = page.locator('#personal-view');
+  const admin = page.locator('#admin-view');
+  await expect(member).toHaveText('Member');
+  await expect(page.locator('.joined-project a')).toHaveText('Review photos');
+  await expect(page.locator('.project-copy')).toBeHidden();
+  await expect(page.locator('.joined-project')).not.toContainText('Eligible applicants');
+  expect(requests).toBe(0);
+  await checkLayout(page);
+  await page.locator('.project-info summary').click();
+  await expect(page.locator('.project-copy')).toBeVisible();
+  await admin.click();
+  await expect(page).toHaveURL('/account/?view=admin#project/derm1m-review');
+  await expect(page.locator('.batch-progress')).toContainText('400 of 1,626 resolved');
+  await expect(page.getByRole('link',{name:'Browse photos'})).toHaveAttribute('href','/account/review/?project=derm1m-review&task=relevance&mode=admin#photos');
+  await expect(page.locator('.project-copy')).toBeHidden();
+  await checkLayout(page);
+  await page.reload();
+  await expect(admin).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.batch-progress progress')).toBeVisible();
+  await member.click();
+  await expect(page).toHaveURL(path);
+  await expect(page.locator('.joined-project')).toBeVisible();
+  await expect(page.locator('.project-management')).toHaveCount(0);
+  await admin.click();
+  await expect(page.locator('.project-management')).toBeVisible();
+  await page.evaluate(()=>{ window.fakeFirebase.admin=false; window.refreshRole(); });
+  await expect(admin).toBeHidden();
+  await expect(page.locator('.project-management')).toHaveCount(0);
+  await expect(page.locator('.joined-project')).toBeVisible();
+});

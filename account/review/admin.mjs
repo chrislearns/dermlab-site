@@ -1,3 +1,5 @@
+import { inspector } from './inspector.mjs?v=1';
+
 const get = (id) => document.getElementById(id);
 const node = (tag, text, style) => {
   const result = document.createElement(tag);
@@ -40,6 +42,7 @@ const state = (value) =>
   value.final || [roles[value.tier], value.route, value.step].filter(Boolean).join(' · ');
 
 export function management(call, memberLink) {
+  const gallery = inspector(call);
   const message = get('adminMessage');
   const list = get('batch');
   const filters = get('filters');
@@ -108,9 +111,17 @@ export function management(call, memberLink) {
     const actions = get('batchActions');
     queues.replaceChildren();
     actions.replaceChildren();
+    const progress = get('resolvedProgress');
+    progress.hidden = !active || !!staging;
     if (active && !staging) {
+      progress.max = active.size;
+      progress.value = data.queues[0];
+      if (data.browseEnabled) actions.append(button('Browse photos', () => gallery.open(), 'action'));
       data.queues.forEach((number, i) => {
-        const value = node('div');
+        const status = ['resolved', 'tier1', 'tier2', 'tier3', 'admin'][i];
+        const value = data.browseEnabled
+          ? button('', () => gallery.open(status), 'queue-status')
+          : node('div');
         value.append(node('strong', count(number)), roles[i]);
         queues.append(value);
       });
@@ -143,7 +154,7 @@ export function management(call, memberLink) {
     list.value =
       data.staging || selected || data.batches.find((b) => b.status === 'unreleased')?.id || data.current;
     get('filterBatch').value = previous;
-    get('activeTiers').hidden = !active && !staging;
+    get('coverage').hidden = get('activeTiers').hidden = !active && !staging;
     get('activeTiers').textContent = describeTiers((staging || active)?.extraTiers);
     for (const choice of choices) {
       choice.checked = data.extraTiers.includes(choice.value);
@@ -152,6 +163,7 @@ export function management(call, memberLink) {
     saveTiers.disabled = true;
     get('tierStatus').textContent = data.staging ? 'Tier settings are locked during staging.' : '';
     selectBatch();
+    gallery.configure(data);
   }
   get('copyReview').onclick = async () => {
     const fallback = get('linkFallback');
@@ -339,4 +351,5 @@ export function management(call, memberLink) {
     });
   get('admin').hidden = false;
   get('refresh').click();
+  return gallery.dispose;
 }

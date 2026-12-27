@@ -21,6 +21,7 @@ import {
   dashboard,
 } from './batches.mjs';
 import { hash, replay } from './policy.mjs';
+import { inspect, commentText, saveComment, reverseComment, lowerComments } from './inspection.mjs';
 import { report, history, reconcile } from './reports.mjs';
 
 const lifetime = 15 * 60 * 1000;
@@ -98,13 +99,13 @@ function assign(tx, ctx, s, item, session, previous, { unlock, reuse } = {}) {
   if (person[bufferKey(s)])
     person[bufferKey(s)] = buffered(s, ctx, person).filter((t) => t.photo !== item.id);
   tx.set(participant(s, ctx), person);
-  const result = publicLease(current);
+  const result = publicLease(current, item);
   if (unlock) result.preview = { id: unlock.id, key: unlock.key };
   if (reuse) result.reuse = true;
   return result;
 }
-function publicLease(current) {
-  return { token: current.token, until: current.until };
+function publicLease(current, item) {
+  return { token: current.token, until: current.until, ...lowerComments(item, current.tier) };
 }
 
 async function info(ctx, input) {
@@ -123,8 +124,9 @@ async function info(ctx, input) {
     return {
       tasks: ctx.tasks,
       bufferSize,
+      commentsEnabled: true,
       name: d.name,
-      question: d.question,
+      question: s.task.displayQuestion || d.question,
       presentation: d.presentation,
       onboarding: d.onboarding,
       version: d.version,
@@ -228,7 +230,7 @@ async function next(ctx, input) {
         session.current.tier === item.tier &&
         allowed(s, previous, item, item.tier)
       )
-        return publicLease(session.current);
+        return publicLease(session.current, item);
     }
     const preferred = downloaded(s, ctx, previous, input);
     for await (const hint of candidates(ctx, s, previous, preferred)) {
@@ -466,6 +468,10 @@ async function decide(ctx, input) {
   const uid = ctx.user.uid;
   const id = hash(uid + ':' + guardInput(input.requestId, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/));
   const undo = input.action === 'undo';
+  const comment = undo ? '' : commentText(input.comment);
+  const questionRevision = undo ? undefined : input.questionRevision;
+  if (questionRevision !== undefined)
+    requireThat(Number.isSafeInteger(questionRevision), 400, 'Invalid question revision');
   const op = ctx.ref.collection('requests').doc(id);
   const signature = hash(
     JSON.stringify([
@@ -476,6 +482,8 @@ async function decide(ctx, input) {
       input.token,
       input.answer,
       input.vote,
+      ...(comment ? [comment] : []),
+      ...(questionRevision !== undefined ? [questionRevision] : []),
     ]),
   );
   let attempt = 0;
@@ -488,12 +496,15 @@ async function decide(ctx, input) {
     if (old) {
       conflict(old.signature === signature);
       // A retry cannot authorize cached bytes after the replacement lease has changed.
-      if (undo && old.response.reuse) {
+      if (undo) {
         validate(s, input);
-        await loadLease(tx, ctx, s, old.response);
+        const { item } = await loadLease(tx, ctx, s, old.response);
+        return { ...old.response, ...lowerComments(item, item.tier) };
       }
       return old.response;
     }
+    if (questionRevision !== undefined)
+      conflict(questionRevision === (s.task.displayQuestion?.revision || 1));
     if (!undo && s.batch?.id !== input.batch) {
       // A new release may have started while the last page was still open.
       s.ref = batchRef(ctx, input.batch);
@@ -529,6 +540,7 @@ async function decide(ctx, input) {
         'A later review has locked this answer.',
       );
       const event = { id, kind: 'undo', uid, reverses: input.vote, tier, role: s.role };
+      reverseComment(tx, imageRef(s, item.id), item, input.vote);
       record(tx, ctx, s, item, item.votes.slice(0, -1), event);
       if (s.batch.status === 'complete') tx.update(s.ref, { status: 'open', completedAt: null });
       // Park the already loaded next photo until this correction is submitted.
@@ -590,6 +602,7 @@ async function decide(ctx, input) {
           answer: input.answer,
           active: true,
           counted: false,
+          questionRevision: questionRevision ?? null,
           outcome: 'credit-only',
           closedBy: closure.action,
           route: 'late',
@@ -598,6 +611,7 @@ async function decide(ctx, input) {
           higherTier: false,
           sameTier: false,
         };
+        saveComment(tx, imageRef(s, item.id), item, receipt, comment, 'late');
         tx.create(voteRef(ctx, id), receipt);
         updateTotals(tx, ctx, receipt, null, receipt);
         tx.set(participant(s, ctx), {
@@ -618,10 +632,21 @@ async function decide(ctx, input) {
           leased(held, suspended, uid, ctx.clock()) &&
           suspended.tier === held.tier &&
           allowed(s, person, held, held.tier)
-        )
+        ) {
           current = suspended;
+          if (Array.isArray(input.ready)) following = publicLease(current, held);
+        }
       }
-      const vote = { id, uid, tier, role: s.role, route: item.state.route, answer: input.answer };
+      const vote = {
+        id,
+        uid,
+        tier,
+        role: s.role,
+        route: item.state.route,
+        answer: input.answer,
+        questionRevision: questionRevision ?? null,
+      };
+      saveComment(tx, imageRef(s, item.id), item, vote, comment);
       const state = record(tx, ctx, s, item, [...item.votes, vote], {
         ...vote,
         kind: 'vote',
@@ -634,12 +659,12 @@ async function decide(ctx, input) {
         following = assign(tx, ctx, s, upcoming, sessionAfter, updated, { unlock: hint.ticket });
       } else {
         tx.set(participant(s, ctx), { ...updated, [key]: sessionAfter });
-        if (current && Array.isArray(input.ready)) following = publicLease(current);
       }
       // An active next photo proves this batch still has work.
       response = { vote: id, checkCompletion: !!state.final && !following };
     }
-    tx.create(op, { signature, response, at: timestamp() });
+    const { comments, ...receipt } = response;
+    tx.create(op, { signature, response: receipt, at: timestamp() });
     // The one-time key is returned only on commit, never in the request log.
     return following ? { ...response, next: following } : response;
   });
@@ -718,6 +743,12 @@ export function createService({ db, bucket, store = archive, projects = catalog,
       }
       case 'undo':
         return retryClosed(() => decide(ctx, input));
+      case 'progress':
+      case 'browse':
+      case 'browseImage':
+      case 'comments':
+      case 'adminComment':
+        return inspect(ctx, input);
       case 'dashboard':
         return dashboard(ctx);
       case 'configure':

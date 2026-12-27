@@ -1,4 +1,4 @@
-import { reviewPath } from './review-link.mjs?v=1';
+import { reviewPath, screening } from './review-link.mjs?v=1';
 import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=12';
 import { plainCopy } from './markdown.mjs?v=12';
 
@@ -284,14 +284,14 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
   if (!current()) return;
   const p = { ...snapshot.data(), id, outcome: submission?.data()?.status,
     invited: invitation?.exists(), reviewer: review?.exists() };
-  if (p.status !== 'active' || (p.privacy === 'private' && !p.invited && !p.reviewer && p.outcome !== 'accepted')) {
+  if (p.status !== 'active' || (p.privacy === 'private' && !account?.admin && !p.invited && !p.reviewer && p.outcome !== 'accepted')) {
     throw new Error('Unavailable');
   }
   title(p.name);
   const box = el('div', '', 'application-box');
   box.append(el('h2', outcomes[p.outcome] || (p.reviewer ? 'Reviewer' : intake(p))));
   const legacy = p.outcome === 'pending' && !completeQualification(submission.data().qualification);
-  if (p.applicationMethod !== 'closed') box.append(el('p', 'Eligible applicants · ' + audience(p)));
+  if (!p.reviewer && p.outcome !== 'accepted' && p.applicationMethod !== 'closed') box.append(el('p', 'Eligible applicants · ' + audience(p)));
   if (p.reviewer) {
     box.append(button('Review applications', () => openReview(p)));
   } else if ((legacy && eligible({...p, outcome:null})) || eligible(p)) {
@@ -313,7 +313,34 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
   overview.append(meta);
   if (p.synopsis) overview.append(synopsisCopy(p.synopsis));
   overview.append(projectCopy(p.description, 'project-copy'));
-  host.replaceChildren(overview, box);
+  if (account?.admin) {
+    const actions = el('div', '', 'project-actions');
+    const details = el('details', '', 'project-info');
+    details.append(el('summary', 'Project details'), overview);
+    const management = el('section', '', 'project-management');
+    management.setAttribute('aria-label', 'Project actions');
+    management.append(actions);
+    if (p.id === screening.project) {
+      const url = reviewPath({ ...screening, mode: 'admin' });
+      actions.append(link('Manage photo reviews', url, 'primary'), link('Browse photos', url + '#photos', 'text'));
+      const personal = box.querySelector('a.primary');
+      if (personal) {
+        personal.className = 'text';
+        actions.append(personal);
+      }
+      const progress = el('div', '', 'batch-progress');
+      management.append(progress);
+      showProgress(account.user, progress, current);
+    }
+    actions.append(button('Review applications', () => openReview(p), actions.childElementCount ? 'text' : 'primary'));
+    if (!p.reviewer && p.outcome !== 'accepted') details.append(box);
+    host.replaceChildren(management, details);
+  } else if (p.outcome === 'accepted' || p.reviewer) {
+    box.classList.add('joined-project');
+    const details = el('details', '', 'project-info');
+    details.append(el('summary', 'Project details'), overview);
+    host.replaceChildren(box, details);
+  } else host.replaceChildren(overview, box);
 }
 
 // Account changes invalidate all outstanding reads and application callbacks.
@@ -326,7 +353,7 @@ export function discovery(api, signIn, openReview) {
     document.title = name + ' · DermLab';
   }
   return async function show(screen, id, account, force = false) {
-    const next = [screen, id, account?.user.uid].join('/');
+    const next = [screen, id, account?.user.uid, id && account?.admin].join('/');
     if (!force && next === key) {
       if (pageTitle) title(pageTitle);
       return;
@@ -352,4 +379,37 @@ export function discovery(api, signIn, openReview) {
       if (id && !account) host.append(button('Sign in', signIn));
     }
   };
+}
+
+// Keep administrative counts separate from the public project record.
+async function showProgress(user, host, current) {
+  try {
+    const token = await user.getIdToken();
+    if (!current() || !token) return;
+    const response = await fetch('https://dermlab-review-11533392174.us-central1.run.app/review', {
+      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(12000),
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...screening, admin: true, action: 'progress' }),
+    });
+    if (!response.ok) throw Error();
+    const { batch, status, resolved, size } = await response.json();
+    if (!current()) return;
+    if (!batch) {
+      host.textContent = 'No batch released';
+      return;
+    }
+    const header = el('div', '', 'progress-head');
+    const percent = resolved === size ? 100 : Math.floor(100 * resolved / size);
+    header.append(el('span', 'Batch ' + batch.toUpperCase() + ' · ' + status), el('strong', percent + '%'));
+    const meter = el('progress');
+    meter.max = size;
+    meter.value = resolved;
+    meter.setAttribute('aria-label', 'Resolved photos');
+    const caption = el('div', '', 'progress-head');
+    caption.append(el('span', resolved.toLocaleString() + ' of ' + size.toLocaleString() + ' resolved'),
+      el('span', (size - resolved).toLocaleString() + ' left'));
+    host.replaceChildren(header, meter, caption);
+  } catch {
+    if (current()) host.replaceChildren(button('Retry progress', () => showProgress(user, host, current), 'text'));
+  }
 }

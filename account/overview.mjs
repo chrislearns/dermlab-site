@@ -33,7 +33,8 @@ export function overview(projects, review) {
     schedule.textContent = scheduleLabel(project);
     details.append(summary, intake, schedule);
     if (project.synopsis) details.append(synopsisCopy(project.synopsis));
-    if (project.description) details.append(projectCopy(project.description));
+    const screeningProject = project.id === screening.project && project.status === 'active';
+    if (project.description && !screeningProject) details.append(projectCopy(project.description));
     const edit = document.createElement('button');
     edit.type = 'button';
     edit.className = 'text';
@@ -53,14 +54,14 @@ export function overview(projects, review) {
     reviewButton.textContent = 'Review applications';
     reviewButton.onclick = () => review(project);
     actions.append(reviewButton, edit);
-    if (project.id === 'derm1m-review' && project.status === 'active') {
+    if (screeningProject) {
       const manage = document.createElement('a');
       manage.href = reviewPath({ ...screening, mode: 'admin' });
-      manage.className = 'text';
+      manage.className = 'text manage-review';
       manage.textContent = 'Manage photo reviews';
-      actions.append(manage);
+      actions.prepend(manage);
     }
-    details.append(actions);
+    summary.after(actions);
     if (project.status === 'active') {
       const page = document.createElement('a');
       page.href = '#project/' + project.id;
