@@ -1,3 +1,4 @@
+import { describe, eligibleType } from './qualification.mjs?v=11';
 const states = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', revoked: 'Revoked' };
 
 function node(tag, text = '', style = '') {
@@ -27,6 +28,7 @@ function submission(data) {
     'Attempt ' + data.attempt, submitted && 'Submitted ' + submitted,
     decided && 'Decision on ' + decided, revoked && 'Revoked on ' + revoked,
   ].filter(Boolean).join(' · ')));
+  copy.append(node('p', describe(data.qualification)));
   data.questions.forEach((question, i) => {
     copy.append(node('strong', question), node('p', data.answers[i] || 'No answer provided.'));
   });
@@ -131,7 +133,9 @@ export function applicationReview(api, canApproveOwn = () => false) {
       warning.setAttribute('role', 'alert');
       row.append(controls, warning);
       function options() {
-        controls.replaceChildren(action(own ? 'Approve my application' : 'Accept', () => confirm('accepted'), 'primary'));
+        if (!eligibleType(project, data.qualification)) {
+          controls.replaceChildren(node('small','Applicant must update their role or meet eligibility requirements.'));
+        } else controls.replaceChildren(action(own ? 'Approve my application' : 'Accept', () => confirm('accepted'), 'primary'));
         if (!own) controls.append(action('Reject', () => confirm('rejected')));
       }
       function confirm(outcome) {
@@ -139,7 +143,7 @@ export function applicationReview(api, canApproveOwn = () => false) {
         const accept = outcome === 'accepted';
         const question = node('strong', own ? 'Approve your own application for ' + project.name + '?' :
           (accept ? 'Accept ' : 'Reject ') + person + ' for ' + project.name + '?');
-        const consequence = node('small', accept ? 'This grants project membership only.' :
+        const consequence = node('small', accept ? 'Check the role and institutional email before granting project access.' :
           'They may apply again if eligible.');
         const prompt = node('div');
         prompt.append(question, consequence);

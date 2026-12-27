@@ -155,3 +155,13 @@ h1 em:empty:after{content:none}
 
 #project-list .schedule{font-size:14px;color:#ffb79e}
 @media(max-width:480px){#project-dialog{padding:22px}#project-dialog .project-dates{display:block}#project-dialog .actions{gap:16px}}
+#userType{width:100%;border:1px solid #ffffff36;border-radius:12px;padding:0 12px;background:#161514;color:white;font:inherit;font-size:16px;height:50px}
+#project-types{border:1px solid #ffffff30;border-radius:14px;margin:20px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;padding:16px}
+#project-types legend{font-size:14px;padding:0 6px}
+#project-types label{display:flex;margin:0;align-items:center;cursor:pointer}
+#project-types input{width:18px;height:18px;accent-color:var(--accent)}
+.project-link .eligible-list{display:block;font-size:13px;line-height:1.5;overflow:visible}
+.terms{margin:21px 0 0;font-size:14px;line-height:1.55}
+.terms label{display:flex;align-items:flex-start;gap:12px}
+.terms input{flex:0 0 20px;height:20px;accent-color:var(--accent)}
+.terms a{display:inline;text-decoration:underline;text-underline-offset:3px;color:var(--accent)}

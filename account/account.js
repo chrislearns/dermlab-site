@@ -1,15 +1,17 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { projects } from './projects.mjs?v=8';
-import { discovery } from './discovery.mjs?v=9';
-import { overview } from './overview.mjs?v=9';
-import { applicationReview } from './reviews.mjs?v=9';
+import { projects } from './projects.mjs?v=11';
+import { discovery } from './discovery.mjs?v=11';
+import { overview } from './overview.mjs?v=11';
+import { applicationReview } from './reviews.mjs?v=11';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
 const projectRoute = () => /^#project\/([a-z0-9][a-z0-9-]{0,79})$/.exec(location.hash)?.[1];
+import { typePicker } from './qualification.mjs?v=11';
 const fields = ['firstName', 'lastName', 'institution'];
 const profile = get('profile');
+const picker = typePicker(profile);
 const emailForm = get('change-email');
 const message = get('message');
 const emailMessage = get('email-message');
@@ -46,6 +48,7 @@ async function initialize() {
   let adminView = false;
   const profileRef = user => doc(database, 'profiles', user.uid);
   let savedProfile = null;
+  let receipt = null;
   let loading = true;
   let revision = 0;
   const dialog = get('email-dialog');
@@ -140,14 +143,17 @@ async function initialize() {
     showProjects(adminHome);
     get('role-note').hidden = !editing || !adminView;
     profile.hidden = !(editing || enrolling);
+    get('consent').hidden = get('agree').disabled = !enrolling || !!receipt;
+    get('receipt').hidden = !editing && !(enrolling && receipt);
     get('change').hidden = !editing;
     get('back').hidden = !editing;
     save.textContent = editing ? 'Save changes' : 'Create account';
     get('intro').textContent = screen === 'signin' ? 'Sign in to DermLab to pick up where you left off.' :
       signup ? 'Use Google to create your DermLab account.' :
-      enrolling ? 'Add your name and institution to finish signing up.' : '';
+      enrolling ? 'Confirm your details and role to continue.' : '';
     if (!editing && dialog.open) dialog.close();
     if (editing && !wasEditing) {
+      picker.load(savedProfile.qualification);
       for (const name of fields) get(name).value = savedProfile[name] || '';
     }
     refreshForm();
@@ -156,7 +162,8 @@ async function initialize() {
   function refreshForm() {
     get('initials').textContent = fields.slice(0, 2).map(id => Array.from(get(id).value.trim())[0] || '').join('').toUpperCase()
       || (auth.currentUser?.email || '').charAt(0).toUpperCase();
-    save.disabled = saving || (!!savedProfile && fields.every(id => get(id).value.trim() === savedProfile[id]));
+    const q = picker.read();
+    save.disabled = saving || (!!savedProfile && Object.keys(q).every(k => q[k] === savedProfile.qualification[k]) && fields.every(id => get(id).value.trim() === savedProfile[id]));
   }
   let saving = false;
   profile.oninput = () => { message.textContent = ''; refreshForm(); };
@@ -202,6 +209,7 @@ async function initialize() {
     canApproveOwnApplications = false;
     adminView = false;
     savedProfile = null;
+    receipt = null;
     profile.reset();
     emailForm.reset();
     emailMessage.textContent = '';
@@ -224,7 +232,13 @@ async function initialize() {
     try {
       const saved = await getDocFromServer(profileRef(user));
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
-      savedProfile = saved.exists() ? saved.data() : null;
+      const stored = saved.data();
+      receipt = stored?.agreement?.version === 1 ? stored.agreement : null;
+      savedProfile = stored?.qualification?.type && receipt ? stored : null;
+      if (stored && !savedProfile) {
+        picker.load(stored.qualification);
+        for (const field of fields) get(field).value = stored[field] || '';
+      }
       watchRole(user, active);
       get('email').value = user.email;
       loading = false;
@@ -250,14 +264,19 @@ async function initialize() {
       message.textContent = 'Please enter your first name, last name, and institution.';
       return;
     }
+    values.qualification = picker.read();
+    if (!profile.reportValidity()) return;
     const active = revision;
     message.textContent = '';
     saving = true;
     refreshForm();
     try {
-      await setDoc(profileRef(user), { ...values, updatedAt: serverTimestamp() });
+      const agreement = receipt || { version: 1, acceptedAt: serverTimestamp() };
+      await setDoc(profileRef(user), { ...values, agreement, updatedAt: serverTimestamp() });
+      const stored = receipt ? { ...values, agreement } : (await getDocFromServer(profileRef(user))).data();
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
-      savedProfile = values;
+      savedProfile = stored;
+      receipt = stored.agreement;
       navigate(returnProject);
       returnProject = '';
       message.textContent = 'Profile saved.';

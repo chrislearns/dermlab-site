@@ -1,4 +1,4 @@
-import { Lexer } from './marked.mjs?v=9';
+import { Lexer } from './marked.mjs?v=11';
 
 // Use Markdown tokens as data. Never insert parser output or project HTML as markup.
 function destination(href, image) {

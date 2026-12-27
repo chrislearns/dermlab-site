@@ -1,6 +1,7 @@
-import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=9';
-import { plainCopy } from './markdown.mjs?v=9';
+import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=11';
+import { plainCopy } from './markdown.mjs?v=11';
 
+import { audience, describe, eligibleType } from './qualification.mjs?v=11';
 const outcomes = { pending: 'Pending review', accepted: 'Member', rejected: 'Not accepted', revoked: 'Membership ended' };
 const el = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -42,13 +43,15 @@ function row(p) {
     arrow.setAttribute('aria-hidden', 'true');
     top.append(arrow);
   }
-  const caption = el('small');
+  const caption = el('small', '', 'project-caption');
   if (p.unavailable) caption.textContent = 'Project unavailable';
   else if (p.synopsis) {
-    caption.className = 'project-synopsis';
+    caption.classList.add('project-synopsis');
     caption.append(synopsisCopy(p.synopsis, true));
   } else caption.textContent = plainCopy(p.description);
   item.append(top, el('strong', p.name), caption);
+  if (!p.unavailable && p.applicationMethod !== 'closed' && audience(p))
+    item.append(el('small', 'Eligible · ' + audience(p), 'eligible-list'));
   if (p.startDate && !p.unavailable) item.append(el('span', scheduleLabel(p), 'card-date'));
   return item;
 }
@@ -223,7 +226,7 @@ function application(box, p, account, api, current) {
   const form = el('form', '', 'application-box');
   form.append(el('h2', 'Your application'),
     el('p', 'Project reviewers will receive your profile and any answers below.'),
-    el('p', [profile.firstName + ' ' + profile.lastName, profile.institution, user.email].join('\n')));
+    el('p', [profile.firstName + ' ' + profile.lastName, profile.institution, user.email, describe(profile.qualification)].join('\n')));
   const answers = p.questions.map((question, i) => {
     const label = el('label', question);
     const field = el('textarea');
@@ -286,12 +289,19 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
   title(p.name);
   const box = el('div', '', 'application-box');
   box.append(el('h2', outcomes[p.outcome] || (p.reviewer ? 'Reviewer' : intake(p))));
+  const legacy = p.outcome === 'pending' && !submission.data().qualification;
+  if (p.applicationMethod !== 'closed') box.append(el('p', 'Eligible applicants · ' + audience(p)));
   if (p.reviewer) {
     box.append(button('Review applications', () => openReview(p)));
-  } else if (eligible(p)) {
+  } else if ((legacy && eligible({...p, outcome:null})) || eligible(p)) {
+    if (legacy) box.append(el('p', 'Update your application with your current role before review.'));
+    if (account && !eligibleType(p, account.profile.qualification)) {
+      box.append(el('p', 'Your current user type is outside this project’s eligibility criteria.'));
+    } else {
     box.append(el('p', 'Applications are reviewed by the project team.'));
-    box.append(account ? button(p.outcome ? 'Apply again' : 'Apply to join', () => application(box, p, account, api, current))
+    box.append(account ? button(legacy ? 'Update application' : p.outcome ? 'Apply again' : 'Apply to join', () => application(box, p, account, api, current))
       : button('Sign in to apply', signIn));
+    }
   } else if (p.outcome === 'rejected') box.append(el('p', 'Reapplication is currently unavailable.'));
   const overview = el('div', '', 'project-about');
   const meta = el('div', '', 'project-meta');
