@@ -75,3 +75,34 @@ a.project-link:hover,a.project-link:focus-visible{border-color:#ff946c99;backgro
 .project-link small.project-synopsis{display:block}
 
 #home .application-box a.primary{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+
+.project-management{border:1px solid var(--rule);border-radius:22px;padding:clamp(18px,2.4vw,28px);background:linear-gradient(120deg,#211e1df5,#121111f7)}
+.project-actions,.progress-head{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px}
+.progress-head{justify-content:space-between;font-size:14px;color:var(--muted)}
+.progress-head:first-child{font-size:17px;font-weight:540;color:var(--ink)}
+.progress-head strong{font-size:24px;color:#a7e7c8;font-weight:540}
+#home .project-actions :is(.primary,.text){margin:0;min-height:42px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+#home .project-actions .primary{height:48px}
+#home .project-actions .text{font-size:15px;color:#ffb394}
+.batch-progress:not(:empty){margin-top:18px;padding-top:20px;border-top:1px solid var(--rule);font-variant-numeric:tabular-nums}
+.batch-progress progress{width:100%;display:block;accent-color:#a7e7c8;height:11px;margin:13px 0}
+.project-info{margin-top:20px}
+.project-info summary{cursor:pointer;font-weight:520;padding:10px 0}
+.project-info[open] summary{margin-bottom:8px}
+#project-list .manage-review{background:var(--ink);color:var(--page,#121111);text-decoration:none;font-weight:550}
+#project-list .manage-review:hover{background:var(--accent)}
+@media(max-width:560px){
+  .project-actions{gap:5px 14px}
+  #home .project-actions .primary{width:100%}
+  .progress-head{font-size:13px;gap:6px}
+}
+
+[data-screen="project"] #views{display:flex;width:fit-content;margin-bottom:18px}
+[data-screen="project"] #project-return{margin-bottom:14px}
+#home .joined-project{display:flex;align-items:center;flex-wrap:wrap;gap:16px}
+#home .joined-project h2{font:520 16px/1.3 DM,Arial,sans-serif;color:#a7e7c8;margin-right:auto}
+#home .joined-project .primary{margin:0}
+@media(max-width:520px){
+ #home .joined-project{gap:12px}
+ #home .joined-project .primary{width:100%}
+}

@@ -9,10 +9,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://dermlab-223b5.firebaseapp.com; style-src 'self'; img-src 'self' blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Derm1M Review · DermLab</title>
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="main.mjs?v=6"></script>
+<script type="module" src="main.mjs?v=7"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -63,6 +63,10 @@
 
    </div>
    <h1 id="question" tabindex="-1"></h1>
+   <div id="photoNotes" hidden>
+     <details id="earlierComments" hidden><summary></summary><div id="lowerNotes"></div></details>
+     <textarea id="reviewComment" aria-label="Optional photo comment" rows="1" maxlength="500" placeholder="Comment for higher tiers and admins" autocomplete="off" spellcheck="false"></textarea>
+   </div>
    <div class="choices" role="group" aria-label="Classify this photo">
      </div>
    <div class="status-row">
@@ -100,8 +104,44 @@
       <p id="inventory"></p>
     </div>
     <div class="row" id="batchActions"></div>
+    <progress id="resolvedProgress" aria-label="Batch completion" hidden></progress>
     <div id="queues"></div>
-    <p id="activeTiers" hidden></p>
+    <details id="coverage" hidden><summary>Active review tiers</summary><p id="activeTiers" hidden></p></details>
+  </section>
+  <section id="photoBrowser" hidden aria-label="Browse photos">
+    <div class="browse-tools">
+      <label>Photo batch<select id="photoBatch"></select></label>
+      <label>Status<select id="photoFilter">
+        <option value="all">All photos</option><option value="untouched">Not reviewed</option>
+        <option value="tier1">Tier 1</option><option value="tier2">Tier 2</option>
+        <option value="tier3">Tier 3</option><option value="admin">Needs admin</option>
+        <option value="resolved">Resolved</option><option value="yes">Resolved · Yes</option>
+        <option value="no">Resolved · No</option><option value="exclude">Unreviewable</option>
+        <option value="comments">With comments</option>
+      </select></label>
+      <button class="pill" id="closeBrowser">Close photos</button>
+    </div>
+    <p id="browseMessage" role="status"></p>
+    <div class="inspect-layout" id="inspection" hidden>
+      <div>
+        <div class="inspect-stage"><img id="inspected" alt="Selected review photo" draggable="false" hidden></div>
+        <div class="step-photos">
+          <button class="pill" id="priorPhoto">Previous</button>
+          <span id="photoNumber"></span>
+          <button class="pill" id="nextPhoto">Next</button>
+        </div>
+      </div>
+      <aside>
+        <div class="counter" id="photoState"></div>
+        <h3>Comments</h3>
+        <div id="photoComments"></div>
+        <button id="olderNotes" class="text" hidden>Older comments</button>
+        <form id="addAdminComment">
+          <textarea id="adminComment" aria-label="Admin comment" maxlength="500" autocomplete="off" spellcheck="false" placeholder="Leave an admin-only comment" rows="2" required></textarea>
+          <button class="pill">Save comment</button>
+        </form>
+      </aside>
+    </div>
   </section>
   <details id="tierPanel">
     <summary>Review tiers <span>Future batches</span></summary>

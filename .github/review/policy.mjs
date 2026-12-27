@@ -83,6 +83,14 @@ export const defaults = {
     },
   },
 };
+// Display copy has its own history. The v1 policy snapshot below also backs
+// existing decisions and must never be rewritten when the wording changes.
+export const screeningQuestion = {
+  revision: 2,
+  lead: 'Does this photo represent a',
+  emphasis: 'dermatologic condition',
+  end: 'or portray normal skin?',
+};
 export const task = {
   id: 'relevance',
   name: 'Dermatology screening',

@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { FieldValue } from 'firebase-admin/firestore';
-import { defaults, task, initial, revision, hash } from './policy.mjs';
+import { defaults, task, initial, revision, hash, screeningQuestion } from './policy.mjs';
 import { counts, inventory, preview } from './images.mjs';
 
-export const catalog = { 'derm1m-review': [task] };
+export const catalog = { 'derm1m-review': [{ ...task, displayQuestion: screeningQuestion }] };
 export const archive = { counts, inventory, preview };
 export class ReviewError extends Error {
   constructor(status, message) {
@@ -29,7 +29,7 @@ export const versionRef = (ref, version) => ref.collection('versions').doc(Strin
 export async function provision(db, projects = catalog) {
   for (const [project, definitions] of Object.entries(projects)) {
     const root = db.collection('projects').doc(project);
-    for (const definition of definitions) {
+    for (const { displayQuestion, ...definition } of definitions) {
       const ref = root.collection('tasks').doc(definition.id);
       const version = versionRef(ref, definition.version);
       const data = { ...defaults, ...definition };
@@ -39,12 +39,30 @@ export async function provision(db, projects = catalog) {
         if (existing.exists && !isDeepStrictEqual(existing.data(), data))
           throw Error('Publish a new task version');
         if (!existing.exists) tx.create(version, data);
+        const changes = {};
+        // Publish a wording change once for open and future batches. The pinned
+        // policy, review tiers, prior votes and queue stay exactly as released.
+        const previous = current.data()?.displayQuestion;
+        if (displayQuestion) {
+          if (
+            previous?.revision === displayQuestion.revision &&
+            !isDeepStrictEqual(previous, displayQuestion)
+          )
+            throw Error('Publish a new question revision');
+          if (!previous || previous.revision < displayQuestion.revision) {
+            changes.displayQuestion = displayQuestion;
+            tx.create(ref.collection('operations').doc('question-' + displayQuestion.revision), {
+              action: 'updateQuestion',
+              previous: previous || data.question,
+              question: displayQuestion,
+              at: timestamp(),
+            });
+          }
+        }
         if (!current.exists) {
-          tx.create(ref, { activeVersion: data.version, current: null, staging: null });
+          tx.create(ref, { activeVersion: data.version, current: null, staging: null, ...changes });
           return;
         }
-        // Retire only the mutable switch. Preserve historical definitions and audit records.
-        const changes = {};
         if (current.data().activeVersion < data.version) changes.activeVersion = data.version;
         if (Object.hasOwn(current.data(), 'preventRepeats')) changes.preventRepeats = FieldValue.delete();
         if (Object.keys(changes).length) tx.update(ref, changes);
@@ -293,5 +311,14 @@ export async function dashboard(ctx) {
     .sort()
     .map(([id, size]) => ({ id, size, status: 'unreleased', ...states.get(id) }));
   const { activeVersion, current, staging, extraTiers = [] } = task;
-  return { batches, queues, tasks: ctx.tasks, activeVersion, current, staging, extraTiers };
+  return {
+    batches,
+    queues,
+    tasks: ctx.tasks,
+    activeVersion,
+    current,
+    staging,
+    extraTiers,
+    browseEnabled: true,
+  };
 }

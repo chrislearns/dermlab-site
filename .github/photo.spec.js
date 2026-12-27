@@ -6,8 +6,8 @@ const { readFileSync } = require('node:fs');
 
 test.beforeEach(firebasePage);
 
-async function visit(page, mode = '', status = 'open') {
-  const { task, defaults } = await import('./review/policy.mjs');
+async function visit(page, mode = '', status = 'open', hash = '') {
+  const { task, defaults, screeningQuestion } = await import('./review/policy.mjs');
   const state = {
     status,
     votes: [],
@@ -44,6 +44,7 @@ async function visit(page, mode = '', status = 'open') {
     expect(input.task).toBe('relevance');
     const json = (value) => route.fulfill({ headers, json: value });
     const lease = { token: 'abc', until: Date.now() + 900000 };
+    if (!state.votes.length && state.prior) lease.comments = state.prior;
     state.events.push(input);
     switch (input.action) {
       case 'acknowledge':
@@ -53,6 +54,8 @@ async function visit(page, mode = '', status = 'open') {
         return json({
           ...task,
           ...defaults,
+          question: screeningQuestion,
+          commentsEnabled: true,
           bufferSize: state.preview ? 5 : undefined,
           acknowledged: state.acknowledged,
           status: state.status,
@@ -82,6 +85,28 @@ async function visit(page, mode = '', status = 'open') {
       }
       case 'next':
         return json(state.votes.length === 3 ? { cursor: null } : lease);
+      case 'browse':
+        return json({
+          photos:
+            input.filter === 'no'
+              ? []
+              : [
+                  { slot: 5, tier: 2, sequence: 1 },
+                  { slot: 7, tier: 2, sequence: 2 },
+                ],
+          more: false,
+        });
+      case 'adminComment':
+        state.saved = input;
+        return json({ saved: true });
+      case 'comments': {
+        const rows =
+          input.slot === 5 ? [{ tier: 1, kind: 'vote', at: 1, text: 'Check <em>the edges</em>' }] : [];
+        if (state.saved?.slot === input.slot)
+          rows.unshift({ tier: 4, kind: 'admin', at: 2, text: state.saved.comment });
+        return json({ rows, after: null });
+      }
+      case 'browseImage':
       case 'image':
         return route.fulfill({
           headers,
@@ -167,6 +192,7 @@ async function visit(page, mode = '', status = 'open') {
         if (['resume', 'release'].includes(input.action)) state.status = 'open';
         return json({
           batches: [{ id: '00', status: state.status, size: 1626 }],
+          browseEnabled: true,
           activeVersion: 1,
           current: state.status === 'unreleased' ? null : '00',
           queues: [1, 1619, 2, 3, 1],
@@ -176,7 +202,7 @@ async function visit(page, mode = '', status = 'open') {
         throw Error('Unexpected request');
     }
   });
-  await page.goto('/account/review/' + (mode ? '?mode=' + mode : ''));
+  await page.goto('/account/review/' + (mode ? '?mode=' + mode : '') + hash);
   return state;
 }
 
@@ -198,13 +224,15 @@ test('instructions, independent answers, visible flashes, pause, last-photo undo
   await page.locator('#begin').click();
   const answer = page.locator('#yes');
   await expect(answer).toBeEnabled();
-  await expect(page.locator('#question')).toHaveText('Is this a dermatology photo?');
+  const question = 'Does this photo represent a dermatologic condition or portray normal skin?';
+  await expect(page.locator('#question')).toHaveText(question);
   await expect(page.locator('#photo')).toHaveCSS('object-fit', 'contain');
   await checkLayout(page);
   await page.reload();
   await expect(answer).toBeEnabled();
   await expect(page.locator('#onboard')).toBeHidden();
   await page.locator('#help').click();
+  await expect(page.locator('#instructions')).toHaveText(question);
   await page.locator('#reopen').click();
   await page.locator('#begin').click();
   await expect(answer).toBeEnabled();
@@ -490,4 +518,85 @@ test('the browser retains only five previous photos and drops background work on
     aborted: [true, true],
     ready: [],
   });
+});
+
+test('photo comments follow the submitted vote and typing never triggers shortcuts', async ({ page }) => {
+  const state = await visit(page);
+  state.prior = [{ tier: 1, text: 'Check <b>the edges</b>' }];
+  await page.locator('#begin').click();
+  const field = page.locator('#reviewComment');
+  await expect(field).toBeEnabled();
+  await page.locator('#earlierComments summary').click();
+  await expect(page.locator('#lowerNotes')).toContainText('Tier 1 Check <b>the edges</b>');
+  await expect(page.locator('#lowerNotes b')).toHaveCount(0);
+  await field.pressSequentially('Unsure why');
+  await field.press('ArrowLeft');
+  await field.press('ArrowRight');
+  expect(state.votes).toHaveLength(0);
+  await checkLayout(page);
+  await page.locator('#yes').click();
+  await expect(page.locator('#yes')).toBeEnabled();
+  expect(state.votes[0]).toMatchObject({ answer: 'yes', comment: 'Unsure why', questionRevision: 2 });
+  await expect(field).toHaveValue('');
+  await expect(page.locator('#earlierComments')).toBeHidden();
+  await expect(page.locator('#lowerNotes')).toBeEmpty();
+  await field.pressSequentially('New');
+  await field.press('Control+z');
+  await page.locator('#pause').click();
+  await expect(field).toHaveValue('');
+  expect(state.events.filter((e) => e.action === 'undo')).toHaveLength(0);
+});
+test('admins browse by status, save notes and lose access without triggering a review', async ({ page }) => {
+  const state = await visit(page, 'admin');
+  await expect(page.locator('footer a')).toHaveAttribute(
+    'href',
+    '/account/?view=admin#project/derm1m-review',
+  );
+  await expect(page.locator('#resolvedProgress')).toHaveAttribute('max', '1626');
+  await page.locator('#queues button').filter({ hasText: 'Tier 2' }).click();
+  const filter = page.locator('#photoFilter');
+  const notes = page.locator('#photoComments');
+  const input = page.locator('#adminComment');
+  await expect(filter).toHaveValue('tier2');
+  await expect(page.locator('#inspected')).toBeVisible();
+  await expect(notes).toContainText('Check <em>the edges</em>');
+  await expect(notes.locator('em')).toHaveCount(0);
+  await input.fill('Flag for follow-up');
+  await page.locator('#addAdminComment button').click();
+  await expect(notes).toContainText('Flag for follow-up');
+  await expect(input).toHaveValue('');
+  expect(state.saved).toMatchObject({ batch: '00', slot: 5, sequence: 1, filter: 'tier2', admin: true });
+  await checkLayout(page);
+  await page.locator('#nextPhoto').click();
+  await expect(page.locator('#photoNumber')).toHaveText('Photo 8');
+  await expect(notes).toHaveText('No comments yet.');
+  await page.locator('#priorPhoto').click();
+  await expect(notes).toContainText('Flag for follow-up');
+  await filter.selectOption('no');
+  await expect(page.locator('#browseMessage')).toContainText('No photos match');
+  await expect(page.locator('#inspected')).not.toHaveAttribute('src', /.+/);
+  await filter.selectOption('comments');
+  await expect(page.locator('#inspected')).toBeVisible();
+  await page.evaluate(() => {
+    window.fakeFirebase.admin = false;
+    window.refreshRole();
+  });
+  await expect(page.locator('#review')).toBeEmpty();
+  expect(
+    state.events.some((e) => ['next', 'image', 'vote', 'undo', 'acknowledge', 'prefetch'].includes(e.action)),
+  ).toBe(false);
+});
+
+test('the project browse link opens the viewer directly and closing drops its photo and comments', async ({
+  page,
+}) => {
+  const state = await visit(page, 'admin', 'open', '#photos');
+  await expect(page.locator('#inspected')).toBeVisible();
+  await expect(page.locator('#photoFilter')).toHaveValue('all');
+  expect(state.events.filter((e) => e.action === 'browse')).toHaveLength(1);
+  await page.locator('#closeBrowser').click();
+  await expect(page.locator('#photoBrowser')).toBeHidden();
+  await expect(page.locator('#inspected')).not.toHaveAttribute('src', /.+/);
+  await expect(page.locator('#photoComments')).toBeEmpty();
+  await expect(page).toHaveURL(memberPath + '&mode=admin');
 });

@@ -16,6 +16,29 @@ export function review(call, adjudicate) {
   const tools = document.querySelector('.tools');
   const progress = get('status');
   const feedback = get('feedback');
+  const comment = get('reviewComment');
+  const earlier = get('earlierComments');
+  const lowerNotes = get('lowerNotes');
+  function resetNotes() {
+    comment.value = '';
+    earlier.open = false;
+    earlier.hidden = true;
+    lowerNotes.replaceChildren();
+  }
+  function showNotes(notes = []) {
+    resetNotes();
+    get('photoNotes').hidden = !task.commentsEnabled;
+    comment.placeholder = adjudicate ? 'Optional admin comment' : 'Comment for higher tiers and admins';
+    if (!notes.length) return;
+    earlier.hidden = false;
+    earlier.querySelector('summary').textContent =
+      notes.length + (notes.length === 1 ? ' earlier comment' : ' earlier comments');
+    for (const note of notes) {
+      const line = el('p');
+      line.append(el('strong', 'Tier ' + note.tier), ' ', note.text);
+      lowerNotes.append(line);
+    }
+  }
   const hints = Array.from(feedback.children);
   const undoButtons = [get('undo'), get('undoFinal')];
   const dialogOpen = () => !!document.querySelector('dialog[open]');
@@ -32,10 +55,12 @@ export function review(call, adjudicate) {
   function refresh() {
     for (const button of controls.children) button.disabled = busy || !objectURL || paused;
     for (const button of undoButtons) button.disabled = busy || !task?.lastVote || paused;
+    comment.disabled = busy || !objectURL || paused;
     get('resume').disabled = busy;
     get('begin').disabled = get('reset').disabled = get('help').disabled = busy;
   }
   function hidePhoto() {
+    resetNotes();
     photo.hidden = true;
     photo.removeAttribute('src');
     if (objectURL) URL.revokeObjectURL(objectURL);
@@ -104,6 +129,7 @@ export function review(call, adjudicate) {
     const subject = el('span', '', 'subject');
     subject.append(el('em', q.emphasis), ' ' + q.end.replace(/\?$/, ''), el('span', '?', 'accent'));
     get('question').replaceChildren(q.lead + ' ', subject);
+    get('question').classList.toggle('long-question', [q.lead, q.emphasis, q.end].join(' ').length > 42);
     get('instructions').textContent = [q.lead, q.emphasis, q.end].join(' ');
     get('introTask').textContent = task.name;
     get('introBody').textContent = task.onboarding.body;
@@ -184,6 +210,7 @@ export function review(call, adjudicate) {
     clear();
     objectURL = url;
     photo.src = url;
+    showNotes(lease.comments);
     assignment = { token: lease.token, until: lease.until, blob };
     photo.hidden = false;
     get('photoMessage').hidden = true;
@@ -271,7 +298,17 @@ export function review(call, adjudicate) {
         }, 150);
       });
       try {
-        await commit('vote', { token, answer: choice.id }, feedbackDone);
+        const text = task.commentsEnabled && comment.value.trim();
+        await commit(
+          'vote',
+          {
+            token,
+            answer: choice.id,
+            questionRevision: task.question.revision || 1,
+            ...(text ? { comment: text } : {}),
+          },
+          feedbackDone,
+        );
       } finally {
         if (panel.hasAttribute('data-answer')) endFeedback();
       }
@@ -321,6 +358,7 @@ export function review(call, adjudicate) {
     }
   });
   document.addEventListener('keydown', (event) => {
+    if (event.target?.closest?.('textarea, input, select, [contenteditable]') || event.isComposing) return;
     if (event.repeat || event.altKey || event.shiftKey || dialogOpen() || !get('workspace')) return;
     if (event.ctrlKey || event.metaKey) {
       if (event.key.toLowerCase() === 'z') {

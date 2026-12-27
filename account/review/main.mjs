@@ -8,8 +8,8 @@ import {
   getFirestore,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import { review } from './review.mjs?v=4';
-import { management } from './admin.mjs?v=3';
+import { review } from './review.mjs?v=5';
+import { management } from './admin.mjs?v=4';
 import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=1';
 
 const target = reviewTarget(location.search, true);
@@ -44,7 +44,12 @@ function lock(message, signIn = false) {
 
 function start() {
   if (!target) return lock('This review link is invalid. Open the task from your project.');
-  history.replaceState(null, '', reviewPath(target));
+  const browse = mode === 'admin' && location.hash === '#photos';
+  history.replaceState(null, '', reviewPath(target) + (browse ? '#photos' : ''));
+  if (admin) {
+    for (const link of document.querySelectorAll('a[href="/account/#project/derm1m-review"]'))
+      link.href = '/account/?view=admin#project/derm1m-review';
+  }
   const config = window.firebase?.app().options;
   if (window.self !== window.top || config?.projectId !== 'dermlab-223b5') throw Error();
   const app = initializeApp(config);
@@ -104,7 +109,7 @@ function start() {
         });
       }
       if (action === 'prefetch' && response.status === 204) return { previews: [] };
-      if (action === 'image') return response.blob();
+      if (action === 'image' || action === 'browseImage') return response.blob();
       if (action === 'preview') return response.arrayBuffer();
       const result = await response.json();
       if (result.tasks?.length > 1 && !get('taskChoice')) {
@@ -131,7 +136,8 @@ function start() {
       },
       deny,
     );
-    if (mode === 'admin') management(call, new URL(reviewPath({ project, task }), location.origin).href);
+    if (mode === 'admin')
+      dispose = management(call, new URL(reviewPath({ project, task }), location.origin).href);
     else dispose = review(call, mode === 'adjudicate');
   });
 }

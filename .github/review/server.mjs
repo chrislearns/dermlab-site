@@ -19,6 +19,11 @@ const actions = new Set([
   'vote',
   'undo',
   'dashboard',
+  'progress',
+  'browse',
+  'browseImage',
+  'comments',
+  'adminComment',
   'configure',
   'pause',
   'resume',
@@ -127,8 +132,8 @@ export function server(verify, perform) {
       const input = await parse(req);
       background = input.action === 'prefetch' || input.action === 'preview';
       const result = await perform(user, input);
-      if (input.action === 'image' || input.action === 'preview') {
-        res.setHeader('Content-Type', input.action === 'image' ? 'image/webp' : 'application/octet-stream');
+      if (['image', 'browseImage', 'preview'].includes(input.action)) {
+        res.setHeader('Content-Type', input.action === 'preview' ? 'application/octet-stream' : 'image/webp');
         res.end(result);
       } else res.end(JSON.stringify(result));
     } catch (error) {

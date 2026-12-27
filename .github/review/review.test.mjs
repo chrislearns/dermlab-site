@@ -5,7 +5,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { provision } from './batches.mjs';
 import { createService } from './review.mjs';
-import { hash, task } from './policy.mjs';
+import { hash, task, screeningQuestion } from './policy.mjs';
 
 assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):\d+$/);
 const app = initializeApp({ projectId: 'demo-dermlab' });
@@ -798,4 +798,174 @@ test('both slots filled during a vote invalidate the queued preview and preserve
   await f.vote('b', 'yes', left);
   await f.vote('c', 'yes', right);
   assert.deepEqual(await f.submit('a', 'next', { ready }), { cursor: null });
+});
+
+test('admin browsing is limited to released batches and never consumes a slot, a tier or a vote', async () => {
+  const f = await fixture([0, 0], 24);
+  const query = { batch: '00', filter: 'tier1' };
+  assert.deepEqual(await f.admin('progress'), { batch: null });
+  await rejects(f.admin('browse', query));
+  await f.release();
+  for (const action of ['progress', 'browse', 'comments', 'adminComment', 'browseImage']) {
+    const request = { ...query, slot: 0, sequence: 0, comment: 'Denied', requestId: randomUUID() };
+    await rejects(f.call('a', action, request));
+    await rejects(f.call('a', action, { ...request, admin: true }));
+  }
+  await rejects(f.admin('browse', { ...query, batch: '01' }));
+  await rejects(f.admin('browse', { ...query, filter: 'unknown' }), 400);
+  const progress = await f.admin('progress');
+  assert.deepEqual(progress, { batch: '00', size: 24, resolved: 0, status: 'open' });
+  const page = await f.admin('browse', query);
+  assert.equal(page.photos.length, 20);
+  assert.equal(page.more, true);
+  const tail = await f.admin('browse', { ...query, after: page.photos.at(-1).slot });
+  assert.equal(new Set([...page.photos, ...tail.photos].map((row) => row.slot)).size, 24);
+  assert.equal(tail.more, false);
+  const { slot, sequence } = page.photos[0];
+  const fields = { ...query, slot, sequence };
+  assert.equal((await f.admin('browseImage', fields)).toString(), 'fixture');
+  await rejects(f.admin('browseImage', { ...fields, slot: -1 }), 400);
+  await rejects(f.admin('browseImage', { ...fields, filter: 'resolved' }), 409);
+  assert.equal(await participantData(f, 'admin'), undefined);
+  const items = await f.ref.collection('batches').doc('00').collection('items').get();
+  assert.equal(items.docs.flatMap((doc) => doc.data().leases).length, 0);
+  assert.equal((await f.ref.collection('votes').get()).size, 0);
+  await f.admin('pause', { batch: '00' });
+  assert.equal((await f.admin('browseImage', fields)).toString(), 'fixture');
+  f.store.preview = async () => {
+    await db.collection('projectAdmins').doc(f.uid('admin')).delete();
+    return Buffer.from('private');
+  };
+  await rejects(f.admin('browseImage', fields));
+});
+
+test('comments are scoped to the assigned photo and only lower tiers flow up, even for overlapping reviewers', async () => {
+  const f = await fixture();
+  await overlap(f, ['resident/1', 'attending/1', 'attending/2']);
+  async function comment(name, lease, text, answer = 'unsure') {
+    const fields = { token: lease.token, requestId: randomUUID(), answer, comment: text };
+    const vote = await f.submit(name, 'vote', fields);
+    assert.deepEqual(await f.submit(name, 'vote', fields), vote);
+    await rejects(f.submit(name, 'vote', { ...fields, comment: 'different' }), 409);
+    return vote;
+  }
+  const a = await f.lease('a');
+  await rejects(
+    f.submit('a', 'vote', { ...a, requestId: randomUUID(), answer: 'yes', comment: 'x'.repeat(501) }),
+    400,
+  );
+  const first = await comment('a', a, '  Lower note  ');
+  assert.ok(first.vote);
+  const b = await f.lease('b');
+  assert.equal(b.comments, undefined);
+  await comment('b', b, 'Second note');
+  const r = await f.lease('resident');
+  assert.deepEqual(r.comments, [
+    { tier: 1, text: 'Lower note' },
+    { tier: 1, text: 'Second note' },
+  ]);
+  await comment('resident', r, 'Resident note');
+  const a3 = await f.lease('attending');
+  assert.deepEqual(
+    a3.comments.map((c) => c.tier),
+    [1, 1, 2],
+  );
+  await comment('attending', a3, 'Attending note');
+  const admin = await f.lease('admin');
+  assert.deepEqual(
+    admin.comments.map((c) => c.tier),
+    [1, 1, 2, 3],
+  );
+  const filter = { batch: '00', filter: 'comments' };
+  const { photos } = await f.admin('browse', filter);
+  assert.equal(photos.length, 1);
+  const selected = { ...filter, slot: photos[0].slot, sequence: photos[0].sequence };
+  const data = { ...selected, comment: 'Admin-only note', requestId: randomUUID() };
+  await f.admin('adminComment', data);
+  await f.admin('adminComment', data);
+  assert.equal((await f.admin('comments', selected)).rows.length, 5);
+  assert.equal((await f.admin('browseImage', selected)).toString(), 'fixture');
+  assert.equal((await f.submit('admin', 'next')).token, admin.token);
+  await comment('admin', admin, 'Resolved note', 'yes');
+  await rejects(f.admin('browseImage', selected), 409);
+  const resolved = await f.admin('browse', { ...filter, filter: 'yes' });
+  assert.equal(resolved.photos.length, 1);
+  assert.equal((await f.admin('progress')).resolved, 1);
+  assert.equal(
+    (await f.admin('comments', { ...selected, sequence: resolved.photos[0].sequence })).rows.length,
+    6,
+  );
+});
+
+test('comment visibility follows the assigned tier rather than the account role and undone text remains admin-only', async () => {
+  const f = await fixture();
+  await overlap(f, ['resident/1', 'attending/1']);
+  const first = await f.lease('a');
+  const vote = await f.submit('a', 'vote', {
+    token: first.token,
+    requestId: randomUUID(),
+    answer: 'unsure',
+    comment: 'Withdrawn',
+  });
+  const correction = await f.undo('a', vote.vote);
+  await f.submit('a', 'image', correction);
+  await f.submit('a', 'vote', {
+    token: correction.token,
+    requestId: randomUUID(),
+    answer: 'unsure',
+    comment: 'Correction',
+  });
+  const attending = await f.lease('attending');
+  assert.equal(attending.comments, undefined);
+  await f.vote('attending', 'unsure', attending);
+  const resident = await f.lease('resident');
+  assert.deepEqual(resident.comments, [{ tier: 1, text: 'Correction' }]);
+  const context = { batch: '00', filter: 'comments' };
+  const { photos } = await f.admin('browse', context);
+  const { rows } = await f.admin('comments', { ...context, ...photos[0] });
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find((c) => c.withdrawn).text, 'Withdrawn');
+});
+
+test('a question revision reaches the active batch without changing past decisions or the pinned rules', async () => {
+  const f = await fixture();
+  await f.release();
+  const first = await f.vote('a', 'yes');
+  const batch = f.ref.collection('batches').doc('00');
+  const pinned = f.ref.collection('versions').doc('1');
+  const previousVote = f.ref.collection('votes').doc(first.vote);
+  const snapshot = async () => (await db.getAll(batch, pinned, previousVote)).map((doc) => doc.data());
+  const before = await snapshot();
+  const old = (await f.call('b', 'info')).question;
+  assert.deepEqual(old, task.question);
+  const revision = { ...f.projects[f.project][0], displayQuestion: screeningQuestion };
+  const projects = { [f.project]: [revision] };
+  await provision(db, projects);
+  await provision(db, projects);
+  await provision(db, f.projects);
+  await assert.rejects(
+    provision(db, {
+      [f.project]: [{ ...revision, displayQuestion: { ...screeningQuestion, lead: 'Other' } }],
+    }),
+    /new question revision/,
+  );
+  assert.deepEqual(await snapshot(), before);
+  const { question, version } = await f.call('b', 'info');
+  assert.equal(version, 1);
+  assert.equal(
+    [question.lead, question.emphasis, question.end].join(' '),
+    'Does this photo represent a dermatologic condition or portray normal skin?',
+  );
+  const audit = (await f.ref.collection('operations').doc('question-2').get()).data();
+  assert.deepEqual(audit.previous, old);
+  assert.deepEqual(audit.question, question);
+  const lease = await f.lease('b');
+  const fields = { token: lease.token, requestId: randomUUID(), answer: 'yes' };
+  await rejects(f.submit('b', 'vote', { ...fields, questionRevision: 1 }), 409);
+  const result = await f.submit('b', 'vote', { ...fields, questionRevision: question.revision });
+  const history = await f.admin('history', { vote: result.vote });
+  assert.equal(history.verified, true);
+  assert.equal(history.actions.at(-1).questionRevision, 2);
+  await f.release('01');
+  assert.deepEqual((await f.call('b', 'info')).question, question);
 });
