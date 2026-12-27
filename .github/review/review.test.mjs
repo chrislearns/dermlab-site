@@ -258,7 +258,14 @@ test('turning off repeat prevention allows expired assignments but never duplica
   f.advance(901000);
   const current = await f.lease('a');
   assert.notEqual(old.token, current.token);
-  await f.vote('a', 'yes', current);
+  const answer = await f.vote('a', 'yes', current);
+  assert.equal((await f.lease('a')).token, undefined);
+  const correction = await f.undo('a', answer.vote);
+  await f.submit('a', 'image', correction);
+  f.advance(901000);
+  const retry = await f.lease('a');
+  assert.ok(retry.token);
+  await f.vote('a', 'no', retry);
   assert.equal((await f.lease('a')).token, undefined);
 });
 
@@ -278,7 +285,7 @@ test('concurrent requests from two devices share one lease, and undo restores th
   assert.equal((await f.lease('a')).token, another.token);
 });
 
-test('a full-size staged batch resumes after an interrupted inventory, requires confirmation and pages bounded queries', async () => {
+test('a full batch resumes, isolates assignments and finds the last unseen photo in one request', async (t) => {
   const f = await fixture([0, 0], 1626);
   const inventory = f.store.inventory;
   f.store.inventory = async () => {
@@ -296,4 +303,59 @@ test('a full-size staged batch resumes after an interrupted inventory, requires 
   const people = await f.ref.collection('batches').doc('00').collection('participants').get();
   assert.equal(people.size, 5);
   assert.ok(people.docs.every((d) => d.data().seen.length === 204));
+
+  const batch = f.ref.collection('batches').doc('00');
+  const pages = await batch.collection('queue').get();
+  assert.equal(pages.size, 26);
+  const items = await batch.collection('items').select('slot', 'ready').get();
+  for (const item of items.docs) {
+    const slot = item.data().slot;
+    const hint = pages.docs.find((page) => Number(page.id) === Math.floor(slot / 64));
+    assert.equal(hint.data()['p' + (slot % 64)], item.data().ready);
+  }
+  const person = batch.collection('participants').doc(f.uid('a'));
+  const remaining = items.docs.find((d) => d.data().ready.startsWith('1/0000000000000/'));
+  const slot = remaining.data().slot;
+  const seen = Buffer.alloc(204, 255);
+  seen[slot >> 3] &= ~(1 << slot % 8);
+  await person.set({ seen, seenCount: 1625 });
+  const reads = [];
+  const getAll = db.getAll.bind(db);
+  t.mock.method(db, 'getAll', (...refs) => {
+    reads.push(...refs.filter((r) => r.parent?.id === 'queue'));
+    return getAll(...refs);
+  });
+  const last = await f.submit('a', 'next');
+  assert.ok(last.token);
+  assert.equal((await person.get()).data().review.current.photo, remaining.id);
+  assert.equal(reads.length, 1);
+  f.advance(901000);
+  assert.deepEqual(await f.submit('a', 'next'), { cursor: null });
+  assert.equal(reads.length, 1);
+  await f.ack('resident');
+  assert.deepEqual(await f.submit('resident', 'next'), { cursor: null });
+  assert.equal(reads.length, 27);
+});
+
+test('stale queue hints cannot bypass capacity or a tier change', async () => {
+  const f = await fixture();
+  await f.release();
+  const batch = f.ref.collection('batches').doc('00');
+  const page = batch.collection('queue').doc('0');
+  const stale = (await page.get()).data();
+  const a = await f.lease('a');
+  const b = await f.lease('b');
+  await page.set(stale);
+  assert.equal((await f.lease('c')).token, undefined);
+  await f.vote('a', 'unsure', a);
+  await f.vote('b', 'unsure', b);
+  const active = (await page.get()).data();
+  assert.ok(active.p0.startsWith('2/'));
+  await page.set(stale);
+  assert.equal((await f.lease('c')).token, undefined);
+  await page.set(active);
+  const resident = await f.lease('resident');
+  assert.ok(resident.token);
+  await f.vote('resident', 'yes', resident);
+  assert.equal((await page.get()).data().p0, null);
 });

@@ -19,6 +19,11 @@ export const conflict = (condition) =>
   requireThat(condition, 409, 'Refresh your review. The assignment or batch has changed.');
 export const timestamp = FieldValue.serverTimestamp;
 export const readyKey = (tier, when, id) => tier + '/' + String(when).padStart(13, '0') + '/' + id;
+// Each private directory contains only routing hints. Field-level updates avoid
+// rewriting a whole batch or locking other reviewers' photos.
+export const queueWidth = 64;
+export const queueRef = (ref, slot) => ref.collection('queue').doc(String(Math.floor(slot / queueWidth)));
+export const queueField = (slot) => 'p' + (slot % queueWidth);
 export const versionRef = (ref, version) => ref.collection('versions').doc(String(version));
 
 export async function provision(db, projects = catalog) {
@@ -178,15 +183,20 @@ async function release(ctx, id, preventRepeats) {
       conflict(
         task.staging === id && batch.status === 'staging' && (!batch.digest || batch.digest === digest),
       );
-      const end = Math.min(batch.staged + 200, size);
+      const end = Math.min(batch.staged + 3 * queueWidth, size);
+      const pages = new Map();
       for (let i = batch.staged; i < end; i++) {
         const photo = items[i];
+        const page = i - (i % queueWidth);
+        if (!pages.has(page)) pages.set(page, {});
+        const ready = readyKey(1, 0, photo.id);
+        pages.get(page)[queueField(i)] = ready;
         tx.create(ref.collection('items').doc(photo.id), {
           ...photo,
           slot: i,
           tier: 1,
           state: { ...initial, step: batch.initialStep },
-          ready: readyKey(1, 0, photo.id),
+          ready,
           votes: [],
           sequence: 0,
           leases: [],
@@ -194,6 +204,7 @@ async function release(ctx, id, preventRepeats) {
           latest: null,
         });
       }
+      for (const [slot, fields] of pages) tx.create(queueRef(ref, slot), fields);
       tx.update(ref, { staged: end, digest });
       return end;
     });

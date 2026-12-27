@@ -9,6 +9,9 @@ import {
   batchRef,
   scope,
   readyKey,
+  queueWidth,
+  queueRef,
+  queueField,
   timestamp,
   complete,
   manage,
@@ -43,6 +46,18 @@ function availability(item, leases, now) {
   const when = leases.length < capacity ? now : Math.min(...leases.map((l) => l.until));
   return readyKey(item.tier, when, item.id);
 }
+function setReady(tx, s, slot, ready) {
+  tx.update(queueRef(s.ref, slot), { [queueField(slot)]: ready });
+}
+
+function answered(s, person, slot, value) {
+  if (s.batch.preventRepeats) return person;
+  const bits = Buffer.from(person.answered || Buffer.alloc(Math.ceil(s.batch.size / 8)));
+  if (value) bits[slot >> 3] |= 1 << slot % 8;
+  else bits[slot >> 3] &= ~(1 << slot % 8);
+  return { ...person, answered: bits };
+}
+
 function assign(tx, ctx, s, item, session, previous = {}) {
   const now = ctx.clock();
   const until = now + lifetime;
@@ -56,7 +71,9 @@ function assign(tx, ctx, s, item, session, previous = {}) {
     served: false,
   };
   const leases = [...item.leases.filter((l) => l.until > now), lease];
-  tx.update(imageRef(s, item.id), { leases, ready: availability(item, leases, now) });
+  const ready = availability(item, leases, now);
+  setReady(tx, s, item.slot, ready);
+  tx.update(imageRef(s, item.id), { leases, ready });
   const seen = Buffer.from(previous.seen || Buffer.alloc(Math.ceil(s.batch.size / 8)));
   const bit = 1 << item.slot % 8;
   const index = item.slot >> 3;
@@ -113,35 +130,57 @@ async function next(ctx, input) {
       const item = (await tx.get(imageRef(s, session.current.photo))).data();
       if (leased(item, session.current, ctx.user.uid, ctx.clock())) return publicLease(session.current);
     }
-    const seen = previous.seen || [];
     if (s.batch.preventRepeats && previous.seenCount === s.batch.size) return { cursor: null };
-    const start = guardInput(input.cursor || '', /^(?:[1-4]\/\d{13}\/[a-f0-9]{64})?$/);
-    if (start) conflict(start.startsWith(s.tier + '/'));
-    // The index is only a hint. Read a projection outside the transaction's
-    // lock set, then recheck the single candidate against transactional state.
-    const available = s.ref
-      .collection('items')
-      .orderBy('ready')
-      .startAfter(start || s.tier + '/')
-      .endAt(readyKey(s.tier, ctx.clock(), '~'))
-      .limit(40);
-    const page = await available.select('slot', 'ready').get();
-    const choices = page.docs.filter((doc) => {
-      const slot = doc.get('slot');
-      return !s.batch.preventRepeats || !(seen[slot >> 3] & (1 << slot % 8));
-    });
-    while (choices.length) {
-      const doc = choices.splice(randomInt(choices.length), 1)[0];
-      const item = (await tx.get(doc.ref)).data();
-      if (
-        item.tier !== s.tier ||
-        item.ready !== doc.get('ready') ||
-        item.votes.some((v) => v.uid === ctx.user.uid)
-      )
-        continue;
-      return assign(tx, ctx, s, item, { ...session, suspended: null }, previous);
+    const skip = (s.batch.preventRepeats ? previous.seen : previous.answered) || [];
+    const excluded = (slot) => !!(skip[slot >> 3] & (1 << slot % 8));
+    const pages = [];
+    for (let base = 0; base < s.batch.size; base += queueWidth) {
+      const end = Math.min(s.batch.size, base + queueWidth);
+      for (let slot = base; slot < end; slot++) {
+        if (!excluded(slot)) {
+          pages.push(queueRef(s.ref, base));
+          break;
+        }
+      }
     }
-    return { cursor: page.size === 40 ? page.docs.at(-1).data().ready : null };
+    // Read small private directories outside the lock set. Start in different
+    // places for concurrent reviewers. Never return directory keys to a client.
+    const last = readyKey(s.tier, ctx.clock(), '~');
+    let width = 2;
+    while (pages.length) {
+      const group = [];
+      while (pages.length && group.length < width) group.push(pages.splice(randomInt(pages.length), 1)[0]);
+      const hints = await ctx.db.getAll(...group);
+      width = 8;
+      const choices = [];
+      for (const hint of hints) {
+        conflict(hint.exists);
+        const base = Number(hint.id) * queueWidth;
+        for (const [key, ready] of Object.entries(hint.data())) {
+          const slot = base + Number(key.slice(1));
+          if (ready?.startsWith(s.tier + '/') && ready <= last && !excluded(slot)) {
+            choices.push({ slot, ready });
+          }
+        }
+      }
+      // The photo is authoritative. A stale hint cannot grant a lease or
+      // override the tier, a previous vote, or the active reviewers' slots.
+      while (choices.length) {
+        const { slot, ready } = choices.splice(randomInt(choices.length), 1)[0];
+        const item = (await tx.get(imageRef(s, ready.split('/')[2]))).data();
+        if (
+          !item ||
+          item.slot !== slot ||
+          item.tier !== s.tier ||
+          item.ready !== ready ||
+          item.votes.some((v) => v.uid === ctx.user.uid) ||
+          item.leases.filter((lease) => lease.until > ctx.clock()).length >= (s.tier === 1 ? 2 : 1)
+        )
+          continue;
+        return assign(tx, ctx, s, item, { ...session, suspended: null }, previous);
+      }
+    }
+    return { cursor: null };
   });
 }
 
@@ -268,6 +307,9 @@ function record(tx, ctx, s, item, votes, event) {
       to: tier,
     });
   const leases = closed ? [] : item.leases.filter((l) => l.uid !== ctx.user.uid && l.until > ctx.clock());
+  const ready = tier ? availability({ ...item, tier }, leases, ctx.clock()) : null;
+  // Undo immediately reassigns the photo. assign() publishes the final hint.
+  if (event.kind !== 'undo') setReady(tx, s, item.slot, ready);
   tx.update(ref, {
     votes,
     state: after.state,
@@ -276,7 +318,7 @@ function record(tx, ctx, s, item, votes, event) {
     sequence,
     leases,
     epoch: item.epoch + Number(closed),
-    ready: tier ? availability({ ...item, tier }, leases, ctx.clock()) : null,
+    ready,
   });
   return after.state;
 }
@@ -341,7 +383,7 @@ async function decide(ctx, input) {
         s,
         { ...item, tier: s.tier, epoch: item.epoch + 1, leases: [] },
         { lastVote: null, suspended: session.current || null, replaces: input.vote },
-        person,
+        answered(s, person, item.slot, false),
       );
     } else {
       requireThat(
@@ -410,7 +452,10 @@ async function decide(ctx, input) {
         kind: 'vote',
         replaces: session.replaces || null,
       });
-      tx.set(participant(s, ctx), { ...person, [key]: { lastVote: id, lastPhoto: item.id, current } });
+      tx.set(participant(s, ctx), {
+        ...answered(s, person, item.slot, true),
+        [key]: { lastVote: id, lastPhoto: item.id, current },
+      });
       response = { vote: id, checkCompletion: !!state.final };
     }
     tx.create(op, { signature, response, at: timestamp() });
