@@ -248,10 +248,13 @@ export function review(call, adjudicate) {
     run(async () => {
       const token = assignment.token;
       const panel = get('review');
+      // Cap older task timings without changing the batch's pinned definition.
+      const flashMs = Math.min(task.presentation.flashMs, 300);
+      panel.style.setProperty('--flash-ms', flashMs + 'ms');
       panel.dataset.answer = choice.tone;
       feedback.replaceChildren(el('span', choice.label, 'confirmation'));
       try {
-        await commit('vote', { token, answer: choice.id }, task.presentation.flashMs);
+        await commit('vote', { token, answer: choice.id }, flashMs);
       } finally {
         delete panel.dataset.answer;
         feedback.replaceChildren(...hints);

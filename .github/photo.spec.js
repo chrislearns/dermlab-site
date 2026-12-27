@@ -244,6 +244,26 @@ test('instructions, independent answers, visible flashes, pause, last-photo undo
   await expect(page.locator('#review')).toBeEmpty();
 });
 
+test('the review flash and transition finish together at 300 ms for existing batches', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install();
+  const state = await visit(page);
+  await page.locator('#begin').click();
+  const yes = page.locator('#yes');
+  await expect(yes).toBeEnabled();
+  await page.clock.pauseAt(new Date(Date.now() + 3000));
+  await page.keyboard.press('y');
+  await expect(page.locator('#stage')).toHaveCSS('animation-duration', '0.3s');
+  await expect(page.locator('.confirmation')).toHaveCSS('animation-duration', '0.3s');
+  await page.clock.fastForward(299);
+  await expect(yes).toBeDisabled();
+  await page.keyboard.press('n');
+  await page.clock.fastForward(1);
+  await expect(yes).toBeEnabled();
+  await expect(page.locator('.confirmation')).toHaveCount(0);
+  expect(state.votes.map((vote) => vote.answer)).toEqual(['yes']);
+});
+
 test('batch release requires confirmation, controls work and admins can verify overturn references', async ({
   page,
 }) => {
