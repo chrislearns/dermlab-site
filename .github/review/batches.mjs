@@ -117,10 +117,11 @@ export async function scope(ctx, tx, admin = false) {
   const ref = task.current && batchRef(ctx, task.current);
   const batch = ref && (await tx.get(ref)).data();
   const version = batch?.version ?? task.activeVersion;
-  const definition = (await tx.get(versionRef(ctx.ref, version))).data();
-  const tiers = eligibleTiers(definition, batch || task, role);
   const receipt = ctx.ref.collection('acknowledgements').doc(ctx.user.uid);
-  const acknowledged = (await tx.get(receipt)).data();
+  const [pinned, ack] = await tx.getAll(versionRef(ctx.ref, version), receipt);
+  const definition = pinned.data();
+  const tiers = eligibleTiers(definition, batch || task, role);
+  const acknowledged = ack.data();
   return {
     task,
     batch,

@@ -8,7 +8,7 @@ import {
   getFirestore,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import { review } from './review.mjs?v=3';
+import { review } from './review.mjs?v=4';
 import { management } from './admin.mjs?v=3';
 import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=1';
 
@@ -78,7 +78,7 @@ function start() {
         method: 'POST',
         credentials: 'omit',
         cache: 'no-store',
-        priority: action === 'preview' || action === 'prefetch' ? 'low' : 'auto',
+        priority: action === 'vote' ? 'high' : action === 'preview' || action === 'prefetch' ? 'low' : 'auto',
         redirect: 'error',
         signal: AbortSignal.any([
           controller.signal,

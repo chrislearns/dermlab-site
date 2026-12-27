@@ -19,7 +19,7 @@ export function review(call, adjudicate) {
   const hints = Array.from(feedback.children);
   const undoButtons = [get('undo'), get('undoFinal')];
   const dialogOpen = () => !!document.querySelector('dialog[open]');
-  let task, options, assignment, objectURL, stagedURL, expiry, drag, retry;
+  let task, options, assignment, objectURL, stagedURL, expiry, loading, drag, retry;
   let busy = false;
   let paused = false;
   let lastClick = -Infinity;
@@ -35,14 +35,18 @@ export function review(call, adjudicate) {
     get('resume').disabled = busy;
     get('begin').disabled = get('reset').disabled = get('help').disabled = busy;
   }
-  function clear() {
-    clearTimeout(expiry);
+  function hidePhoto() {
     photo.hidden = true;
     photo.removeAttribute('src');
-    if (stagedURL) URL.revokeObjectURL(stagedURL);
-    stagedURL = null;
     if (objectURL) URL.revokeObjectURL(objectURL);
     objectURL = null;
+  }
+  function clear() {
+    clearTimeout(expiry);
+    clearTimeout(loading);
+    hidePhoto();
+    if (stagedURL) URL.revokeObjectURL(stagedURL);
+    stagedURL = null;
     assignment = null;
     drag = null;
     delete stage.dataset.drag;
@@ -161,7 +165,7 @@ export function review(call, adjudicate) {
     screen('workspace');
     if (document.hidden || lease.until <= Date.now()) return pause();
     get('position').textContent = 'Batch ' + task.batch.toUpperCase() + (adjudicate ? ' · Adjudication' : '');
-    get('photoMessage').hidden = !!objectURL;
+    if (!assignment) get('photoMessage').hidden = false;
     totals();
     const cached = enabled() && (await buffer.take(lease, undoVote, assignment));
     if (paused) return;
@@ -174,8 +178,7 @@ export function review(call, adjudicate) {
     await Promise.all([image.decode(), feedbackDone]);
     if (paused || !photo.isConnected) return;
     if (lease.until <= Date.now() || document.hidden) return pause();
-    // Keep the old photo in place through feedback and decoding. Swap only
-    // once the next authorized image is ready to paint.
+    // The previous photo may already be gone if the server or decoder was slow.
     const url = stagedURL;
     stagedURL = null;
     clear();
@@ -188,7 +191,7 @@ export function review(call, adjudicate) {
     expiry = setTimeout(pause, lease.until - Date.now());
   }
   async function next(result, feedbackDone) {
-    if (!objectURL) progress.textContent = 'Checking your queue…';
+    if (!assignment) progress.textContent = 'Checking your queue…';
     let cursor;
     do {
       if (paused) return;
@@ -221,10 +224,9 @@ export function review(call, adjudicate) {
     if (!task.acknowledged) return onboarding();
     return next();
   }
-  async function commit(action, fields, delay = 0) {
+  async function commit(action, fields, feedbackDone) {
     const requestId = crypto.randomUUID();
     const send = async () => {
-      const feedbackDone = wait(delay);
       const extra = action === 'vote' ? ready() : {};
       const result = await request(action, { ...fields, ...extra, requestId });
       retry = null;
@@ -253,11 +255,25 @@ export function review(call, adjudicate) {
       panel.style.setProperty('--flash-ms', flashMs + 'ms');
       panel.dataset.answer = choice.tone;
       feedback.replaceChildren(el('span', choice.label, 'confirmation'));
-      try {
-        await commit('vote', { token, answer: choice.id }, flashMs);
-      } finally {
+      const endFeedback = () => {
         delete panel.dataset.answer;
         feedback.replaceChildren(...hints);
+      };
+      const outgoing = objectURL;
+      const feedbackDone = wait(flashMs).then(() => {
+        if (paused || objectURL !== outgoing) return;
+        // Retire only the displayed image. The assignment is still needed for
+        // the vote receipt, and the next image may already be decoding.
+        endFeedback();
+        hidePhoto();
+        loading = setTimeout(() => {
+          get('photoMessage').hidden = false;
+        }, 150);
+      });
+      try {
+        await commit('vote', { token, answer: choice.id }, feedbackDone);
+      } finally {
+        if (panel.hasAttribute('data-answer')) endFeedback();
       }
     });
   }
