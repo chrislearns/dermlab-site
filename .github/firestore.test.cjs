@@ -459,3 +459,14 @@ test('legacy pending attempts require a signed profile, an exact archive and a f
   await accept(2);
   assert.deepEqual((await getDoc(ref(db, who.uid))).data().agreement, signed);
 });
+
+test('task assignments, decisions, counters and archives are server-only, including for client admins', async () => {
+  for (const db of [env.unauthenticatedContext().firestore(), user('legacy'), user('admin')]) {
+    for (const path of ['', '/versions/1', '/votes/test', '/batches/00/items/photo',
+      '/batches/00/participants/legacy', '/totals/legacy', '/exclusions/photo']) {
+      const target = doc(db, 'projects/derm1m-review/tasks/relevance' + path);
+      await assertFails(getDoc(target));
+      await assertFails(setDoc(target, { status: 'open' }));
+    }
+  }
+});

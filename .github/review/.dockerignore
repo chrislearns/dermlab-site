@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!server.mjs
+!batches.mjs
+!review.mjs
+!policy.mjs
+!reports.mjs
+!images.mjs
+!manifest.json

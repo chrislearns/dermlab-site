@@ -1,0 +1,133 @@
+import { isDeepStrictEqual } from 'node:util';
+import { FieldPath } from 'firebase-admin/firestore';
+import { authorize, batchRef, guardInput, requireThat, versionRef } from './batches.mjs';
+import { replay } from './policy.mjs';
+
+const checkAdmin = (ctx) => ctx.db.runTransaction((tx) => authorize(ctx, tx, true));
+const identifier = (value) => guardInput(value, /^[a-f0-9]{64}$/);
+const reviewer = (value) => guardInput(value, /^[^/]{1,128}$/);
+const dated = (doc) => ({
+  ...doc.data(),
+  at: doc.data().at.toMillis(),
+  undoneAt: doc.data().undoneAt?.toMillis() || null,
+});
+
+export async function report(ctx, input) {
+  await checkAdmin(ctx);
+  const { uid, batch, outcome, from, to, cursor } = input;
+  const votes = ctx.ref.collection('votes');
+  let query = votes;
+  if (uid) query = query.where('uid', '==', reviewer(uid));
+  if (batch) query = query.where('batch', '==', batchRef(ctx, batch).id);
+  if (outcome === 'reversed') query = query.where('active', '==', false);
+  else {
+    query = query.where('active', '==', true);
+    if (outcome === 'sameTier' || outcome === 'higherTier') query = query.where(outcome, '==', true);
+    else if (outcome)
+      query = query.where(
+        'outcome',
+        '==',
+        guardInput(outcome, /^(pending|overturned|credit-only|agreed|unsure|excluded)$/),
+      );
+  }
+  // Firestore merges equality indexes. Bound every page, including sparse time windows.
+  query = query.orderBy(FieldPath.documentId());
+  if (cursor) query = query.startAfter(identifier(cursor));
+  const page = await query.limit(50).get();
+  const rows = page.docs.map(dated).filter((v) => (!from || v.at >= from) && (!to || v.at < to));
+  // An administrator can also be the final adjudicator. Never disclose an
+  // undecided photo's earlier answers, even via a previously reversed entry.
+  const pending = rows.filter((row) => !row.final || !row.active);
+  if (pending.length) {
+    const refs = pending.map((row) => batchRef(ctx, row.batch).collection('items').doc(row.photo));
+    const states = await ctx.db.getAll(...refs, { fieldMask: ['tier'] });
+    for (const [i, doc] of states.entries()) {
+      if (doc.data()?.tier === 0) continue;
+      const row = pending[i];
+      row.hidden = true;
+      delete row.answer;
+      delete row.overturns;
+      delete row.final;
+      delete row.photo;
+      delete row.reason;
+      delete row.decisionActions;
+    }
+  }
+  const names = new Map();
+  const users = [...new Set(rows.map((r) => r.uid))];
+  if (users.length) {
+    const people = await ctx.db.getAll(...users.map((id) => ctx.db.collection('profiles').doc(id)), {
+      fieldMask: ['firstName', 'lastName'],
+    });
+    for (const p of people) if (p.exists) names.set(p.id, p.data().firstName + ' ' + p.data().lastName);
+  }
+  const totals = uid && (await ctx.ref.collection('totals').doc(uid).get()).data();
+  return {
+    rows: rows.map((r) => ({ ...r, name: names.get(r.uid) || r.uid })),
+    totals: totals || {},
+    cursor: page.size === 50 ? page.docs.at(-1).id : null,
+  };
+}
+
+export async function reconcile(ctx, input) {
+  await checkAdmin(ctx);
+  const uid = reviewer(input.uid);
+  const totals = ctx.ref.collection('totals').doc(uid);
+  const votes = ctx.ref.collection('votes').where('uid', '==', uid).where('active', '==', true);
+  const queries = {
+    count: votes,
+    creditOnly: votes.where('outcome', '==', 'credit-only'),
+    overturned: votes.where('outcome', '==', 'overturned'),
+  };
+  for (const answer of ['yes', 'no', 'unsure', 'exclude'])
+    queries[answer] = votes.where('answer', '==', answer);
+  for (const key of ['sameTier', 'higherTier']) queries[key] = votes.where(key, '==', true);
+  const before = await totals.get();
+  const counts = await Promise.all(
+    Object.entries(queries).map(async ([key, q]) => [key, (await q.count().get()).data().count]),
+  );
+  const after = await totals.get();
+  requireThat(
+    before.updateTime?.toMillis() === after.updateTime?.toMillis(),
+    409,
+    'New activity. Recheck totals.',
+  );
+  const stored = after.data() || {};
+  return {
+    counts: Object.fromEntries(counts),
+    matches: counts.every(([key, value]) => (stored[key] || 0) === value),
+  };
+}
+
+export async function history(ctx, input) {
+  await checkAdmin(ctx);
+  const vote = (await ctx.ref.collection('votes').doc(identifier(input.vote)).get()).data();
+  requireThat(vote, 404, 'Unknown contribution');
+  const ref = batchRef(ctx, vote.batch);
+  const photo = ref.collection('items').doc(vote.photo);
+  const batch = (await ref.get()).data();
+  const definition = (await versionRef(ctx.ref, batch.version).get()).data();
+  const snapshot = await photo.get();
+  const item = snapshot.data();
+  requireThat(item.tier === 0, 409, 'Decision history opens after resolution');
+  const path = replay(item.id, item.votes, batch, definition);
+  const results = path.results.find((r) => r.id === vote.id);
+  const creditOnly = vote.counted === false;
+  const verified =
+    isDeepStrictEqual(path.state, item.state) &&
+    (creditOnly
+      ? !results && (await photo.collection('actions').doc(vote.closedBy).get()).exists
+      : vote.active
+        ? !!results && Object.entries(results).every(([k, v]) => isDeepStrictEqual(v, vote[k]))
+        : !!vote.reversedBy && !results);
+  const cursor = Number(input.cursor || 0);
+  requireThat(Number.isSafeInteger(cursor) && cursor >= 0, 400, 'Invalid cursor');
+  const actions = await photo.collection('actions').orderBy('sequence').startAfter(cursor).limit(50).get();
+  return {
+    actions: actions.docs.map(dated),
+    chain: path.chain,
+    verified,
+    version: batch.version,
+    cursor: actions.size === 50 ? actions.docs.at(-1).data().sequence : null,
+  };
+}

@@ -1,0 +1,284 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { provision } from './batches.mjs';
+import { createService } from './review.mjs';
+import { hash, task } from './policy.mjs';
+
+assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):\d+$/);
+const app = initializeApp({ projectId: 'demo-dermlab' });
+const db = getFirestore(app);
+after(() => deleteApp(app));
+
+const rejects = (promise, status = 403) => assert.rejects(promise, (e) => e.status === status);
+async function fixture(samplePercent = [0, 0], size = 1) {
+  const project = randomUUID();
+  const projects = { [project]: [{ ...task, samplePercent }] };
+  const root = db.collection('projects').doc(project);
+  const ref = root.collection('tasks').doc('relevance');
+  let now = Date.now();
+  const store = {
+    counts: { '00': size, '01': 1 },
+    inventory: async (_, id) =>
+      Array.from({ length: id === '00' ? size : 1 }, (_, i) => ({
+        id: hash(id + '-' + i),
+        generation: '1',
+        key: 'fixture.jpg',
+      })),
+    preview: async () => Buffer.from('fixture'),
+  };
+  const run = createService({ db, projects, store, clock: () => now });
+  const uid = (name) => project + '-' + name;
+  const application = (name) => root.collection('applications').doc(uid(name));
+  const profile = (name) => db.collection('profiles').doc(uid(name));
+  const call = (name, action, data = {}, override = {}) =>
+    run(
+      { uid: uid(name), email: 'fixture@example.org', email_verified: true, ...override },
+      { project, task: 'relevance', action, admin: name === 'admin', ...data },
+    );
+  const admin = (action, data = {}) => call('admin', action, data);
+  await root.set({ status: 'active', eligibleUserTypes: ['medical', 'resident', 'attending'] });
+  await provision(db, projects);
+  await db.collection('projectAdmins').doc(uid('admin')).set({ createdAt: new Date() });
+  for (const name of ['a', 'b', 'c', 'd', 'e', 'resident', 'attending', 'admin']) {
+    await profile(name).set({
+      firstName: 'Test',
+      lastName: name,
+      agreement: { version: 1, acceptedAt: new Date() },
+    });
+    if (name !== 'admin')
+      await application(name).set({
+        status: 'accepted',
+        decidedAt: new Date(),
+        qualification: { type: name.length === 1 ? 'medical' : name },
+      });
+  }
+  const release = (batch = '00', preventRepeats = true) =>
+    admin('release', { batch, confirm: batch, preventRepeats });
+  const submit = (name, action, fields) => call(name, action, { batch: '00', version: 1, ...fields });
+  const ack = (name) => submit(name, 'acknowledge', { revision: 1 });
+  const lease = async (name) => {
+    await ack(name);
+    const result = await submit(name, 'next');
+    if (result.token) assert.equal((await submit(name, 'image', result)).toString(), 'fixture');
+    return result;
+  };
+  const vote = async (name, answer, assignment, requestId = randomUUID()) => {
+    const { token } = assignment || (await lease(name));
+    assert.ok(token, 'Expected assignment for ' + name);
+    return submit(name, 'vote', { answer, token, requestId });
+  };
+  const undo = (name, vote, requestId = randomUUID()) => submit(name, 'undo', { vote, requestId });
+  return {
+    call,
+    admin,
+    submit,
+    ack,
+    lease,
+    vote,
+    undo,
+    release,
+    application,
+    profile,
+    uid,
+    projects,
+    ref,
+    project,
+    advance: (ms) => {
+      now += ms;
+    },
+    store,
+  };
+}
+
+test('private pre-release, immutable definitions, batch pinning, permissions and stale leases', async () => {
+  const f = await fixture();
+  assert.equal((await f.call('a', 'info')).status, 'unreleased');
+  await rejects(f.call('a', 'dashboard'));
+  await rejects(f.call('a', 'report'));
+  await rejects(f.call('a', 'info', { admin: true }));
+  await rejects(f.call('a', 'info', {}, { email_verified: false }));
+  await rejects(f.call('stranger', 'info'));
+  await rejects(f.admin('release', { batch: '00' }), 400);
+  await rejects(f.call('a', 'release', { batch: '00', confirm: '00', preventRepeats: true }));
+  await f.release();
+  await rejects(f.release('01'), 409);
+  await rejects(f.submit('a', 'next'), 409);
+  await f.ack('a');
+  assert.equal((await f.call('a', 'info')).acknowledged, true);
+  const lease = await f.submit('a', 'next');
+  assert.equal((await f.submit('a', 'next')).token, lease.token);
+  await rejects(f.vote('a', 'yes', lease), 409);
+  await rejects(f.submit('b', 'image', lease), 409);
+  await f.application('a').update({ status: 'revoked' });
+  await rejects(f.submit('a', 'image', lease));
+  await f.application('a').update({ status: 'accepted' });
+  await f.profile('a').update({ qualification: { type: 'attending' } });
+  assert.equal((await f.call('a', 'info')).tier, 1);
+  await f.admin('pause', { batch: '00' });
+  await rejects(f.submit('a', 'image', lease), 409);
+  await f.admin('resume', { batch: '00' });
+  assert.ok(await f.submit('a', 'image', lease));
+  await f.profile('a').update({ 'agreement.version': 2 });
+  await rejects(f.vote('a', 'yes', lease));
+  await f.profile('a').update({ 'agreement.version': 1 });
+  f.advance(901000);
+  await rejects(f.vote('a', 'yes', lease), 409);
+  assert.equal((await f.lease('a')).token, undefined);
+  const definitions = f.projects[f.project];
+  await assert.rejects(
+    provision(db, { [f.project]: [{ ...definitions[0], name: 'changed' }] }),
+    /new task version/,
+  );
+  f.projects[f.project] = [
+    { ...definitions[0], version: 2 },
+    { ...task, id: 'second' },
+  ];
+  await provision(db, f.projects);
+  assert.equal((await f.call('a', 'info')).version, 1);
+  assert.equal((await f.call('a', 'info', { task: 'second' })).acknowledged, false);
+  assert.equal((await f.admin('dashboard')).activeVersion, 2);
+});
+
+test('two simultaneous votes after the first Yes give two credits, one decision, no second vote on retry', async () => {
+  const f = await fixture();
+  await f.release();
+  const first = await f.vote('a', 'yes');
+  const [b, c] = await Promise.all([f.lease('b'), f.lease('c')]);
+  const rid = randomUUID();
+  const results = await Promise.all([f.vote('b', 'yes', b, rid), f.vote('c', 'yes', c)]);
+  assert.equal(results.filter((v) => !!v.vote).length, 1);
+  assert.deepEqual(await f.vote('b', 'yes', b, rid), results[0]);
+  await rejects(f.vote('b', 'no', b, rid), 409);
+  await rejects(f.vote('b', 'yes', b), 409);
+  await rejects(f.undo('a', first.vote), 409);
+  const rows = (await f.admin('report')).rows;
+  assert.equal(rows.length, 3);
+  assert.equal(rows.filter((v) => v.counted).length, 2);
+  const late = rows.find((v) => !v.counted);
+  assert.equal(late.outcome, 'credit-only');
+  assert.ok((await f.admin('history', { vote: late.id })).verified);
+  const totals = await f.admin('reconcile', { uid: late.uid });
+  assert.equal(totals.counts.creditOnly, 1);
+  assert.ok(totals.matches);
+  assert.equal((await f.admin('dashboard')).batches[0].status, 'complete');
+  const winner = results[0].vote ? 'b' : 'c';
+  const final = results.find((r) => r.vote).vote;
+  const op = randomUUID();
+  const correction = await f.undo(winner, final, op);
+  assert.deepEqual(await f.undo(winner, final, op), correction);
+  await f.submit(winner, 'image', correction);
+  await f.vote(winner, 'no', correction);
+  assert.equal((await f.call(winner, 'info')).totals.count, 1);
+  assert.equal((await f.admin('report', { outcome: 'reversed' })).rows[0].reversedBy.length, 64);
+});
+
+test('escalation credits a late student and permanently locks earlier votes after higher-tier review', async () => {
+  const f = await fixture([100, 100]);
+  await f.release();
+  await f.vote('a', 'unsure');
+  const late = await f.lease('c');
+  const second = await f.vote('b', 'unsure');
+  const res = await f.vote('resident', 'yes');
+  await rejects(f.undo('b', second.vote), 409);
+  assert.equal((await f.vote('c', 'no', late)).vote, null);
+  assert.equal((await f.call('c', 'info')).totals.creditOnly, 1);
+  await f.undo('resident', res.vote);
+  await rejects(f.undo('b', second.vote), 409);
+});
+
+test('same-tier overturns link all four actions and undo reverses totals and exclusions', async () => {
+  const f = await fixture();
+  await f.release();
+  const first = await f.vote('a', 'yes');
+  assert.equal((await f.lease('a')).token, undefined);
+  await f.vote('b', 'no');
+  await f.vote('c', 'no');
+  const last = await f.vote('d', 'no');
+  const [row] = (await f.admin('report', { uid: f.uid('a'), outcome: 'sameTier', batch: '00', from: 1 }))
+    .rows;
+  const history = await f.admin('history', { vote: row.id });
+  assert.ok(history.verified);
+  assert.deepEqual(
+    row.overturns[0].actionIds,
+    history.actions.map((v) => v.id),
+  );
+  assert.equal(row.overturns[0].by, last.vote);
+  assert.equal((await f.admin('reconcile', { uid: f.uid('a') })).counts.sameTier, 1);
+  const exclusion = f.ref.collection('exclusions').doc(row.photo);
+  assert.equal((await exclusion.get()).data().active, true);
+  await rejects(f.undo('a', first.vote), 409);
+  await f.undo('d', last.vote);
+  assert.equal((await exclusion.get()).data().active, false);
+  assert.equal((await f.call('a', 'info')).totals.overturned, 0);
+  assert.ok((await f.admin('reconcile', { uid: f.uid('d') })).matches);
+});
+
+test('a sampled decision locks when a resident responds, even if it remains unsettled', async () => {
+  const f = await fixture([100, 100]);
+  await f.release();
+  await f.vote('a', 'yes');
+  const b = await f.vote('b', 'yes');
+  await f.vote('resident', 'no');
+  await rejects(f.undo('b', b.vote), 409);
+  await f.vote('attending', 'unsure');
+  assert.deepEqual((await f.admin('dashboard')).queues, [0, 0, 0, 0, 1]);
+  await f.vote('admin', 'no');
+  assert.equal((await f.admin('report', { outcome: 'higherTier' })).rows.length, 2);
+  const audit = await f.admin('history', { vote: b.vote });
+  assert.equal(audit.actions.length, 5);
+  assert.ok(audit.verified);
+  assert.equal((await f.admin('report', { to: 2 })).rows.length, 0);
+  assert.equal((await f.admin('dashboard')).batches[0].status, 'complete');
+  await f.release('01');
+});
+
+test('turning off repeat prevention allows expired assignments but never duplicate voting', async () => {
+  const f = await fixture();
+  await f.admin('configure', { preventRepeats: false });
+  await f.release('00', false);
+  const old = await f.lease('a');
+  f.advance(901000);
+  const current = await f.lease('a');
+  assert.notEqual(old.token, current.token);
+  await f.vote('a', 'yes', current);
+  assert.equal((await f.lease('a')).token, undefined);
+});
+
+test('concurrent requests from two devices share one lease, and undo restores the following photo', async () => {
+  const f = await fixture([0, 0], 2);
+  await f.release();
+  await f.ack('a');
+  const [one, two] = await Promise.all([f.submit('a', 'next'), f.submit('a', 'next')]);
+  assert.equal(one.token, two.token);
+  await f.submit('a', 'image', one);
+  const v = await f.vote('a', 'no', one);
+  const another = await f.lease('a');
+  const corrected = await f.undo('a', v.vote);
+  await rejects(f.submit('a', 'image', another), 409);
+  await f.submit('a', 'image', corrected);
+  await f.vote('a', 'yes', corrected);
+  assert.equal((await f.lease('a')).token, another.token);
+});
+
+test('a full-size staged batch resumes after an interrupted inventory, requires confirmation and pages bounded queries', async () => {
+  const f = await fixture([0, 0], 1626);
+  const inventory = f.store.inventory;
+  f.store.inventory = async () => {
+    throw Error('Transient error');
+  };
+  await assert.rejects(f.release(), /Transient/);
+  assert.equal((await f.admin('dashboard')).batches[0].status, 'staging');
+  assert.equal((await f.call('a', 'info')).status, 'unreleased');
+  f.store.inventory = inventory;
+  const dashboard = await f.release();
+  assert.equal(dashboard.queues[1], 1626);
+  assert.equal((await f.release()).queues[1], 1626);
+  const leases = await Promise.all(['a', 'b', 'c', 'd', 'e'].map((name) => f.lease(name)));
+  assert.equal(new Set(leases.map((l) => l.token)).size, 5);
+  const people = await f.ref.collection('batches').doc('00').collection('participants').get();
+  assert.equal(people.size, 5);
+  assert.ok(people.docs.every((d) => d.data().seen.length === 204));
+});

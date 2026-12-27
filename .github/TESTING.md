@@ -26,3 +26,18 @@ The same emulator suite covers [project intake, review and membership](PROJECTS.
 The dedicated Firestore release job uses keyless authentication on main after both checks pass.
 It reads the active rules back and compares them to the merged file. Only the separate
 Firebase Hosting job stays behind the hosting flag.
+
+## Private review service
+
+Install the emulator as above, then run from the repository root.
+
+```sh
+npm ci --prefix .github/review --ignore-scripts
+npx firebase emulators:exec --only firestore --project demo-dermlab "node --test .github/review/*.test.mjs"
+```
+
+The tests use isolated fixtures. Review service tests, Firestore rules and Website tests gate the keyless main release. The reviewed container starts with a version check. Publish definition changes under a new version. Batches pin the original definition, random seed, object generations and repeat setting.
+
+An unreleased batch has no assignments. Release requires an explicit confirmed ID in the admin view. An interrupted release resumes against the same inventory. Pausing blocks image retrieval and voting. A 15-minute lease belongs to one reviewer. Expiry counts as seen when repeat prevention is enabled. Undo intentionally reopens only the latest answer while its action is still the last change to that photo. Another served assignment arriving after its tier closed earns one credit, outside the decision path.
+
+Audit the private source join locally with `python3 .github/review/audit_pairs.py /path/to/derm1m`. A final No activates a reversible exclusion keyed by the revision and photo digest. Match every filename through the pinned private index before applying exclusions. Never commit the source files or individual labels.
