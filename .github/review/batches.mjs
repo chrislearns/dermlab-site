@@ -92,14 +92,32 @@ export async function authorize(ctx, tx, admin = false) {
     );
   return { task: current.data(), role };
 }
+// Optional coverage only extends a clinical role to earlier rounds.
+// Adjudication always requires a separate admin grant.
+const coverage = ['resident/1', 'attending/1', 'attending/2'];
+function checkedCoverage(value) {
+  requireThat(Array.isArray(value) && value.length <= coverage.length, 400, 'Invalid tier settings');
+  const selected = coverage.filter((key) => value.includes(key));
+  requireThat(selected.length === value.length, 400, 'Invalid tier settings');
+  return selected;
+}
+export function eligibleTiers(definition, settings, role) {
+  const primary = definition.tiers.indexOf(role) + 1;
+  requireThat(primary > 0);
+  if (role === 'admin') return [primary];
+  const tiers = [primary];
+  for (let tier = primary - 1; tier > 0; tier--)
+    if (settings.extraTiers?.includes(role + '/' + tier)) tiers.push(tier);
+  return tiers;
+}
+
 export async function scope(ctx, tx, admin = false) {
   const { task, role } = await authorize(ctx, tx, admin);
   const ref = task.current && batchRef(ctx, task.current);
   const batch = ref && (await tx.get(ref)).data();
   const version = batch?.version ?? task.activeVersion;
   const definition = (await tx.get(versionRef(ctx.ref, version))).data();
-  const tier = definition.tiers.indexOf(role) + 1;
-  requireThat(tier > 0);
+  const tiers = eligibleTiers(definition, batch || task, role);
   const receipt = ctx.ref.collection('acknowledgements').doc(ctx.user.uid);
   const acknowledged = (await tx.get(receipt)).data();
   return {
@@ -107,7 +125,8 @@ export async function scope(ctx, tx, admin = false) {
     batch,
     ref,
     definition,
-    tier,
+    role,
+    tiers,
     receipt,
     acknowledged:
       acknowledged?.version === version && acknowledged.revision === definition.onboarding.revision,
@@ -134,7 +153,7 @@ const log = (ctx, tx, action, fields = {}) =>
     ...fields,
   });
 
-async function release(ctx, id, preventRepeats) {
+async function release(ctx, id, preventRepeats, extraTiers) {
   const ref = batchRef(ctx, id);
   const size = ctx.store.counts[id];
   const start = await ctx.db.runTransaction(async (tx) => {
@@ -144,6 +163,7 @@ async function release(ctx, id, preventRepeats) {
     if (task.current === id && previous?.status === 'open') return previous;
     conflict(!current || current.status === 'complete');
     conflict(!task.staging || task.staging === id);
+    conflict(isDeepStrictEqual(extraTiers, (previous || task).extraTiers || []));
     if (previous) {
       conflict(previous.status === 'staging' && previous.preventRepeats === preventRepeats);
       return previous;
@@ -160,12 +180,13 @@ async function release(ctx, id, preventRepeats) {
       initialStep: definition.first.initial,
       samplePercent: definition.samplePercent,
       preventRepeats,
+      extraTiers,
       staged: 0,
       requestedBy: ctx.user.uid,
     };
     tx.create(ref, batch);
     tx.update(ctx.ref, { staging: id });
-    log(ctx, tx, 'stage', { batch: id, version: definition.version, preventRepeats });
+    log(ctx, tx, 'stage', { batch: id, version: definition.version, preventRepeats, extraTiers });
     return batch;
   });
   if (start.status === 'open') return;
@@ -226,14 +247,24 @@ export async function manage(ctx, input) {
   const { action, batch, preventRepeats } = input;
   if (action === 'release') {
     requireThat(input.confirm === batch && typeof preventRepeats === 'boolean', 400, 'Confirm the batch');
-    await release(ctx, batch, preventRepeats);
+    await release(ctx, batch, preventRepeats, checkedCoverage(input.extraTiers ?? []));
   } else {
     await ctx.db.runTransaction(async (tx) => {
       const { task } = await authorize(ctx, tx, true);
       if (action === 'configure') {
-        conflict(!task.staging && typeof preventRepeats === 'boolean');
-        tx.update(ctx.ref, { preventRepeats });
-        log(ctx, tx, action, { preventRepeats });
+        conflict(!task.staging);
+        const changes = {};
+        if (input.extraTiers !== undefined) {
+          changes.extraTiers = checkedCoverage(input.extraTiers);
+          conflict(isDeepStrictEqual(input.previousTiers, task.extraTiers || []));
+        }
+        if (preventRepeats !== undefined) {
+          requireThat(typeof preventRepeats === 'boolean', 400, 'Invalid repeat setting');
+          changes.preventRepeats = preventRepeats;
+        }
+        requireThat(Object.keys(changes).length > 0, 400, 'No settings supplied');
+        tx.update(ctx.ref, changes);
+        log(ctx, tx, action, changes);
         return;
       }
       const ref = batchRef(ctx, batch);
@@ -261,11 +292,11 @@ export async function dashboard(ctx) {
   }
   const docs = await ctx.ref
     .collection('batches')
-    .select('status', 'version', 'size', 'staged', 'preventRepeats')
+    .select('status', 'version', 'size', 'staged', 'preventRepeats', 'extraTiers')
     .get();
   const states = new Map(docs.docs.map((s) => [s.id, s.data()]));
   const batches = Object.entries(ctx.store.counts)
     .sort()
     .map(([id, size]) => ({ id, size, status: 'unreleased', ...states.get(id) }));
-  return { batches, queues, tasks: ctx.tasks, ...task };
+  return { batches, queues, tasks: ctx.tasks, extraTiers: [], ...task };
 }

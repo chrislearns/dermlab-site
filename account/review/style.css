@@ -243,3 +243,23 @@ input:focus,select:focus{outline:2px solid var(--accent)}
   #filters .pill{width:100%}
 }
 #taskChoice{width:auto;max-width:100%;min-height:36px}
+
+#gate{display:grid;min-height:calc(100svh - 80px);place-items:center;padding:22px}
+#gate .card{width:min(100%,500px)}
+#continue{margin-top:24px;display:flex;align-items:center;justify-content:center;text-decoration:none}
+.admin-head .row,.tier-save{gap:12px;flex-wrap:wrap}
+#linkFallback{margin-bottom:20px}
+#tierPanel{border-block:1px solid var(--line);margin:24px 0 0;padding:18px 0}
+#tierPanel summary{cursor:pointer;font-size:18px;font-weight:550}
+#tierPanel summary span{font-size:13px;font-weight:450;margin-left:10px;color:var(--dim)}
+#tierPanel p,#tierPanel small,#activeTiers,#tierStatus{font-size:14px;color:var(--dim);line-height:1.55}
+#tierPanel>p{margin-top:14px}
+.tier-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:14px;margin:18px 0}
+.tier-grid fieldset{min-width:0;border:1px solid var(--line);background:#171615;border-radius:16px;padding:12px 18px 16px}
+.tier-grid legend{font-weight:580;color:var(--peach);padding:0 6px}
+#tierPanel fieldset p{color:var(--ink);margin-bottom:7px}
+.tier-grid label{min-height:40px}
+.tier-grid input{height:22px;min-height:22px}
+.tier-save{display:flex;align-items:center}
+#activeTiers,#releaseDetails{white-space:pre-line}
+#activeTiers{border-top:1px solid var(--line);padding-top:14px;width:100%}

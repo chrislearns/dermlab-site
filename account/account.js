@@ -1,8 +1,9 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
+import { reviewTarget, reviewPath } from './review-link.mjs?v=1';
 import { projects } from './projects.mjs?v=12';
-import { discovery } from './discovery.mjs?v=12';
-import { overview } from './overview.mjs?v=12';
+import { discovery } from './discovery.mjs?v=13';
+import { overview } from './overview.mjs?v=13';
 import { applicationReview } from './reviews.mjs?v=12';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
@@ -43,6 +44,8 @@ async function initialize() {
       }, lostAccess));
   });
   let returnProject = '';
+  const returnReview = new URLSearchParams(location.search).get('review') === '1'
+    ? reviewTarget(location.search) : null;
   let stopRole;
   let isAdmin = false;
   let canApproveOwnApplications = false;
@@ -152,7 +155,7 @@ async function initialize() {
     get('change').hidden = !editing;
     get('back').hidden = !editing;
     save.textContent = editing ? 'Save changes' : updating ? 'Save profile' : previousReceipt ? 'Accept and continue' : 'Create account';
-    get('intro').textContent = screen === 'signin' ? 'Sign in to DermLab to pick up where you left off.' :
+    get('intro').textContent = screen === 'signin' ? (returnReview ? 'Sign in to continue to Derm1M Review.' : 'Sign in to DermLab to pick up where you left off.') :
       signup ? 'Use Google to create your DermLab account.' :
       enrolling && previousReceipt ? 'Version ' + agreementVersion + ' requires you to follow the rules for every dataset you access. Check your profile and accept the updated agreement to continue.' :
       enrolling && updating ? 'Complete the missing details and save your profile to continue.' :
@@ -301,6 +304,7 @@ async function initialize() {
         picker.load(stored.qualification);
         for (const field of fields) get(field).value = stored[field] || '';
       }
+      if (savedProfile && returnReview) return location.replace(reviewPath(returnReview));
       watchRole(user, active);
       get('email').value = user.email;
       loading = false;
@@ -352,6 +356,7 @@ async function initialize() {
       updating = false;
       previousReceipt = null;
       receipt = stored.agreement;
+      if (returnReview) return location.replace(reviewPath(returnReview));
       navigate(returnProject);
       returnProject = '';
       message.textContent = 'Profile saved.';

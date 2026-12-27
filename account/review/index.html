@@ -9,10 +9,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://dermlab-223b5.firebaseapp.com; style-src 'self'; img-src 'self' blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Derm1M Review · DermLab</title>
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="style.css?v=1">
+<link rel="stylesheet" href="style.css?v=2">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="main.mjs?v=1"></script>
+<script type="module" src="main.mjs?v=2"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -25,6 +25,14 @@
 
 </defs></svg>
 <div id="viewport">
+<section id="gate" aria-labelledby="gateTitle" hidden>
+  <article class="card">
+    <div class="counter">Derm1M Review</div>
+    <h2 id="gateTitle">Sign in to review</h2>
+    <p id="gateNote"></p>
+    <a class="action" id="continue" href="/account/#signin">Sign in to DermLab</a>
+  </article>
+</section>
 <main id="review" class="review">
 <header>
  <div class="brand"><a class="logo" href="/account/#project/derm1m-review"><img src="/assets/mark.svg" alt="">DermLab</a><span class="brand-name" id="brandTask">Derm1M Review</span></div>
@@ -80,9 +88,11 @@
 <section id="admin" hidden aria-label="Manage photo reviews">
   <div class="admin-head">
     <h1>Review <em>activity<span class="accent">.</span></em></h1>
-    <button class="pill" id="refresh">Refresh</button>
+    <div class="row"><button class="pill" id="copyReview">Copy review link</button>
+    <button class="pill" id="refresh">Refresh</button></div>
   </div>
   <div id="adminMessage" role="status"></div>
+  <label id="linkFallback" hidden>Review link<input readonly id="memberLink"></label>
   <section class="summary">
     <div>
       <div class="counter" id="currentBatch"></div>
@@ -91,7 +101,25 @@
     </div>
     <div class="row" id="batchActions"></div>
     <div id="queues"></div>
+    <p id="activeTiers" hidden></p>
   </section>
+  <details id="tierPanel">
+    <summary>Review tiers <span>Future batches</span></summary>
+    <p>Each person can see a photo at only one tier, even if repeat prevention is off. Higher tiers are checked first.</p>
+    <div class="tier-grid">
+      <fieldset><legend>Tier 1</legend><p>Medical students</p>
+        <label class="toggle"><input type="checkbox" value="resident/1" aria-label="Residents in Tier 1">Residents</label>
+        <label class="toggle"><input type="checkbox" value="attending/1" aria-label="Attendings in Tier 1">Attendings</label>
+      </fieldset>
+      <fieldset><legend>Tier 2</legend><p>Residents</p>
+        <label class="toggle"><input type="checkbox" value="attending/2" aria-label="Attendings in Tier 2">Attendings</label>
+      </fieldset>
+      <fieldset><legend>Tier 3</legend><p>Attendings</p>
+        <small>Unresolved photos go to an independent admin.</small>
+      </fieldset>
+    </div>
+    <div class="tier-save"><button class="pill" id="saveTiers" disabled>Save tiers</button><span id="tierStatus" role="status"></span></div>
+  </details>
   <div class="options">
     <label>Batch<select id="batch"></select></label>
     <label class="toggle"><input type="checkbox" id="prevent"> Prevent repeat photos in future batches</label>

@@ -409,3 +409,114 @@ test('simultaneous requests on separate service instances converge on one assign
   const items = await f.ref.collection('batches').doc('00').collection('items').get();
   assert.equal(items.docs.flatMap((x) => x.data().leases).length, 1);
 });
+
+async function overlap(f, extraTiers, preventRepeats = false) {
+  const configured = await f.admin('configure', { previousTiers: [], extraTiers, preventRepeats });
+  assert.deepEqual(configured.extraTiers, extraTiers);
+  await f.admin('release', { batch: '00', confirm: '00', extraTiers, preventRepeats });
+}
+
+test('overlap is admin-only, pinned at release and cannot promote a role or override adjudication', async () => {
+  const f = await fixture([100, 0]);
+  const extraTiers = ['resident/1'];
+  await rejects(f.call('a', 'configure', { extraTiers, previousTiers: [] }));
+  for (const invalid of [
+    ['medical/2'],
+    ['resident/3'],
+    ['attending/4'],
+    ['admin/1'],
+    ['resident/1', 'resident/1'],
+    'resident/1',
+  ])
+    await rejects(f.admin('configure', { extraTiers: invalid, previousTiers: [] }), 400);
+  await f.admin('configure', { extraTiers, previousTiers: [] });
+  await rejects(f.admin('configure', { extraTiers: [], previousTiers: [] }), 409);
+  await rejects(f.release(), 409);
+  await f.admin('release', { batch: '00', confirm: '00', preventRepeats: true, extraTiers });
+  const updated = await f.admin('configure', { extraTiers: [], previousTiers: extraTiers });
+  assert.deepEqual(updated.batches[0].extraTiers, extraTiers);
+  assert.deepEqual(updated.extraTiers, []);
+  await f.application('b').update({ 'qualification.type': 'resident' });
+  const vote = await f.vote('resident', 'yes');
+  const correction = await f.undo('resident', vote.vote);
+  await f.submit('resident', 'image', correction);
+  await f.vote('resident', 'yes', correction);
+  await f.vote('a', 'yes');
+  assert.equal((await f.lease('resident')).token, undefined);
+  assert.equal((await f.lease('c')).token, undefined);
+  await f.vote('b', 'yes');
+  const rows = (await f.admin('report')).rows.filter((row) => row.role === 'resident');
+  assert.deepEqual(rows.map((r) => r.tier).sort(), [1, 2]);
+  assert.ok((await f.admin('history', { vote: rows[0].id })).verified);
+  await f.release('01');
+  await f.ack('resident');
+  assert.equal((await f.submit('resident', 'next', { batch: '01', tier: 1, extraTiers })).token, undefined);
+});
+
+test('even without repeat protection, a resident who saw an expired Tier 1 assignment never gets it in Tier 2', async () => {
+  const f = await fixture([0, 0]);
+  await overlap(f, ['resident/1']);
+  const prior = await f.lease('resident');
+  f.advance(901000);
+  await f.vote('a', 'unsure');
+  await f.vote('b', 'unsure');
+  await f.application('c').update({ 'qualification.type': 'resident' });
+  const next = await f.submit('resident', 'next', { tier: 2 });
+  assert.deepEqual(next, { cursor: null });
+  await rejects(f.submit('resident', 'image', prior), 409);
+  const fresh = await f.lease('c');
+  await rejects(f.submit('resident', 'image', fresh), 409);
+  await f.vote('c', 'yes', fresh);
+  assert.equal((await f.admin('dashboard')).batches[0].status, 'complete');
+});
+
+test('late credit at a lower tier cannot unlock the same photo for the next tier', async () => {
+  const f = await fixture([100, 0]);
+  await overlap(f, ['resident/1']);
+  await f.vote('a', 'yes');
+  const seen = await f.lease('resident');
+  await f.vote('b', 'yes');
+  assert.equal((await f.vote('resident', 'yes', seen)).vote, null);
+  assert.equal((await f.call('resident', 'info')).totals.creditOnly, 1);
+  assert.deepEqual(await f.submit('resident', 'next'), { cursor: null });
+  await f.application('c').update({ 'qualification.type': 'resident' });
+  await f.vote('c', 'yes');
+});
+
+test('an attending cannot repeat at Tier 3 or as an admin after viewing Tier 2 on another device', async () => {
+  const f = await fixture([0, 0]);
+  await overlap(f, ['attending/2']);
+  await f.vote('a', 'unsure');
+  await f.vote('b', 'unsure');
+  const held = await f.lease('attending');
+  assert.ok(held.token);
+  f.advance(901000);
+  await f.vote('resident', 'unsure');
+  assert.deepEqual(await f.submit('attending', 'next'), { cursor: null });
+  await f.application('c').update({ 'qualification.type': 'attending' });
+  await f.vote('c', 'unsure');
+  await db.collection('projectAdmins').doc(f.uid('attending')).set({ createdAt: new Date() });
+  await f.submit('attending', 'acknowledge', { admin: true, revision: 1 });
+  assert.deepEqual(await f.submit('attending', 'next', { admin: true }), { cursor: null });
+  await f.vote('admin', 'no');
+});
+
+test('the same resident can resolve a different photo at Tier 2 and work at Tier 1', async () => {
+  const f = await fixture([100, 0], 2);
+  await overlap(f, ['resident/1']);
+  await f.vote('a', 'yes');
+  await f.vote('a', 'yes');
+  await f.vote('b', 'yes');
+  await f.vote('resident', 'yes');
+  await f.vote('resident', 'no');
+  const person = await f.ref
+    .collection('batches')
+    .doc('00')
+    .collection('participants')
+    .doc(f.uid('resident'))
+    .get();
+  assert.deepEqual(Array.from(person.data().firstTier).sort(), [1, 2]);
+  const rows = (await f.admin('report', { uid: f.uid('resident') })).rows;
+  assert.deepEqual(rows.map((r) => r.tier).sort(), [1, 2]);
+  assert.equal(rows.find((r) => r.tier === 2).final, 'yes');
+});

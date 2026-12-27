@@ -8,6 +8,8 @@ import {
   conflict,
   guardInput,
   batchRef,
+  eligibleTiers,
+  versionRef,
   scope,
   readyKey,
   queueWidth,
@@ -24,7 +26,7 @@ import { report, history, reconcile } from './reports.mjs';
 const lifetime = 15 * 60 * 1000;
 const participant = (s, ctx) => s.ref.collection('participants').doc(ctx.user.uid);
 const totalRef = (ctx, uid) => ctx.ref.collection('totals').doc(uid);
-const sessionKey = (s) => (s.tier === 4 ? 'adjudication' : 'review');
+const sessionKey = (s) => (s.role === 'admin' ? 'adjudication' : 'review');
 const imageRef = (s, id) => s.ref.collection('items').doc(id);
 const voteRef = (ctx, id) => ctx.ref.collection('votes').doc(id);
 function validate(s, input, undo = false) {
@@ -59,7 +61,20 @@ function answered(s, person, slot, value) {
   return { ...person, answered: bits };
 }
 
+// Reservations count as seen. A user's first tier for a photo never changes,
+// even after expiry, undo, a late submission, a role change, or an admin login.
+function independent(person, slot, tier) {
+  const first = person?.firstTier?.[slot];
+  return !first || first === tier;
+}
+function allowed(s, person, item, tier) {
+  return s.tiers.includes(tier) && independent(person, item.slot, tier);
+}
+
 function assign(tx, ctx, s, item, session, previous = {}) {
+  conflict(allowed(s, previous, item, item.tier));
+  const firstTier = Buffer.from(previous.firstTier || Buffer.alloc(s.batch.size));
+  firstTier[item.slot] = item.tier;
   const now = ctx.clock();
   const until = now + lifetime;
   const lease = { uid: ctx.user.uid, token: randomUUID(), until };
@@ -68,7 +83,7 @@ function assign(tx, ctx, s, item, session, previous = {}) {
     token: lease.token,
     until,
     epoch: item.epoch,
-    tier: s.tier,
+    tier: item.tier,
     served: false,
   };
   const leases = [...item.leases.filter((l) => l.until > now), lease];
@@ -80,7 +95,13 @@ function assign(tx, ctx, s, item, session, previous = {}) {
   const index = item.slot >> 3;
   const seenCount = (previous.seenCount || 0) + Number(!(seen[index] & bit));
   seen[index] |= bit;
-  tx.set(participant(s, ctx), { ...previous, seen, seenCount, [sessionKey(s)]: { ...session, current } });
+  tx.set(participant(s, ctx), {
+    ...previous,
+    seen,
+    seenCount,
+    firstTier,
+    [sessionKey(s)]: { ...session, current },
+  });
   return { token: current.token, until };
 }
 function publicLease(current) {
@@ -107,13 +128,13 @@ async function info(ctx, input) {
       presentation: d.presentation,
       onboarding: d.onboarding,
       version: d.version,
-      tier: s.tier,
+      tier: s.tiers[0],
       acknowledged: s.acknowledged,
       batch: batch?.id || null,
       status: batch?.status || 'unreleased',
       totals: totals || {},
       lastVote:
-        last && last.latest === session.lastVote && last.votes.at(-1)?.tier === s.tier
+        last && last.latest === session.lastVote && s.tiers.includes(last.votes.at(-1)?.tier)
           ? session.lastVote
           : null,
     };
@@ -129,7 +150,12 @@ async function next(ctx, input) {
     const session = previous[sessionKey(s)] || {};
     if (session.current) {
       const item = (await tx.get(imageRef(s, session.current.photo))).data();
-      if (leased(item, session.current, ctx.user.uid, ctx.clock())) return publicLease(session.current);
+      if (
+        leased(item, session.current, ctx.user.uid, ctx.clock()) &&
+        session.current.tier === item.tier &&
+        allowed(s, previous, item, item.tier)
+      )
+        return publicLease(session.current);
     }
     if (s.batch.preventRepeats && previous.seenCount === s.batch.size) return { cursor: null };
     const skip = (s.batch.preventRepeats ? previous.seen : previous.answered) || [];
@@ -146,39 +172,45 @@ async function next(ctx, input) {
     }
     // Read small private directories outside the lock set. Start in different
     // places for concurrent reviewers. Never return directory keys to a client.
-    const last = readyKey(s.tier, ctx.clock(), '~');
+    const limits = new Map(s.tiers.map((tier) => [tier, readyKey(tier, ctx.clock(), '~')]));
+    const byTier = new Map(s.tiers.map((tier) => [tier, []]));
     let width = 2;
     while (pages.length) {
       const group = [];
       while (pages.length && group.length < width) group.push(pages.splice(randomInt(pages.length), 1)[0]);
       const hints = await ctx.db.getAll(...group);
       width = 8;
-      const choices = [];
       for (const hint of hints) {
         conflict(hint.exists);
         const base = Number(hint.id) * queueWidth;
         for (const [key, ready] of Object.entries(hint.data())) {
           const slot = base + Number(key.slice(1));
-          if (ready?.startsWith(s.tier + '/') && ready <= last && !excluded(slot)) {
-            choices.push({ slot, ready });
-          }
+          if (!ready || excluded(slot)) continue;
+          const tier = Number(ready.split('/', 1)[0]);
+          if (limits.has(tier) && ready <= limits.get(tier) && independent(previous, slot, tier))
+            byTier.get(tier).push({ slot, ready });
         }
       }
       // The photo is authoritative. A stale hint cannot grant a lease or
       // override the tier, a previous vote, or the active reviewers' slots.
-      while (choices.length) {
-        const { slot, ready } = choices.splice(randomInt(choices.length), 1)[0];
-        const item = (await tx.get(imageRef(s, ready.split('/')[2]))).data();
-        if (
-          !item ||
-          item.slot !== slot ||
-          item.tier !== s.tier ||
-          item.ready !== ready ||
-          item.votes.some((v) => v.uid === ctx.user.uid) ||
-          item.leases.filter((lease) => lease.until > ctx.clock()).length >= (s.tier === 1 ? 2 : 1)
-        )
-          continue;
-        return assign(tx, ctx, s, item, { ...session, suspended: null }, previous);
+      // Give higher rounds priority without disclosing the queue or previous answers.
+      for (const [tier, choices] of byTier) {
+        if (pages.length && tier !== s.tiers[0]) break;
+        while (choices.length) {
+          const { slot, ready } = choices.splice(randomInt(choices.length), 1)[0];
+          const item = (await tx.get(imageRef(s, ready.split('/')[2]))).data();
+          if (
+            !item ||
+            item.slot !== slot ||
+            item.tier !== tier ||
+            !allowed(s, previous, item, tier) ||
+            item.ready !== ready ||
+            item.votes.some((v) => v.uid === ctx.user.uid) ||
+            item.leases.filter((lease) => lease.until > ctx.clock()).length >= (tier === 1 ? 2 : 1)
+          )
+            continue;
+          return assign(tx, ctx, s, item, { ...session, suspended: null }, previous);
+        }
       }
     }
     return { cursor: null };
@@ -191,7 +223,11 @@ async function loadLease(tx, ctx, s, input) {
   const current = session?.current;
   conflict(current && input.token === current.token);
   const item = (await tx.get(imageRef(s, current.photo))).data();
-  conflict(item.tier === s.tier && leased(item, current, ctx.user.uid, ctx.clock()));
+  conflict(
+    item.tier === current.tier &&
+      allowed(s, person, item, current.tier) &&
+      leased(item, current, ctx.user.uid, ctx.clock()),
+  );
   return { item, session, person };
 }
 
@@ -351,6 +387,8 @@ async function decide(ctx, input) {
       s.ref = batchRef(ctx, input.batch);
       s.batch = (await tx.get(s.ref)).data();
       conflict(s.batch?.status === 'complete');
+      const pinned = (await tx.get(versionRef(ctx.ref, s.batch.version))).data();
+      s.tiers = eligibleTiers(pinned, s.batch, s.role);
     }
     if (undo) validate(s, input, true);
     else
@@ -368,13 +406,17 @@ async function decide(ctx, input) {
       conflict(session?.lastVote && session.lastVote === input.vote);
       const item = (await tx.get(imageRef(s, session.lastPhoto))).data();
       const last = item.votes.at(-1);
+      const tier = last?.tier;
       // A later action permanently locks earlier votes, even if itself undone.
       requireThat(
-        item.latest === input.vote && last?.id === input.vote && last.uid === uid && last.tier === s.tier,
+        item.latest === input.vote &&
+          last?.id === input.vote &&
+          last.uid === uid &&
+          allowed(s, person, item, tier),
         409,
         'A later review has locked this answer.',
       );
-      const event = { id, kind: 'undo', uid, reverses: input.vote, tier: s.tier };
+      const event = { id, kind: 'undo', uid, reverses: input.vote, tier, role: s.role };
       record(tx, ctx, s, item, item.votes.slice(0, -1), event);
       if (s.batch.status === 'complete') tx.update(s.ref, { status: 'open', completedAt: null });
       // Park the already loaded next photo until this correction is submitted.
@@ -382,13 +424,13 @@ async function decide(ctx, input) {
         tx,
         ctx,
         s,
-        { ...item, tier: s.tier, epoch: item.epoch + 1, leases: [] },
+        { ...item, tier, epoch: item.epoch + 1, leases: [] },
         { lastVote: null, suspended: session.current || null, replaces: input.vote },
         answered(s, person, item.slot, false),
       );
     } else {
       requireThat(
-        (s.tier === 4 ? ['yes', 'no', 'exclude'] : ['yes', 'no', 'unsure']).includes(input.answer),
+        (s.role === 'admin' ? ['yes', 'no', 'exclude'] : ['yes', 'no', 'unsure']).includes(input.answer),
         400,
         'Invalid answer',
       );
@@ -398,12 +440,13 @@ async function decide(ctx, input) {
       conflict(
         issued?.served &&
           input.token === issued.token &&
-          issued.tier === s.tier &&
+          s.tiers.includes(issued.tier) &&
           issued.until > ctx.clock(),
       );
       const item = (await tx.get(imageRef(s, issued.photo))).data();
-      conflict(!item.votes.some((v) => v.uid === uid));
-      if (issued.epoch !== item.epoch && item.tier !== s.tier) {
+      const tier = issued.tier;
+      conflict(allowed(s, person, item, tier) && !item.votes.some((v) => v.uid === uid));
+      if (issued.epoch !== item.epoch && item.tier !== tier) {
         // A valid, previously viewed assignment lost the race to a deciding
         // vote. Credit work once without touching the decision or undo lock.
         const closure = (
@@ -420,7 +463,8 @@ async function decide(ctx, input) {
           photo: item.id,
           revision: s.batch.revision,
           at: timestamp(),
-          tier: s.tier,
+          tier,
+          role: s.role,
           answer: input.answer,
           active: true,
           counted: false,
@@ -440,14 +484,19 @@ async function decide(ctx, input) {
         return response;
       }
       validate(s, input);
-      conflict(item.tier === s.tier && leased(item, issued, uid, ctx.clock()));
+      conflict(item.tier === tier && leased(item, issued, uid, ctx.clock()));
       const suspended = session.suspended;
       let current = null;
       if (suspended) {
         const held = (await tx.get(imageRef(s, suspended.photo))).data();
-        if (leased(held, suspended, uid, ctx.clock())) current = suspended;
+        if (
+          leased(held, suspended, uid, ctx.clock()) &&
+          suspended.tier === held.tier &&
+          allowed(s, person, held, held.tier)
+        )
+          current = suspended;
       }
-      const vote = { id, uid, tier: s.tier, route: item.state.route, answer: input.answer };
+      const vote = { id, uid, tier, role: s.role, route: item.state.route, answer: input.answer };
       const state = record(tx, ctx, s, item, [...item.votes, vote], {
         ...vote,
         kind: 'vote',

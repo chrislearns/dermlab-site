@@ -9,30 +9,42 @@ import {
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import { review } from './review.mjs?v=1';
-import { management } from './admin.mjs?v=1';
+import { management } from './admin.mjs?v=2';
+import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=1';
 
-const project = 'derm1m-review';
-const task = new URLSearchParams(location.search).get('task') || 'relevance';
-const mode = new URLSearchParams(location.search).get('mode');
+const target = reviewTarget(location.search, true);
+const { project, task, mode } = target || {};
 const admin = mode === 'admin' || mode === 'adjudicate';
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';
 const get = (id) => document.getElementById(id);
 const status = get('status');
-let dispose;
+let dispose, unsubscribe;
 let started = false;
 let revoked = false;
 const controller = new AbortController();
 
-function lock(message) {
+function lock(message, signIn = false) {
   revoked = true;
   controller.abort();
+  unsubscribe?.();
   dispose?.();
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   get('review').replaceChildren();
+  get('review').hidden = true;
+  get('taskChoice')?.remove();
   status.textContent = message;
+  get('gate').hidden = false;
+  get('gateTitle').textContent = signIn ? 'Sign in to review' : 'Review unavailable';
+  get('gateNote').textContent = signIn
+    ? 'Use your approved DermLab account to open your own queue.'
+    : message;
+  get('continue').textContent = signIn ? 'Sign in to DermLab' : 'Return to project';
+  get('continue').href = signIn ? signInPath(target) : '/account/#project/derm1m-review';
 }
 
 function start() {
+  if (!target) return lock('This review link is invalid. Open the task from your project.');
+  history.replaceState(null, '', reviewPath(target));
   const config = window.firebase?.app().options;
   if (window.self !== window.top || config?.projectId !== 'dermlab-223b5') throw Error();
   const app = initializeApp(config);
@@ -40,19 +52,19 @@ function start() {
   const db = getFirestore(app);
   onAuthStateChanged(auth, async (user) => {
     if (started || revoked || !user?.emailVerified) {
-      lock('Sign in to your verified account and return to the project.');
+      lock('Sign in to your verified account to continue.', true);
       return;
     }
     started = true;
     const permission = admin
       ? doc(db, 'projectAdmins', user.uid)
       : doc(db, 'projects', project, 'applications', user.uid);
-    const deny = () => lock('Review access is unavailable. Return to your project.');
+    const deny = () => lock('This task requires project approval. Open the project to check your access.');
     try {
       const profile = await getDocFromServer(doc(db, 'profiles', user.uid));
       if (revoked) return;
       if (!hasCurrentAgreement(profile.data()) || Object.keys(profileIssues(profile.data())).length) {
-        location.replace('/account/#project/' + project);
+        location.replace(signInPath(target));
         return;
       }
     } catch {
@@ -74,6 +86,10 @@ function start() {
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...fields, action, project, task, admin }),
       });
+      if (response.status === 404) {
+        lock('This review task is unavailable. Check the link or open the project.');
+        throw Error('Task unavailable.');
+      }
       if ([401, 403].includes(response.status)) {
         deny();
         throw Error('Access denied.');
@@ -101,7 +117,7 @@ function start() {
       }
       return result;
     };
-    onSnapshot(
+    unsubscribe = onSnapshot(
       permission,
       { includeMetadataChanges: true },
       (snap) => {
@@ -110,7 +126,7 @@ function start() {
       },
       deny,
     );
-    if (mode === 'admin') management(call);
+    if (mode === 'admin') management(call, new URL(reviewPath({ project, task }), location.origin).href);
     else dispose = review(call, mode === 'adjudicate');
   });
 }
