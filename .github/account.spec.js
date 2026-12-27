@@ -1,7 +1,7 @@
 const { test, expect, checkLayout } = require('./browser');
 const path = require('node:path');
 
-const profile = { firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital' };
+const profile = { firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital', qualification: {type:'attending',email:'alex@clinic.edu'} };
 const readState = page => page.evaluate(() => window.fakeFirebase);
 const update = (page, values) => page.evaluate(v => Object.assign(window.fakeFirebase, v), values);
 
@@ -117,7 +117,10 @@ test('signup validates, trims and saves only the expected profile fields', async
   await expect(page.locator('#email')).not.toBeEditable();
   await expect(page.locator('#change-email')).toBeHidden();
   await checkLayout(page);
+  await page.locator('#userType').selectOption('attending');
+  await page.locator('#institutionalEmail').fill(profile.qualification.email);
   for (const [key, value] of Object.entries(profile)) {
+    if (key === 'qualification') continue;
     await page.locator('#' + key).fill('  ' + value + '  ');
   }
   await page.locator('#institution').fill('   ');
@@ -349,7 +352,7 @@ test('edit shared details without changing project settings and clear the form o
 });
 
 const webStudy = { id: 'web', name: 'Open research', status: 'active', privacy: 'anyone',
-  applicationMethod: 'apply', type: 'annotation', questions: ['What interests you?'],
+  applicationMethod: 'apply', eligibleUserTypes:['attending'], type: 'annotation', questions: ['What interests you?'],
   description: 'Study clinical photography.', startDate: '2026-12-26T00:00:00Z' };
 const signedStudy = { ...webStudy, id: 'signed', privacy: 'public', name: 'Members study', applicationMethod: 'closed' };
 const privateStudy = { ...webStudy, id: 'restricted', privacy: 'private', name: 'Private study', applicationMethod: 'invite_only' };
@@ -462,6 +465,7 @@ test('admins choose audience, project state and recruitment separately', async (
   await page.getByRole('button',{name:'Edit project'}).click();
   await page.locator('#project-privacy').selectOption('anyone');
   await page.locator('#project-applicationMethod').selectOption('apply');
+  await page.locator('#project-types [value=attending]').check();
   await page.locator('#project-save').click();
   await expect(page.locator('#project-list')).toContainText('Anyone · Applications open');
   expect((await readState(page)).writes[1].data).toMatchObject({privacy:'anyone',applicationMethod:'apply'});
@@ -523,7 +527,7 @@ test('project filter and sort work across pages and survive a project visit', as
 });
 
 const applicant = {
-  firstName: 'Sam', lastName: 'Patel', institution: 'Example Clinic', email: 'sam@example.test',
+  firstName: 'Sam', lastName: 'Patel', institution: 'Example Clinic', qualification:profile.qualification, email: 'sam@example.test',
   status: 'pending', attempt: 1, questions: ['Why this project?'], answers: ['I like <b>imaging</b>.'],
 };
 const reviewButton = page => page.getByRole('button', { name: 'Review applications' });
@@ -733,4 +737,22 @@ test('Markdown in project cards, details, admin and editor previews keeps projec
   await page.locator('#project-save').click();
   await expect(page.locator('#project-list .project-synopsis em')).toHaveText('goal');
   expect((await readState(page)).writes[0].data).toMatchObject({ synopsis: 'New *goal*', description: '**Short** example' });
+});
+
+test('existing profiles complete a role before entering and ineligible applicants see requirements',async({page})=>{
+  await signIn(page,{profile:{...profile,qualification:null},projects:[webStudy]});
+  await expect(page.locator('#firstName')).toHaveValue('Alex');
+  await page.locator('#userType').selectOption('resident');
+  await page.locator('#institutionalEmail').fill('a@gmail.com');
+  await page.locator('#graduationYear').fill('2090');
+  await page.locator('#save-profile').click();
+  expect((await readState(page)).writes).toHaveLength(0);
+  await page.locator('#userType').selectOption('other');
+  await expect(page.locator('#graduationYear')).toBeHidden();
+  await expect(page.locator('#otherType')).toHaveAttribute('maxlength','25');
+  await page.locator('#otherType').fill('Scientist');
+  await page.locator('#save-profile').click();
+  await page.locator('.project-link').first().click();
+  await expect(page.locator('.application-box')).toContainText('Attending physician');
+  await expect(page.locator('.application-box')).toContainText('outside');
 });

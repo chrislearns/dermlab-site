@@ -1,4 +1,5 @@
-import { markdown } from './markdown.mjs?v=9';
+import { types, audience, describe, eligibleType } from './qualification.mjs?v=10';
+import { markdown } from './markdown.mjs?v=10';
 
 export const audiences = { private: 'Private', public: 'Signed-in users', anyone: 'Anyone' };
 
@@ -44,6 +45,17 @@ export function projectEditor(projects) {
   const cancel = get('cancel');
   const start = get('start');
   const end = get('end');
+  const options = Object.entries(types).map(([key, title]) => {
+    const label = document.createElement('label');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.value = key;
+    label.append(check, title);
+    get('types').append(label);
+    return check;
+  });
+  function toggleTypes() { get('types').hidden = setting('applicationMethod').value === 'closed'; }
+  setting('applicationMethod').onchange = toggleTypes;
   let session;
   const preview = get('preview');
   const rendered = get('render');
@@ -74,6 +86,8 @@ export function projectEditor(projects) {
     if (project) {
       for (const key of ['privacy', 'status', 'applicationMethod']) setting(key).value = project[key];
     }
+    for (const check of options) check.checked = !!project?.eligibleUserTypes?.includes(check.value);
+    toggleTypes();
     start.value = calendarDay(project?.startDate);
     end.value = calendarDay(project?.endDate);
     error.textContent = '';
@@ -101,6 +115,11 @@ export function projectEditor(projects) {
       return;
     }
     const details = { name, description, startDate: start.valueAsDate, endDate: end.valueAsDate };
+    if (active.project && !get('types').hidden) {
+      const selected = options.filter(input => input.checked).map(input => input.value);
+      if (!selected.length) { error.textContent = 'Choose at least one eligible user type.'; return; }
+      details.eligibleUserTypes = selected;
+    }
     const synopsis = get('synopsis').value.trim();
     if (synopsis !== (active.project?.synopsis ?? '')) details.synopsis = synopsis;
     save.disabled = cancel.disabled = true;

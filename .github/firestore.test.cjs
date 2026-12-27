@@ -9,7 +9,7 @@ const { updateDoc, query, limit } = sdk;
 let service, admin;
 let env;
 const profile = () => ({
-  firstName: 'Alex', lastName: 'Lee', institution: 'Lab', updatedAt: serverTimestamp(),
+  firstName: 'Alex', lastName: 'Lee', institution: 'Lab', qualification: { type:'attending', email:'a@lab.edu' }, updatedAt: serverTimestamp(),
 });
 const user = (uid, verified = true) => env.authenticatedContext(uid, {
   email: uid + '@example.test', email_verified: verified,
@@ -63,7 +63,7 @@ test('reject invalid, oversized, missing and additional fields or a forged times
 const identity = uid => ({ uid, email: uid + '@example.test' });
 const projectData = id => ({ id, name: 'Research', type: 'clinical-review', description: 'Review images.',
   startDate: new Date('2027-03-01T00:00:00Z') });
-const open = { status: 'active', privacy: 'public', applicationMethod: 'apply' };
+const open = { status: 'active', privacy: 'public', applicationMethod: 'apply', eligibleUserTypes: ['attending'] };
 const entry = (db, id, uid) => doc(db, 'projects', id, 'applications', uid);
 async function applicant(uid) {
   const db = user(uid);
@@ -130,7 +130,7 @@ test('private invitations gate submission and accepted membership is independent
   await admin.update(id, { status: 'active' });
   await assertSucceeds(api.get(id));
   await assertFails(api.apply(id, who));
-  await admin.update(id, { applicationMethod: 'invite_only' });
+  await admin.update(id, { applicationMethod: 'invite_only', eligibleUserTypes: ['attending'] });
   const stranger = await applicant('stranger');
   await assertFails(stranger.api.get(id));
   await assertFails(stranger.api.apply(id, stranger.who));
@@ -157,7 +157,7 @@ test('submissions require real profiles, a matching form, verified identity and 
   await admin.update(id, open);
   const { db, api, who } = await applicant('writer');
   const answers = ['One\ntwo', 'Three'];
-  const submission = { ...who, firstName: 'Alex', lastName: 'Lee', institution: 'Lab',
+  const submission = { ...who, firstName: 'Alex', lastName: 'Lee', institution: 'Lab', qualification: { type:'attending', email:'a@lab.edu' },
     attempt: 1, status: 'pending', submittedAt: serverTimestamp(), questions, answers };
   delete submission.uid;
   const target = entry(db, id, who.uid);
@@ -218,7 +218,7 @@ test('reapplication requires continued eligibility, an exact archive and a fresh
   const id = 'public-invite';
   const { api, who } = await applicant('declined');
   await admin.create(projectData(id));
-  await admin.update(id, { ...open, applicationMethod: 'invite_only' });
+  await admin.update(id, { ...open, applicationMethod: 'invite_only', eligibleUserTypes: ['attending'] });
   await assertSucceeds(api.get(id));
   await assertFails(api.apply(id, who));
   await admin.invite(id, who.uid);
@@ -283,7 +283,7 @@ test('project schedules are calendar days and require a start date', async () =>
 test('anonymous discovery and project links expose only active anyone projects, never applications', async () => {
   const guest = service(env.unauthenticatedContext().firestore());
   await admin.create(projectData('open-web'));
-  await admin.update('open-web', { privacy: 'anyone', applicationMethod: 'apply' });
+  await admin.update('open-web', { privacy: 'anyone', applicationMethod: 'apply', eligibleUserTypes: ['attending'] });
   await assertFails(guest.get('open-web'));
   await admin.update('open-web', { status: 'active' });
   await assertSucceeds(guest.get('open-web'));
@@ -307,7 +307,7 @@ test('account activity is owner-only, tracks assignments and cannot be forged or
   const { db, api, who } = await applicant('activity');
   const other = service(user('peer'));
   await admin.create(projectData(id));
-  await admin.update(id, { status: 'active', applicationMethod: 'invite_only' });
+  await admin.update(id, { status: 'active', applicationMethod: 'invite_only', eligibleUserTypes: ['attending'] });
   for (const group of ['projectApplications', 'projectInvitations', 'projectReviews']) {
     await assertFails(setDoc(doc(db, 'profiles', who.uid, group, id), {}));
     await assertFails(other.activity(who.uid, group));
@@ -381,4 +381,35 @@ test('only a verified admin with the protected account flag can accept their own
   assert.ok(saved.decidedAt);
   await assertFails(approve());
   await assertFails(api.revoke(id, who.uid, who));
+});
+
+test('role requirements, eligibility, frozen applications and server-only tasks', async () => {
+  const {db, api, who} = await applicant('trainee');
+  const save = qualification => setDoc(ref(db, who.uid), {...profile(), qualification});
+  const medical = {type:'medical', email:'a@hospital.org', year:new Date().getUTCFullYear()+2};
+  for (const q of [{}, {type:'other',other:' '}, {type:'other',other:'x'.repeat(26)},
+    {...medical,year:2000}, {...medical,type:'admin'}, {...medical,email:'a@gmail.com'},
+    {type:'resident',email:medical.email}, {...medical,type:'attending'}, {...medical,email:'a@none'}])
+    await assertFails(save(q));
+  await save({type:'other',other:'Researcher'});
+  await save({...medical,type:'undergraduate'});
+  await save({...medical,type:'resident'});
+  await save(medical);
+  const id = 'screening';
+  await admin.create(projectData(id));
+  for (const eligibleUserTypes of [[],['admin'],['resident','resident']])
+    await assertFails(admin.update(id, {...open,eligibleUserTypes}));
+  await admin.update(id,open);
+  await assertFails(api.apply(id,who));
+  await admin.update(id,{eligibleUserTypes:['medical']});
+  await api.apply(id,who);
+  await save(profile().qualification);
+  await assertFails(updateDoc(entry(db,id,who.uid),{qualification:profile().qualification}));
+  await admin.decide(id,who.uid,identity('admin'),'accepted',1);
+  assert.deepEqual((await api.getApplication(id,who.uid)).data().qualification,medical);
+  for (const client of [db,user('admin')]) {
+    const target = doc(client,'projects',id,'tasks','relevance');
+    await assertFails(getDoc(target));
+    await assertFails(setDoc(target,{active:'00'}));
+  }
 });

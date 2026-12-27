@@ -1,4 +1,5 @@
-import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=9';
+import { types, audience, describe, eligibleType } from './qualification.mjs?v=10';
+import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=10';
 
 // Drop results from an earlier screen or session, even if a read finishes after sign-out.
 export function overview(projects, review) {
@@ -25,6 +26,7 @@ export function overview(projects, review) {
     const privacy = audiences[project.privacy];
     const method = project.status === 'active' ? project.applicationMethod : 'closed';
     intake.textContent = privacy + ' · ' + methods[method];
+    if (method !== 'closed') intake.textContent += ' · ' + audience(project);
     const schedule = document.createElement('p');
     schedule.className = 'schedule';
     schedule.textContent = scheduleLabel(project);

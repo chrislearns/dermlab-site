@@ -7,14 +7,14 @@
   <title>Account · DermLab</title>
   <meta name="theme-color" content="#080808">
   <link rel="icon" href="/assets/mark.svg">
-  <link rel="stylesheet" href="./account.css?v=6">
-  <link rel="stylesheet" href="./discovery.css?v=9">
-  <link rel="stylesheet" href="./markdown.css?v=9">
-  <link rel="stylesheet" href="./reviews.css?v=7">
+  <link rel="stylesheet" href="./account.css?v=10">
+  <link rel="stylesheet" href="./discovery.css?v=10">
+  <link rel="stylesheet" href="./markdown.css?v=10">
+  <link rel="stylesheet" href="./reviews.css?v=10">
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="./account.js?v=9"></script>
+  <script type="module" src="./account.js?v=10"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -77,6 +77,10 @@
           <label>Last name<input id="lastName" required maxlength="80" autocomplete="family-name"></label>
         </div>
         <label>Institution<input id="institution" placeholder="University, hospital or lab" required maxlength="160" autocomplete="organization"></label>
+        <label>User type<select id="userType" required><option value="">Select your role</option></select></label>
+        <label hidden>Institutional email<input id="institutionalEmail" type="email" maxlength="254" autocomplete="off" placeholder="name@hospital.org"></label>
+        <label hidden>Anticipated graduation year<input id="graduationYear" type="number" max="9999" inputmode="numeric" placeholder="YYYY"></label>
+        <label hidden>Describe your role (25 characters max)<input id="otherType" maxlength="25"></label>
         <div class="actions">
           <button class="primary" type="submit" id="save-profile">Create profile</button>
           <a id="back" class="text" href="#home" hidden>Cancel</a>
@@ -106,6 +110,7 @@
           <label>Status<select id="project-status-select"><option value="draft">Draft</option><option value="active">Active</option><option value="archived">Archived</option></select></label>
         </div>
         <label>Applications<select id="project-applicationMethod"><option value="closed">Closed</option><option value="invite_only">Invitation only</option><option value="apply">Open to apply</option></select></label>
+        <fieldset id="project-types"><legend>Eligible applicants</legend></fieldset>
         <p class="access-hint">Active projects marked Anyone are visible without signing in, including application questions. Private projects require an invitation to apply.</p>
       </div>
       <p id="project-error" role="alert" class="notice"></p>

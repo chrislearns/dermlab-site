@@ -51,9 +51,9 @@ export function projects(db, sdk) {
     async apply(id, user, questions = [], answers = [], displayedProfile) {
       const snapshot = await getDocFromServer(doc(db, 'profiles', user.uid));
       if (!snapshot.exists()) throw new Error('Complete your profile before applying.');
-      const { firstName, lastName, institution } = snapshot.data();
-      if (displayedProfile && ['firstName', 'lastName', 'institution'].some(key =>
-        displayedProfile[key] !== snapshot.data()[key])) throw new Error('Profile changed');
+      const { firstName, lastName, institution, qualification } = snapshot.data();
+      if (displayedProfile && (Object.keys(qualification).some(k => qualification[k] !== displayedProfile.qualification?.[k]) || ['firstName', 'lastName', 'institution'].some(key =>
+        displayedProfile[key] !== snapshot.data()[key]))) throw new Error('Profile changed');
       // Bind answers to the exact prompts displayed, even if the form changed meanwhile.
       const target = application(id, user.uid);
       const previous = (await getDocFromServer(target)).data();
@@ -62,12 +62,12 @@ export function projects(db, sdk) {
         const current = await getDocFromServer(project(id));
         batch.set(doc(index(user.uid, 'projectApplications'), id), { name: current.data().name });
       }
-      if (previous?.status === 'rejected') {
+      if (previous?.status === 'rejected' || (previous?.status === 'pending' && !previous.qualification)) {
         batch.set(doc(target, 'history', String(previous.attempt)), previous);
       }
       batch.set(target, {
         attempt: (previous?.attempt ?? 0) + 1,
-        firstName, lastName, institution, email: user.email, questions, answers,
+        firstName, lastName, institution, qualification, email: user.email, questions, answers,
         status: 'pending', submittedAt: serverTimestamp(),
       });
       return batch.commit();
