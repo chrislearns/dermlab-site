@@ -54,15 +54,14 @@ function setReady(tx, s, slot, ready) {
 }
 
 function answered(s, person, slot, value) {
-  if (s.batch.preventRepeats) return person;
   const bits = Buffer.from(person.answered || Buffer.alloc(Math.ceil(s.batch.size / 8)));
   if (value) bits[slot >> 3] |= 1 << slot % 8;
   else bits[slot >> 3] &= ~(1 << slot % 8);
   return { ...person, answered: bits };
 }
 
-// Reservations count as seen. A user's first tier for a photo never changes,
-// even after expiry, undo, a late submission, a role change, or an admin login.
+// An unanswered preview can return in the same tier. Keep other tiers
+// independent once the image has been served, including during adjudication.
 function independent(person, slot, tier) {
   const first = person?.firstTier?.[slot];
   return !first || first === tier;
@@ -73,8 +72,6 @@ function allowed(s, person, item, tier) {
 
 function assign(tx, ctx, s, item, session, previous = {}) {
   conflict(allowed(s, previous, item, item.tier));
-  const firstTier = Buffer.from(previous.firstTier || Buffer.alloc(s.batch.size));
-  firstTier[item.slot] = item.tier;
   const now = ctx.clock();
   const until = now + lifetime;
   const lease = { uid: ctx.user.uid, token: randomUUID(), until };
@@ -90,16 +87,8 @@ function assign(tx, ctx, s, item, session, previous = {}) {
   const ready = availability(item, leases, now);
   setReady(tx, s, item.slot, ready);
   tx.update(imageRef(s, item.id), { leases, ready });
-  const seen = Buffer.from(previous.seen || Buffer.alloc(Math.ceil(s.batch.size / 8)));
-  const bit = 1 << item.slot % 8;
-  const index = item.slot >> 3;
-  const seenCount = (previous.seenCount || 0) + Number(!(seen[index] & bit));
-  seen[index] |= bit;
   tx.set(participant(s, ctx), {
     ...previous,
-    seen,
-    seenCount,
-    firstTier,
     [sessionKey(s)]: { ...session, current },
   });
   return { token: current.token, until };
@@ -157,8 +146,7 @@ async function next(ctx, input) {
       )
         return publicLease(session.current);
     }
-    if (s.batch.preventRepeats && previous.seenCount === s.batch.size) return { cursor: null };
-    const skip = (s.batch.preventRepeats ? previous.seen : previous.answered) || [];
+    const skip = previous.answered || [];
     const excluded = (slot) => !!(skip[slot >> 3] & (1 << slot % 8));
     const pages = [];
     for (let base = 0; base < s.batch.size; base += queueWidth) {
@@ -236,9 +224,13 @@ async function image(ctx, input) {
     return ctx.db.runTransaction(async (tx) => {
       const s = await scope(ctx, tx, input.admin);
       validate(s, input);
-      const { item, session } = await loadLease(tx, ctx, s, input);
-      if (served && !session.current.served)
-        tx.update(participant(s, ctx), { [sessionKey(s) + '.current.served']: true });
+      const { item, session, person } = await loadLease(tx, ctx, s, input);
+      if (served && !session.current.served) {
+        // A reservation or failed download alone must not restrict future assignments.
+        const firstTier = Buffer.from(person.firstTier || Buffer.alloc(s.batch.size));
+        firstTier[item.slot] = item.tier;
+        tx.update(participant(s, ctx), { firstTier, [sessionKey(s) + '.current.served']: true });
+      }
       return item;
     });
   }
@@ -478,7 +470,10 @@ async function decide(ctx, input) {
         };
         tx.create(voteRef(ctx, id), receipt);
         updateTotals(tx, ctx, receipt, null, receipt);
-        tx.set(participant(s, ctx), { ...person, [key]: { lastVote: null, current: null } });
+        tx.set(participant(s, ctx), {
+          ...answered(s, person, item.slot, true),
+          [key]: { lastVote: null, current: null },
+        });
         response = { vote: null };
         tx.create(op, { signature, response, at: timestamp() });
         return response;

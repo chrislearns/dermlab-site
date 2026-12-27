@@ -39,14 +39,15 @@ export async function provision(db, projects = catalog) {
         if (existing.exists && !isDeepStrictEqual(existing.data(), data))
           throw Error('Publish a new task version');
         if (!existing.exists) tx.create(version, data);
-        if (!current.exists)
-          tx.create(ref, {
-            activeVersion: data.version,
-            current: null,
-            staging: null,
-            preventRepeats: data.preventRepeats,
-          });
-        else if (current.data().activeVersion < data.version) tx.update(ref, { activeVersion: data.version });
+        if (!current.exists) {
+          tx.create(ref, { activeVersion: data.version, current: null, staging: null });
+          return;
+        }
+        // Retire only the mutable switch. Preserve historical definitions and audit records.
+        const changes = {};
+        if (current.data().activeVersion < data.version) changes.activeVersion = data.version;
+        if (Object.hasOwn(current.data(), 'preventRepeats')) changes.preventRepeats = FieldValue.delete();
+        if (Object.keys(changes).length) tx.update(ref, changes);
       });
     }
   }
@@ -153,7 +154,7 @@ const log = (ctx, tx, action, fields = {}) =>
     ...fields,
   });
 
-async function release(ctx, id, preventRepeats, extraTiers) {
+async function release(ctx, id, extraTiers) {
   const ref = batchRef(ctx, id);
   const size = ctx.store.counts[id];
   const start = await ctx.db.runTransaction(async (tx) => {
@@ -165,10 +166,9 @@ async function release(ctx, id, preventRepeats, extraTiers) {
     conflict(!task.staging || task.staging === id);
     conflict(isDeepStrictEqual(extraTiers, (previous || task).extraTiers || []));
     if (previous) {
-      conflict(previous.status === 'staging' && previous.preventRepeats === preventRepeats);
+      conflict(previous.status === 'staging');
       return previous;
     }
-    conflict(task.preventRepeats === preventRepeats);
     const definition = (await tx.get(versionRef(ctx.ref, task.activeVersion))).data();
     const batch = {
       id,
@@ -179,14 +179,13 @@ async function release(ctx, id, preventRepeats, extraTiers) {
       version: definition.version,
       initialStep: definition.first.initial,
       samplePercent: definition.samplePercent,
-      preventRepeats,
       extraTiers,
       staged: 0,
       requestedBy: ctx.user.uid,
     };
     tx.create(ref, batch);
     tx.update(ctx.ref, { staging: id });
-    log(ctx, tx, 'stage', { batch: id, version: definition.version, preventRepeats, extraTiers });
+    log(ctx, tx, 'stage', { batch: id, version: definition.version, extraTiers });
     return batch;
   });
   if (start.status === 'open') return;
@@ -244,25 +243,19 @@ async function release(ctx, id, preventRepeats, extraTiers) {
 }
 
 export async function manage(ctx, input) {
-  const { action, batch, preventRepeats } = input;
+  const { action, batch } = input;
   if (action === 'release') {
-    requireThat(input.confirm === batch && typeof preventRepeats === 'boolean', 400, 'Confirm the batch');
-    await release(ctx, batch, preventRepeats, checkedCoverage(input.extraTiers ?? []));
+    requireThat(input.confirm === batch, 400, 'Confirm the batch');
+    requireThat(!Object.hasOwn(input, 'preventRepeats'), 400, 'Refresh before confirming this batch.');
+    await release(ctx, batch, checkedCoverage(input.extraTiers ?? []));
   } else {
     await ctx.db.runTransaction(async (tx) => {
       const { task } = await authorize(ctx, tx, true);
       if (action === 'configure') {
         conflict(!task.staging);
-        const changes = {};
-        if (input.extraTiers !== undefined) {
-          changes.extraTiers = checkedCoverage(input.extraTiers);
-          conflict(isDeepStrictEqual(input.previousTiers, task.extraTiers || []));
-        }
-        if (preventRepeats !== undefined) {
-          requireThat(typeof preventRepeats === 'boolean', 400, 'Invalid repeat setting');
-          changes.preventRepeats = preventRepeats;
-        }
-        requireThat(Object.keys(changes).length > 0, 400, 'No settings supplied');
+        requireThat(!Object.hasOwn(input, 'preventRepeats'), 400, 'Refresh before saving review tiers.');
+        const changes = { extraTiers: checkedCoverage(input.extraTiers) };
+        conflict(isDeepStrictEqual(input.previousTiers, task.extraTiers || []));
         tx.update(ctx.ref, changes);
         log(ctx, tx, action, changes);
         return;
@@ -292,11 +285,12 @@ export async function dashboard(ctx) {
   }
   const docs = await ctx.ref
     .collection('batches')
-    .select('status', 'version', 'size', 'staged', 'preventRepeats', 'extraTiers')
+    .select('status', 'version', 'size', 'staged', 'extraTiers')
     .get();
   const states = new Map(docs.docs.map((s) => [s.id, s.data()]));
   const batches = Object.entries(ctx.store.counts)
     .sort()
     .map(([id, size]) => ({ id, size, status: 'unreleased', ...states.get(id) }));
-  return { batches, queues, tasks: ctx.tasks, extraTiers: [], ...task };
+  const { activeVersion, current, staging, extraTiers = [] } = task;
+  return { batches, queues, tasks: ctx.tasks, activeVersion, current, staging, extraTiers };
 }

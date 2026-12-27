@@ -151,8 +151,6 @@ export function management(call, memberLink) {
     }
     saveTiers.disabled = true;
     get('tierStatus').textContent = data.staging ? 'Tier settings are locked during staging.' : '';
-    get('prevent').checked = data.preventRepeats;
-    get('prevent').disabled = !!data.staging;
     selectBatch();
   }
   get('copyReview').onclick = async () => {
@@ -173,7 +171,6 @@ export function management(call, memberLink) {
     choice.onchange = () => {
       const dirty = changedTiers();
       saveTiers.disabled = !dirty;
-      get('prevent').disabled = dirty;
       get('tierStatus').textContent = dirty ? 'Save your changes before releasing a batch.' : '';
       selectBatch();
     };
@@ -183,23 +180,12 @@ export function management(call, memberLink) {
       get('tierStatus').textContent = 'Saved for future batches.';
     });
   list.onchange = selectBatch;
-  get('prevent').onchange = () =>
-    run(async () => {
-      const next = get('prevent').checked;
-      try {
-        display(await call('configure', { preventRepeats: next }));
-      } finally {
-        if (get('prevent')) get('prevent').checked = data.preventRepeats;
-      }
-    });
   release.onclick = () => {
     if (release.disabled) return;
     get('releaseTitle').textContent = 'Release batch ' + selection.id.toUpperCase() + '?';
     get('releaseDetails').textContent =
       count(selection.size) +
-      ' photos will become available to approved reviewers. Repeat prevention is ' +
-      (data.preventRepeats ? 'on.' : 'off.') +
-      '\n\n' +
+      ' photos will become available to approved reviewers.\n\n' +
       describeTiers(data.extraTiers);
     get('confirmId').value = '';
     get('confirm').disabled = true;
@@ -220,7 +206,6 @@ export function management(call, memberLink) {
         await call('release', {
           batch: selection.id,
           confirm: typed,
-          preventRepeats: data.preventRepeats,
           extraTiers: data.extraTiers,
         }),
       );

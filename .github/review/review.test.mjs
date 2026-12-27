@@ -55,8 +55,7 @@ async function fixture(samplePercent = [0, 0], size = 1) {
         qualification: { type: name.length === 1 ? 'medical' : name },
       });
   }
-  const release = (batch = '00', preventRepeats = true) =>
-    admin('release', { batch, confirm: batch, preventRepeats });
+  const release = (batch = '00') => admin('release', { batch, confirm: batch });
   const submit = (name, action, fields) => call(name, action, { batch: '00', version: 1, ...fields });
   const ack = (name) => submit(name, 'acknowledge', { revision: 1 });
   const lease = async (name) => {
@@ -102,7 +101,7 @@ test('private pre-release, immutable definitions, batch pinning, permissions and
   await rejects(f.call('a', 'info', {}, { email_verified: false }));
   await rejects(f.call('stranger', 'info'));
   await rejects(f.admin('release', { batch: '00' }), 400);
-  await rejects(f.call('a', 'release', { batch: '00', confirm: '00', preventRepeats: true }));
+  await rejects(f.call('a', 'release', { batch: '00', confirm: '00' }));
   await f.release();
   await rejects(f.release('01'), 409);
   await rejects(f.submit('a', 'next'), 409);
@@ -126,7 +125,8 @@ test('private pre-release, immutable definitions, batch pinning, permissions and
   await f.profile('a').update({ 'agreement.version': 2 });
   f.advance(901000);
   await rejects(f.vote('a', 'yes', lease), 409);
-  assert.equal((await f.lease('a')).token, undefined);
+  const retry = await f.lease('a');
+  assert.ok(retry.token && retry.token !== lease.token);
   const definitions = f.projects[f.project];
   await assert.rejects(
     provision(db, { [f.project]: [{ ...definitions[0], name: 'changed' }] }),
@@ -175,6 +175,7 @@ test('two simultaneous votes after the first Yes give two credits, one decision,
   const op = randomUUID();
   const correction = await f.undo(winner, final, op);
   assert.deepEqual(await f.undo(winner, final, op), correction);
+  assert.deepEqual(await f.submit(winner === 'b' ? 'c' : 'b', 'next'), { cursor: null });
   await f.submit(winner, 'image', correction);
   await f.vote(winner, 'no', correction);
   assert.equal((await f.call(winner, 'info')).totals.count, 1);
@@ -250,14 +251,61 @@ test('a sampled decision locks when a resident responds, even if it remains unse
   await f.release('01');
 });
 
-test('turning off repeat prevention allows expired assignments but never duplicate voting', async () => {
+test('retiring the old setting preserves version history, tier coverage and previously staged batches', async () => {
   const f = await fixture();
-  await f.admin('configure', { preventRepeats: false });
-  await f.release('00', false);
+  const version = f.ref.collection('versions').doc('1');
+  const before = (await version.get()).data();
+  const extraTiers = ['resident/1'];
+  await f.ref.update({ preventRepeats: true, extraTiers });
+  await provision(db, f.projects);
+  await provision(db, f.projects);
+  assert.deepEqual((await version.get()).data(), before);
+  assert.deepEqual((await f.ref.get()).data(), {
+    activeVersion: 1,
+    current: null,
+    staging: null,
+    extraTiers,
+  });
+  for (const preventRepeats of [true, false]) {
+    await rejects(f.admin('configure', { preventRepeats }), 400);
+    await rejects(f.admin('release', { batch: '00', confirm: '00', extraTiers, preventRepeats }), 400);
+  }
+  const dashboard = await f.admin('dashboard');
+  assert.equal(dashboard.current, null);
+  assert.ok(!Object.hasOwn(dashboard, 'preventRepeats'));
+  const released = await f.admin('release', { batch: '00', confirm: '00', extraTiers });
+  assert.ok(!Object.hasOwn(released.batches[0], 'preventRepeats'));
+  const batch = f.ref.collection('batches').doc('00');
+  await batch.update({ preventRepeats: true });
+  const old = await f.lease('a');
+  await batch
+    .collection('participants')
+    .doc(f.uid('a'))
+    .update({ seen: Buffer.from([1]), seenCount: 1 });
+  f.advance(901000);
+  const next = await f.lease('a');
+  assert.ok(next.token && next.token !== old.token);
+  assert.equal((await batch.get()).data().preventRepeats, true);
+  assert.ok(!Object.hasOwn((await f.admin('dashboard')).batches[0], 'preventRepeats'));
+});
+
+test('unanswered photos return after expiry with no vote, credit, or change to the decision', async () => {
+  const f = await fixture();
+  await f.release();
   const old = await f.lease('a');
   f.advance(901000);
   const current = await f.lease('a');
-  assert.notEqual(old.token, current.token);
+  assert.ok(current.token && current.token !== old.token);
+  await rejects(f.vote('a', 'yes', old), 409);
+  assert.deepEqual((await f.call('a', 'info')).totals, {});
+  assert.deepEqual((await f.admin('report')).rows, []);
+  const batch = f.ref.collection('batches').doc('00');
+  const [item] = (await batch.collection('items').get()).docs;
+  assert.deepEqual(item.data().votes, []);
+  assert.equal(item.data().sequence, 0);
+  assert.equal(item.data().tier, 1);
+  assert.equal((await item.ref.collection('actions').get()).size, 0);
+  assert.equal((await batch.collection('participants').doc(f.uid('a')).get()).data().answered, undefined);
   const answer = await f.vote('a', 'yes', current);
   assert.equal((await f.lease('a')).token, undefined);
   const correction = await f.undo('a', answer.vote);
@@ -285,7 +333,7 @@ test('concurrent requests from two devices share one lease, and undo restores th
   assert.equal((await f.lease('a')).token, another.token);
 });
 
-test('a full batch resumes, isolates assignments and finds the last unseen photo in one request', async (t) => {
+test('a full batch resumes, isolates assignments and finds the last unanswered photo in one request', async (t) => {
   const f = await fixture([0, 0], 1626);
   const inventory = f.store.inventory;
   f.store.inventory = async () => {
@@ -302,7 +350,7 @@ test('a full batch resumes, isolates assignments and finds the last unseen photo
   assert.equal(new Set(leases.map((l) => l.token)).size, 5);
   const people = await f.ref.collection('batches').doc('00').collection('participants').get();
   assert.equal(people.size, 5);
-  assert.ok(people.docs.every((d) => d.data().seen.length === 204));
+  assert.ok(people.docs.every((d) => !d.data().seen && !d.data().answered));
 
   const batch = f.ref.collection('batches').doc('00');
   const pages = await batch.collection('queue').get();
@@ -316,9 +364,9 @@ test('a full batch resumes, isolates assignments and finds the last unseen photo
   const person = batch.collection('participants').doc(f.uid('a'));
   const remaining = items.docs.find((d) => d.data().ready.startsWith('1/0000000000000/'));
   const slot = remaining.data().slot;
-  const seen = Buffer.alloc(204, 255);
-  seen[slot >> 3] &= ~(1 << slot % 8);
-  await person.set({ seen, seenCount: 1625 });
+  const answered = Buffer.alloc(204, 255);
+  answered[slot >> 3] &= ~(1 << slot % 8);
+  await person.set({ answered });
   const reads = [];
   const getAll = db.getAll.bind(db);
   t.mock.method(db, 'getAll', (...refs) => {
@@ -330,11 +378,15 @@ test('a full batch resumes, isolates assignments and finds the last unseen photo
   assert.equal((await person.get()).data().review.current.photo, remaining.id);
   assert.equal(reads.length, 1);
   f.advance(901000);
+  const retry = await f.lease('a');
+  assert.ok(retry.token && retry.token !== last.token);
+  assert.equal((await person.get()).data().review.current.photo, remaining.id);
+  await f.vote('a', 'yes', retry);
   assert.deepEqual(await f.submit('a', 'next'), { cursor: null });
-  assert.equal(reads.length, 1);
+  assert.equal(reads.length, 2);
   await f.ack('resident');
   assert.deepEqual(await f.submit('resident', 'next'), { cursor: null });
-  assert.equal(reads.length, 27);
+  assert.equal(reads.length, 28);
 });
 
 test('stale queue hints cannot bypass capacity or a tier change', async () => {
@@ -410,10 +462,10 @@ test('simultaneous requests on separate service instances converge on one assign
   assert.equal(items.docs.flatMap((x) => x.data().leases).length, 1);
 });
 
-async function overlap(f, extraTiers, preventRepeats = false) {
-  const configured = await f.admin('configure', { previousTiers: [], extraTiers, preventRepeats });
+async function overlap(f, extraTiers) {
+  const configured = await f.admin('configure', { previousTiers: [], extraTiers });
   assert.deepEqual(configured.extraTiers, extraTiers);
-  await f.admin('release', { batch: '00', confirm: '00', extraTiers, preventRepeats });
+  await f.admin('release', { batch: '00', confirm: '00', extraTiers });
 }
 
 test('overlap is admin-only, pinned at release and cannot promote a role or override adjudication', async () => {
@@ -432,7 +484,7 @@ test('overlap is admin-only, pinned at release and cannot promote a role or over
   await f.admin('configure', { extraTiers, previousTiers: [] });
   await rejects(f.admin('configure', { extraTiers: [], previousTiers: [] }), 409);
   await rejects(f.release(), 409);
-  await f.admin('release', { batch: '00', confirm: '00', preventRepeats: true, extraTiers });
+  await f.admin('release', { batch: '00', confirm: '00', extraTiers });
   const updated = await f.admin('configure', { extraTiers: [], previousTiers: extraTiers });
   assert.deepEqual(updated.batches[0].extraTiers, extraTiers);
   assert.deepEqual(updated.extraTiers, []);
@@ -453,7 +505,29 @@ test('overlap is admin-only, pinned at release and cannot promote a role or over
   assert.equal((await f.submit('resident', 'next', { batch: '01', tier: 1, extraTiers })).token, undefined);
 });
 
-test('even without repeat protection, a resident who saw an expired Tier 1 assignment never gets it in Tier 2', async () => {
+test('a failed preview never commits a tier or records work', async () => {
+  const f = await fixture();
+  await overlap(f, ['resident/1']);
+  await f.ack('resident');
+  const previous = await f.submit('resident', 'next');
+  const preview = f.store.preview;
+  f.store.preview = async () => {
+    throw Error('Preview failed');
+  };
+  await assert.rejects(f.submit('resident', 'image', previous), /Preview failed/);
+  f.store.preview = preview;
+  await rejects(f.vote('resident', 'yes', previous), 409);
+  f.advance(901000);
+  await f.vote('a', 'unsure');
+  await f.vote('b', 'unsure');
+  const next = await f.lease('resident');
+  assert.ok(next.token);
+  assert.deepEqual((await f.call('resident', 'info')).totals, {});
+  await f.vote('resident', 'yes', next);
+  assert.equal((await f.admin('dashboard')).batches[0].status, 'complete');
+});
+
+test('a resident who saw an expired Tier 1 assignment never gets it in Tier 2', async () => {
   const f = await fixture([0, 0]);
   await overlap(f, ['resident/1']);
   const prior = await f.lease('resident');

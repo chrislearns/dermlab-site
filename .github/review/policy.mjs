@@ -94,6 +94,7 @@ export const task = {
   first: screening,
   higher: 'independent',
   samplePercent: [10, 10],
+  // Part of the immutable v1 snapshot only. Scheduling uses submitted votes.
   preventRepeats: true,
 };
 export const revision = '3c1da1beeae41027b73d5aa8e9b4ec4c5dc83ad7';
