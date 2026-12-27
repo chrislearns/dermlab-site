@@ -145,6 +145,10 @@ const bufferSize = 5;
 const bufferKey = (s) => sessionKey(s) + 'Buffer';
 const buffered = (s, ctx, person) =>
   (person[bufferKey(s)] || []).filter((entry) => entry.until > ctx.clock());
+function downloaded(s, ctx, person, input) {
+  const ready = Array.isArray(input.ready) ? input.ready.slice(0, bufferSize) : [];
+  return buffered(s, ctx, person).filter((t) => ready.includes(t.receipt));
+}
 
 function eligible(ctx, s, person, item, hint) {
   return (
@@ -182,7 +186,10 @@ async function* candidates(ctx, s, person, preferred) {
     const group = [];
     while (pages.length && group.length < width) group.push(pages.splice(randomInt(pages.length), 1)[0]);
     const hints = group.length ? await ctx.db.getAll(...group) : [];
-    width = width ? 8 : 2;
+    // A downloaded lower-tier photo still needs a higher-tier check. Fetch
+    // the remaining directories together instead of making serial trips.
+    if (preferred.length && preferred[0].tier !== s.tiers[0]) width = Math.min(pages.length, 32);
+    else width = width ? 8 : 2;
     for (const hint of hints) {
       conflict(hint.exists);
       const base = Number(hint.id) * queueWidth;
@@ -223,8 +230,7 @@ async function next(ctx, input) {
       )
         return publicLease(session.current);
     }
-    const ready = Array.isArray(input.ready) ? input.ready.slice(0, bufferSize) : [];
-    const preferred = buffered(s, ctx, previous).filter((t) => ready.includes(t.receipt));
+    const preferred = downloaded(s, ctx, previous, input);
     for await (const hint of candidates(ctx, s, previous, preferred)) {
       const item = (await tx.get(imageRef(s, hint.photo))).data();
       if (!eligible(ctx, s, previous, item, hint)) continue;
@@ -446,6 +452,16 @@ function record(tx, ctx, s, item, votes, event) {
   });
   return after.state;
 }
+// Only fold a warm, first-choice assignment into the vote. A new higher
+// round, stale ticket or missing download uses the ordinary queue instead.
+async function warmCandidate(ctx, s, person, issued, input) {
+  const preferred = downloaded(s, ctx, person, input);
+  if (!preferred.length) return;
+  for await (const hint of candidates(ctx, s, person, preferred)) {
+    if (hint.photo !== issued.photo) return hint.ticket ? hint : undefined;
+  }
+}
+
 async function decide(ctx, input) {
   const uid = ctx.user.uid;
   const id = hash(uid + ':' + guardInput(input.requestId, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/));
@@ -462,9 +478,13 @@ async function decide(ctx, input) {
       input.vote,
     ]),
   );
+  let attempt = 0;
   const response = await ctx.db.runTransaction(async (tx) => {
+    attempt++;
     const s = await scope(ctx, tx, input.admin);
-    const old = (await tx.get(op)).data();
+    const [operation, member] =
+      s.ref && s.batch?.id === input.batch ? await tx.getAll(op, participant(s, ctx)) : [await tx.get(op)];
+    const old = operation.data();
     if (old) {
       conflict(old.signature === signature);
       // A retry cannot authorize cached bytes after the replacement lease has changed.
@@ -491,9 +511,9 @@ async function decide(ctx, input) {
           ['open', 'complete'].includes(s.batch.status),
       );
     const key = sessionKey(s);
-    let response;
+    const person = (member || (await tx.get(participant(s, ctx)))).data();
+    let response, following;
     if (undo) {
-      const person = (await tx.get(participant(s, ctx))).data();
       const session = person?.[key];
       conflict(session?.lastVote && session.lastVote === input.vote);
       const item = (await tx.get(imageRef(s, session.lastPhoto))).data();
@@ -527,7 +547,6 @@ async function decide(ctx, input) {
         400,
         'Invalid answer',
       );
-      const person = (await tx.get(participant(s, ctx))).data();
       const session = person?.[key];
       const issued = session?.current;
       conflict(
@@ -536,7 +555,17 @@ async function decide(ctx, input) {
           s.tiers.includes(issued.tier) &&
           issued.until > ctx.clock(),
       );
-      const item = (await tx.get(imageRef(s, issued.photo))).data();
+      // Keep the vote independent of speculative queue failures and avoid
+      // reacquiring extra locks on a transaction retry.
+      const hint =
+        attempt === 1 && !session.suspended && s.batch.status === 'open'
+          ? await warmCandidate(ctx, s, person, issued, input).catch(() => undefined)
+          : undefined;
+      const [active, candidate] = await tx.getAll(
+        imageRef(s, issued.photo),
+        ...(hint ? [imageRef(s, hint.photo)] : []),
+      );
+      const item = active.data();
       const tier = issued.tier;
       conflict(allowed(s, person, item, tier) && !item.votes.some((v) => v.uid === uid));
       if (issued.epoch !== item.epoch && item.tier !== tier) {
@@ -598,17 +627,24 @@ async function decide(ctx, input) {
         kind: 'vote',
         replaces: session.replaces || null,
       });
-      tx.set(participant(s, ctx), {
-        ...answered(s, person, item.slot, true),
-        [key]: { lastVote: id, lastPhoto: item.id, lastToken: issued.token, current },
-      });
-      response = { vote: id, checkCompletion: !!state.final };
+      const updated = answered(s, person, item.slot, true);
+      const sessionAfter = { lastVote: id, lastPhoto: item.id, lastToken: issued.token, current };
+      const upcoming = candidate?.data();
+      if (hint && hint.ticket.until > ctx.clock() && eligible(ctx, s, updated, upcoming, hint)) {
+        following = assign(tx, ctx, s, upcoming, sessionAfter, updated, { unlock: hint.ticket });
+      } else {
+        tx.set(participant(s, ctx), { ...updated, [key]: sessionAfter });
+        if (current && Array.isArray(input.ready)) following = publicLease(current);
+      }
+      // An active next photo proves this batch still has work.
+      response = { vote: id, checkCompletion: !!state.final && !following };
     }
     tx.create(op, { signature, response, at: timestamp() });
-    return response;
+    // The one-time key is returned only on commit, never in the request log.
+    return following ? { ...response, next: following } : response;
   });
   if (response.checkCompletion) await complete(ctx, input.batch);
-  if (!undo) return { vote: response.vote };
+  if (!undo) return response.next ? { vote: response.vote, next: response.next } : { vote: response.vote };
   return response;
 }
 
@@ -669,7 +705,7 @@ export function createService({ db, bucket, store = archive, projects = catalog,
         return preview(ctx, input);
       case 'vote': {
         const result = await retryClosed(() => decide(ctx, input));
-        if (Array.isArray(input.ready)) {
+        if (!result.next && Array.isArray(input.ready)) {
           // Keep short-lived keys out of idempotency and vote records. If the
           // next lease fails, the client can request it again independently.
           try {

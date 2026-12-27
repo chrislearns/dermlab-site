@@ -89,6 +89,7 @@ async function visit(page, mode = '', status = 'open') {
           path: path.join(__dirname, '../assets/0.webp'),
         });
       case 'vote':
+        if (state.voteGate) await state.voteGate;
         state.votes.push(input);
         if (state.preview) {
           const { id, receipt, key } = state.preview[state.votes.length - 1];
@@ -261,6 +262,40 @@ test('the review flash and transition finish together at 300 ms for existing bat
   await page.clock.fastForward(1);
   await expect(yes).toBeEnabled();
   await expect(page.locator('.confirmation')).toHaveCount(0);
+  expect(state.votes.map((vote) => vote.answer)).toEqual(['yes']);
+});
+
+test('a slow vote clears the old photo at 300 ms and never accepts another answer while waiting', async ({
+  page,
+}) => {
+  await page.clock.install();
+  const state = await visit(page);
+  let release;
+  state.voteGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const photo = page.locator('#photo');
+  const yes = page.locator('#yes');
+  await page.locator('#begin').click();
+  await expect(yes).toBeEnabled();
+  const old = await photo.getAttribute('src');
+  await page.clock.pauseAt(new Date(Date.now() + 3000));
+  await page.keyboard.press('y');
+  await page.clock.fastForward(299);
+  await expect(photo).toHaveAttribute('src', old);
+  await page.clock.fastForward(1);
+  await expect(photo).toBeHidden();
+  await expect(photo).not.toHaveAttribute('src', /.+/);
+  await expect(page.locator('.confirmation')).toHaveCount(0);
+  await page.clock.fastForward(500);
+  await expect(page.locator('#photoMessage')).toBeVisible();
+  await expect(yes).toBeDisabled();
+  await page.keyboard.press('n');
+  release();
+  await expect(yes).toBeEnabled();
+  await expect(photo).toBeVisible();
+  await expect(photo).not.toHaveAttribute('src', old);
+  await expect(page.locator('#photoMessage')).toBeHidden();
   expect(state.votes.map((vote) => vote.answer)).toEqual(['yes']);
 });
 

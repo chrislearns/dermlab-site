@@ -601,7 +601,7 @@ const participantData = async (f, name) =>
   (await f.ref.collection('batches').doc('00').collection('participants').doc(f.uid(name)).get()).data();
 const receipt = (body) => body.subarray(-36).toString();
 
-test('five queued downloads lease nothing, unlock once and refill without repeating work', async () => {
+test('five queued downloads lease nothing, unlock once and refill without repeating work', async (t) => {
   const f = await fixture([0, 0], 9);
   await f.release();
   assert.equal((await f.ack('a')).bufferSize, 5);
@@ -628,7 +628,10 @@ test('five queued downloads lease nothing, unlock once and refill without repeat
   await rejects(f.submit('b', 'preview', previews[0]), 409);
 
   const args = { token: first.token, requestId: randomUUID(), answer: 'yes', ready };
+  const transactions = t.mock.method(db, 'runTransaction');
   const { vote, next } = await f.submit('a', 'vote', args);
+  assert.equal(transactions.mock.callCount(), 1, 'a warm vote should also assign the next photo');
+  transactions.mock.restore();
   assert.equal(next.preview.id, previews[0].id);
   const bytes = bodies[0];
   const key = await crypto.subtle.importKey(
@@ -738,4 +741,61 @@ test('a concurrent escalation invalidates a queued preview without counting as a
   await f.submit('resident', 'image', next);
   await f.vote('resident', 'yes', next);
   assert.deepEqual(await f.submit('resident', 'next', { ready }), { cursor: null });
+});
+
+test('new higher-tier work takes priority over a ready lower-tier preview on a warm vote', async () => {
+  const f = await fixture([0, 0], 3);
+  await overlap(f, ['resident/1']);
+  const first = await f.lease('resident');
+  const { previews } = await f.submit('resident', 'prefetch', first);
+  const ready = [receipt(await f.submit('resident', 'preview', previews[0]))];
+  const { reviewBuffer } = await participantData(f, 'resident');
+  // Route two other reviewers to the second queued item while the first
+  // encrypted preview remains valid and available in the resident's tab.
+  const target = reviewBuffer[1];
+  const directory = f.ref.collection('batches').doc('00').collection('queue').doc('0');
+  const original = (await directory.get()).data();
+  const others = { ...original };
+  delete others['p' + target.slot];
+  await directory.update(Object.fromEntries(Object.keys(others).map((key) => [key, null])));
+  await f.vote('a', 'unsure');
+  await f.vote('b', 'unsure');
+  await directory.update(others);
+  const vote = await f.submit('resident', 'vote', {
+    token: first.token,
+    requestId: randomUUID(),
+    answer: 'yes',
+    ready,
+  });
+  assert.ok(vote.vote);
+  assert.equal(vote.next.preview, undefined);
+  const person = await participantData(f, 'resident');
+  assert.equal(person.review.current.photo, target.photo);
+  assert.equal(person.review.current.tier, 2);
+  assert.equal(person.review.current.served, false);
+  assert.equal(person.firstTier[target.slot], 0);
+  await rejects(f.vote('resident', 'no', vote.next), 409);
+});
+
+test('both slots filled during a vote invalidate the queued preview and preserve the vote', async () => {
+  const f = await fixture([0, 0], 2);
+  await f.release();
+  const first = await f.lease('a');
+  const { previews } = await f.submit('a', 'prefetch', first);
+  const ready = [receipt(await f.submit('a', 'preview', previews[0]))];
+  const person = await participantData(f, 'a');
+  const dir = f.ref.collection('batches').doc('00').collection('queue').doc('0');
+  await dir.update({ ['p' + (1 - person.reviewBuffer[0].slot)]: null });
+  const left = await f.lease('b');
+  const right = await f.lease('c');
+  const input = { token: first.token, requestId: randomUUID(), answer: 'no', ready };
+  const result = await f.submit('a', 'vote', input);
+  assert.ok(result.vote);
+  assert.deepEqual(result.next, { cursor: null });
+  assert.deepEqual(await f.submit('a', 'vote', input), result);
+  assert.equal((await f.call('a', 'info')).totals.count, 1);
+  assert.equal((await participantData(f, 'a')).firstTier.filter(Boolean).length, 1);
+  await f.vote('b', 'yes', left);
+  await f.vote('c', 'yes', right);
+  assert.deepEqual(await f.submit('a', 'next', { ready }), { cursor: null });
 });
