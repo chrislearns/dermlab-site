@@ -12,7 +12,6 @@ async function visit(page, mode = '', status = 'open') {
     events: [],
     acknowledged: false,
     admin: mode === 'admin',
-    preventRepeats: true,
     extraTiers: [],
   };
   await page.addInitScript((admin) => {
@@ -125,7 +124,6 @@ async function visit(page, mode = '', status = 'open') {
       case 'release':
       case 'dashboard':
         if (input.action === 'configure') {
-          if (input.preventRepeats !== undefined) state.preventRepeats = input.preventRepeats;
           if (input.extraTiers) state.extraTiers = input.extraTiers;
         }
         if (input.action === 'pause') state.status = 'paused';
@@ -135,7 +133,6 @@ async function visit(page, mode = '', status = 'open') {
           activeVersion: 1,
           current: state.status === 'unreleased' ? null : '00',
           queues: [1, 1619, 2, 3, 1],
-          preventRepeats: state.preventRepeats,
           extraTiers: state.extraTiers,
         });
       default:
@@ -216,11 +213,11 @@ test('batch release requires confirmation, controls work and admins can verify o
 }) => {
   const state = await visit(page, 'admin', 'unreleased');
   await expect(page.locator('#batchTitle')).toHaveText('No batch released');
-  await expect(page.locator('#prevent')).toBeChecked();
+  await expect(page.locator('#prevent')).toHaveCount(0);
+  await expect(page.locator('#admin')).not.toContainText(/prevent repeat|repeat prevention/i);
   await checkLayout(page);
-  await page.locator('#prevent').uncheck();
-  await expect(page.locator('#prevent')).not.toBeChecked();
   await page.locator('#release').click();
+  await expect(page.locator('#releaseDetails')).not.toContainText(/repeat prevention/i);
   await expect(page.locator('#confirm')).toBeDisabled();
   await page.locator('#cancel').click();
   expect(state.events.some((x) => x.action === 'release')).toBe(false);
@@ -228,6 +225,7 @@ test('batch release requires confirmation, controls work and admins can verify o
   await page.locator('#confirmId').fill('00');
   await page.locator('#confirm').click();
   await page.getByRole('button', { name: 'Pause batch' }).click();
+  expect(state.events.find((event) => event.action === 'release')).not.toHaveProperty('preventRepeats');
   await page.getByRole('button', { name: 'Resume batch' }).click();
   await expect(page.getByRole('link', { name: 'Resolve cases' })).toBeVisible();
   await page.locator('[name=outcome]').selectOption('sameTier');
@@ -263,6 +261,7 @@ test('admins can copy a safe member link and confirm overlapping tiers', async (
   await page.locator('#saveTiers').click();
   await expect(page.locator('#tierStatus')).toContainText('Saved');
   expect(state.extraTiers).toEqual(['resident/1', 'attending/2']);
+  expect(state.events.find((event) => event.action === 'configure')).not.toHaveProperty('preventRepeats');
   await checkLayout(page);
   await page.locator('#release').click();
   await expect(page.locator('#releaseDetails')).toContainText('medical students and residents');
