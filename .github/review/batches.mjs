@@ -1,0 +1,260 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { FieldValue } from 'firebase-admin/firestore';
+import { defaults, task, initial, revision, hash } from './policy.mjs';
+import { counts, inventory, preview } from './images.mjs';
+
+export const catalog = { 'derm1m-review': [task] };
+export const archive = { counts, inventory, preview };
+export class ReviewError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+export function requireThat(ok, status = 403, message = 'Access denied') {
+  if (!ok) throw new ReviewError(status, message);
+}
+export const conflict = (condition) =>
+  requireThat(condition, 409, 'Refresh your review. The assignment or batch has changed.');
+export const timestamp = FieldValue.serverTimestamp;
+export const readyKey = (tier, when, id) => tier + '/' + String(when).padStart(13, '0') + '/' + id;
+export const versionRef = (ref, version) => ref.collection('versions').doc(String(version));
+
+export async function provision(db, projects = catalog) {
+  for (const [project, definitions] of Object.entries(projects)) {
+    const root = db.collection('projects').doc(project);
+    for (const definition of definitions) {
+      const ref = root.collection('tasks').doc(definition.id);
+      const version = versionRef(ref, definition.version);
+      const data = { ...defaults, ...definition };
+      await db.runTransaction(async (tx) => {
+        const [parent, current, existing] = await tx.getAll(root, ref, version);
+        if (!parent.exists) throw Error('Review project missing');
+        if (existing.exists && !isDeepStrictEqual(existing.data(), data))
+          throw Error('Publish a new task version');
+        if (!existing.exists) tx.create(version, data);
+        if (!current.exists)
+          tx.create(ref, {
+            activeVersion: data.version,
+            current: null,
+            staging: null,
+            preventRepeats: data.preventRepeats,
+          });
+        else if (current.data().activeVersion < data.version) tx.update(ref, { activeVersion: data.version });
+      });
+    }
+  }
+}
+
+export function guardInput(value, pattern) {
+  requireThat(typeof value === 'string' && pattern.test(value), 400, 'Invalid input');
+  return value;
+}
+export function batchRef(ctx, id) {
+  guardInput(id, /^[a-f0-9]{2}$/);
+  requireThat(Object.hasOwn(ctx.store.counts, id), 400, 'Unknown batch');
+  return ctx.ref.collection('batches').doc(id);
+}
+export async function authorize(ctx, tx, admin = false) {
+  const { db, user, root, ref } = ctx;
+  const uid = user.uid;
+  const permission = admin
+    ? db.collection('projectAdmins').doc(uid)
+    : root.collection('applications').doc(uid);
+  const [project, profile, grant, current] = await tx.getAll(
+    root,
+    db.collection('profiles').doc(uid),
+    permission,
+    ref,
+  );
+  requireThat(
+    project.data()?.status === 'active' &&
+      profile.data()?.agreement?.version === 1 &&
+      profile.data().agreement.acceptedAt?.toMillis &&
+      grant.exists &&
+      current.exists,
+  );
+  const data = grant.data();
+  const role = admin ? 'admin' : data.qualification?.type;
+  if (!admin)
+    requireThat(
+      data.status === 'accepted' &&
+        !data.revokedAt &&
+        data.decidedAt &&
+        ['medical', 'resident', 'attending'].includes(role) &&
+        project.data().eligibleUserTypes?.includes(role),
+    );
+  return { task: current.data(), role };
+}
+export async function scope(ctx, tx, admin = false) {
+  const { task, role } = await authorize(ctx, tx, admin);
+  const ref = task.current && batchRef(ctx, task.current);
+  const batch = ref && (await tx.get(ref)).data();
+  const version = batch?.version ?? task.activeVersion;
+  const definition = (await tx.get(versionRef(ctx.ref, version))).data();
+  const tier = definition.tiers.indexOf(role) + 1;
+  requireThat(tier > 0);
+  const receipt = ctx.ref.collection('acknowledgements').doc(ctx.user.uid);
+  const acknowledged = (await tx.get(receipt)).data();
+  return {
+    task,
+    batch,
+    ref,
+    definition,
+    tier,
+    receipt,
+    acknowledged:
+      acknowledged?.version === version && acknowledged.revision === definition.onboarding.revision,
+  };
+}
+
+export async function complete(ctx, id) {
+  const ref = batchRef(ctx, id);
+  await ctx.db.runTransaction(async (tx) => {
+    const batch = (await tx.get(ref)).data();
+    if (batch?.status !== 'open') return;
+    const remaining = await tx.get(ref.collection('items').where('tier', '>', 0).limit(1));
+    if (remaining.empty && batch.staged === batch.size) {
+      tx.update(ref, { status: 'complete', completedAt: timestamp() });
+    }
+  });
+}
+
+const log = (ctx, tx, action, fields = {}) =>
+  tx.create(ctx.ref.collection('operations').doc(), {
+    uid: ctx.user.uid,
+    action,
+    at: timestamp(),
+    ...fields,
+  });
+
+async function release(ctx, id, preventRepeats) {
+  const ref = batchRef(ctx, id);
+  const size = ctx.store.counts[id];
+  const start = await ctx.db.runTransaction(async (tx) => {
+    const { task } = await authorize(ctx, tx, true);
+    const current = task.current && (await tx.get(batchRef(ctx, task.current))).data();
+    const previous = (await tx.get(ref)).data();
+    if (task.current === id && previous?.status === 'open') return previous;
+    conflict(!current || current.status === 'complete');
+    conflict(!task.staging || task.staging === id);
+    if (previous) {
+      conflict(previous.status === 'staging' && previous.preventRepeats === preventRepeats);
+      return previous;
+    }
+    conflict(task.preventRepeats === preventRepeats);
+    const definition = (await tx.get(versionRef(ctx.ref, task.activeVersion))).data();
+    const batch = {
+      id,
+      size,
+      revision,
+      seed: randomUUID(),
+      status: 'staging',
+      version: definition.version,
+      initialStep: definition.first.initial,
+      samplePercent: definition.samplePercent,
+      preventRepeats,
+      staged: 0,
+      requestedBy: ctx.user.uid,
+    };
+    tx.create(ref, batch);
+    tx.update(ctx.ref, { staging: id });
+    log(ctx, tx, 'stage', { batch: id, version: definition.version, preventRepeats });
+    return batch;
+  });
+  if (start.status === 'open') return;
+  const items = await ctx.store.inventory(ctx.bucket, id);
+  conflict(items.length === size && size > 0);
+  const digest = hash(JSON.stringify(items));
+  // Each checkpoint commits with its items. Concurrent retries resume at the same
+  // cursor and must see the exact same pinned object generations.
+  let offset = start.staged;
+  while (offset < size) {
+    offset = await ctx.db.runTransaction(async (tx) => {
+      const { task } = await authorize(ctx, tx, true);
+      const batch = (await tx.get(ref)).data();
+      if (batch.status === 'open') return size;
+      conflict(
+        task.staging === id && batch.status === 'staging' && (!batch.digest || batch.digest === digest),
+      );
+      const end = Math.min(batch.staged + 200, size);
+      for (let i = batch.staged; i < end; i++) {
+        const photo = items[i];
+        tx.create(ref.collection('items').doc(photo.id), {
+          ...photo,
+          slot: i,
+          tier: 1,
+          state: { ...initial, step: batch.initialStep },
+          ready: readyKey(1, 0, photo.id),
+          votes: [],
+          sequence: 0,
+          leases: [],
+          epoch: 0,
+          latest: null,
+        });
+      }
+      tx.update(ref, { staged: end, digest });
+      return end;
+    });
+  }
+  await ctx.db.runTransaction(async (tx) => {
+    const { task } = await authorize(ctx, tx, true);
+    const batch = (await tx.get(ref)).data();
+    if (batch.status === 'open') return;
+    conflict(
+      task.staging === id && batch.status === 'staging' && batch.staged === size && batch.digest === digest,
+    );
+    tx.update(ref, { status: 'open', openedAt: timestamp() });
+    tx.update(ctx.ref, { current: id, staging: null });
+    log(ctx, tx, 'release', { batch: id });
+  });
+}
+
+export async function manage(ctx, input) {
+  const { action, batch, preventRepeats } = input;
+  if (action === 'release') {
+    requireThat(input.confirm === batch && typeof preventRepeats === 'boolean', 400, 'Confirm the batch');
+    await release(ctx, batch, preventRepeats);
+  } else {
+    await ctx.db.runTransaction(async (tx) => {
+      const { task } = await authorize(ctx, tx, true);
+      if (action === 'configure') {
+        conflict(!task.staging && typeof preventRepeats === 'boolean');
+        tx.update(ctx.ref, { preventRepeats });
+        log(ctx, tx, action, { preventRepeats });
+        return;
+      }
+      const ref = batchRef(ctx, batch);
+      const current = (await tx.get(ref)).data();
+      const pause = action === 'pause';
+      conflict(task.current === batch && current?.status === (pause ? 'open' : 'paused'));
+      tx.update(ref, { status: pause ? 'paused' : 'open' });
+      log(ctx, tx, action, { batch });
+    });
+  }
+  return dashboard(ctx);
+}
+
+export async function dashboard(ctx) {
+  const { task } = await ctx.db.runTransaction((tx) => authorize(ctx, tx, true));
+  const queues = [0, 0, 0, 0, 0];
+  if (task.current) {
+    await complete(ctx, task.current);
+    const items = batchRef(ctx, task.current).collection('items');
+    await Promise.all(
+      queues.map(async (_, tier) => {
+        queues[tier] = (await items.where('tier', '==', tier).count().get()).data().count;
+      }),
+    );
+  }
+  const docs = await ctx.ref
+    .collection('batches')
+    .select('status', 'version', 'size', 'staged', 'preventRepeats')
+    .get();
+  const states = new Map(docs.docs.map((s) => [s.id, s.data()]));
+  const batches = Object.entries(ctx.store.counts)
+    .sort()
+    .map(([id, size]) => ({ id, size, status: 'unreleased', ...states.get(id) }));
+  return { batches, queues, ...task };
+}

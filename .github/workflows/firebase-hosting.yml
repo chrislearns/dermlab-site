@@ -69,7 +69,7 @@ jobs:
 
   publish-rules:
     name: Publish Firestore rules
-    needs: [build, rules]
+    needs: [build, rules, review-tests]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -100,7 +100,7 @@ jobs:
         run: node .github/publish-rules.mjs
 
   deploy:
-    needs: [build, rules]
+    needs: [build, rules, review-tests]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DERMLAB_HOSTING_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: dermlab-production
@@ -125,3 +125,78 @@ jobs:
           service_account: ${{ vars.DERMLAB_DEPLOY_SERVICE_ACCOUNT }}
       - name: Deploy reviewed site to Firebase Hosting
         run: npx --yes firebase-tools@13.29.1 deploy --only hosting --project dermlab-223b5 --non-interactive
+
+  review-tests:
+    name: Review service tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Test review authorization, transactions, images and routing
+        run: |
+          npm ci --prefix .github/review --ignore-scripts --no-audit
+          npm audit --prefix .github/review --omit=dev --audit-level=high
+          npm install --no-save --no-package-lock --ignore-scripts firebase-tools@14.12.1 eventsource-parser@3.1.1
+          npx firebase emulators:exec --only firestore --project demo-dermlab "node --test .github/review/*.test.mjs"
+      - name: Check the production container
+        run: docker build .github/review
+
+  publish-review:
+    name: Publish review service
+    needs: [build, rules, review-tests, publish-rules]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: dermlab-firestore
+    concurrency:
+      group: dermlab-review-live
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IMAGE: us-central1-docker.pkg.dev/dermlab-223b5/dermlab/review
+      CLOUDSDK_CORE_PROJECT: dermlab-223b5
+      CLOUDSDK_RUN_REGION: us-central1
+      RUNTIME: dermlab-review-api@dermlab-223b5.iam.gserviceaccount.com
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build only the reviewed service directory
+        run: docker build --tag "$IMAGE:$GITHUB_SHA" .github/review
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        id: google
+        with:
+          workload_identity_provider: projects/11533392174/locations/global/workloadIdentityPools/dermlab-github/providers/dermlab-main
+          service_account: dermlab-review-deploy@dermlab-223b5.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Publish by commit and verify the serving revision
+        env:
+          CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          GH_TOKEN: ${{ github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/review-registry
+        run: |
+          set -euo pipefail
+          echo "$CLOUDSDK_AUTH_ACCESS_TOKEN" | docker login -u oauth2accesstoken --password-stdin us-central1-docker.pkg.dev
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker logout us-central1-docker.pkg.dev
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gcloud run deploy dermlab-review --quiet --image "$IMAGE:$GITHUB_SHA" \
+            --region us-central1 --service-account "$RUNTIME" --memory 1Gi --cpu 1 \
+            --concurrency 4 --max-instances 8 --min-instances 0 --timeout 120 \
+            --set-env-vars "RELEASE_SHA=$GITHUB_SHA" --port 8080
+          gcloud run services describe dermlab-review --region us-central1 --format=json > "$RUNNER_TEMP/service.json"
+          node .github/verify-review.mjs "$RUNNER_TEMP/service.json"

@@ -1,0 +1,455 @@
+import { randomUUID, randomInt } from 'node:crypto';
+import { FieldValue } from 'firebase-admin/firestore';
+import {
+  catalog,
+  archive,
+  requireThat,
+  conflict,
+  guardInput,
+  batchRef,
+  scope,
+  readyKey,
+  timestamp,
+  complete,
+  manage,
+  dashboard,
+} from './batches.mjs';
+import { hash, replay } from './policy.mjs';
+import { report, history, reconcile } from './reports.mjs';
+
+const lifetime = 15 * 60 * 1000;
+const participant = (s, ctx) => s.ref.collection('participants').doc(ctx.user.uid);
+const totalRef = (ctx, uid) => ctx.ref.collection('totals').doc(uid);
+const sessionKey = (s) => (s.tier === 4 ? 'adjudication' : 'review');
+const imageRef = (s, id) => s.ref.collection('items').doc(id);
+const voteRef = (ctx, id) => ctx.ref.collection('votes').doc(id);
+function validate(s, input, undo = false) {
+  conflict(
+    s.acknowledged &&
+      s.batch &&
+      (s.batch.status === 'open' || (undo && s.batch.status === 'complete')) &&
+      s.batch.id === input.batch &&
+      s.batch.version === input.version &&
+      !s.task.staging,
+  );
+}
+function leased(item, current, uid, now) {
+  return !!current && item?.leases.some((l) => l.uid === uid && l.token === current.token && l.until > now);
+}
+// Two first-pass slots let independent readers work at once. Each subsequent
+// tier takes one reader. Only the earliest expiry needs to be indexed.
+function availability(item, leases, now) {
+  const capacity = item.tier === 1 ? 2 : 1;
+  const when = leases.length < capacity ? now : Math.min(...leases.map((l) => l.until));
+  return readyKey(item.tier, when, item.id);
+}
+function assign(tx, ctx, s, item, session, previous = {}) {
+  const now = ctx.clock();
+  const until = now + lifetime;
+  const lease = { uid: ctx.user.uid, token: randomUUID(), until };
+  const current = {
+    photo: item.id,
+    token: lease.token,
+    until,
+    epoch: item.epoch,
+    tier: s.tier,
+    served: false,
+  };
+  const leases = [...item.leases.filter((l) => l.until > now), lease];
+  tx.update(imageRef(s, item.id), { leases, ready: availability(item, leases, now) });
+  const seen = Buffer.from(previous.seen || Buffer.alloc(Math.ceil(s.batch.size / 8)));
+  seen[item.slot >> 3] |= 1 << item.slot % 8;
+  tx.set(participant(s, ctx), { ...previous, seen, [sessionKey(s)]: { ...session, current } });
+  return { token: current.token, until };
+}
+function publicLease(current) {
+  return { token: current.token, until: current.until };
+}
+
+async function info(ctx, input) {
+  return ctx.db.runTransaction(async (tx) => {
+    const s = await scope(ctx, tx, input.admin);
+    const { definition: d, batch } = s;
+    const totals = (await tx.get(totalRef(ctx, ctx.user.uid))).data();
+    const session = batch && (await tx.get(participant(s, ctx))).data()?.[sessionKey(s)];
+    if (input.action === 'acknowledge') {
+      conflict(input.version === d.version && input.revision === d.onboarding.revision);
+      if (!s.acknowledged)
+        tx.set(s.receipt, { version: d.version, revision: d.onboarding.revision, at: timestamp() });
+      s.acknowledged = true;
+    }
+    return {
+      name: d.name,
+      question: d.question,
+      presentation: d.presentation,
+      onboarding: d.onboarding,
+      version: d.version,
+      tier: s.tier,
+      acknowledged: s.acknowledged,
+      batch: batch?.id || null,
+      status: batch?.status || 'unreleased',
+      totals: totals || {},
+      lastVote: session?.lastVote || null,
+    };
+  });
+}
+
+async function next(ctx, input) {
+  return ctx.db.runTransaction(async (tx) => {
+    const s = await scope(ctx, tx, input.admin);
+    validate(s, input);
+    const previous = (await tx.get(participant(s, ctx))).data() || {};
+    const session = previous[sessionKey(s)] || {};
+    if (session.current) {
+      const item = (await tx.get(imageRef(s, session.current.photo))).data();
+      if (leased(item, session.current, ctx.user.uid, ctx.clock())) return publicLease(session.current);
+    }
+    const seen = previous.seen || [];
+    const start = guardInput(input.cursor || '', /^(?:[1-4]\/\d{13}\/[a-f0-9]{64})?$/);
+    if (start) conflict(start.startsWith(s.tier + '/'));
+    // The index is only a hint. Read a projection outside the transaction's
+    // lock set, then recheck the single candidate against transactional state.
+    const available = s.ref
+      .collection('items')
+      .orderBy('ready')
+      .startAfter(start || s.tier + '/')
+      .endAt(readyKey(s.tier, ctx.clock(), '~'))
+      .limit(40);
+    const page = await available.select('slot', 'ready').get();
+    const choices = page.docs.filter((doc) => {
+      const slot = doc.get('slot');
+      return !s.batch.preventRepeats || !(seen[slot >> 3] & (1 << slot % 8));
+    });
+    while (choices.length) {
+      const doc = choices.splice(randomInt(choices.length), 1)[0];
+      const item = (await tx.get(doc.ref)).data();
+      if (
+        item.tier !== s.tier ||
+        item.ready !== doc.get('ready') ||
+        item.votes.some((v) => v.uid === ctx.user.uid)
+      )
+        continue;
+      return assign(tx, ctx, s, item, { ...session, suspended: null }, previous);
+    }
+    return { cursor: page.size === 40 ? page.docs.at(-1).data().ready : null };
+  });
+}
+
+async function loadLease(tx, ctx, s, input) {
+  const person = (await tx.get(participant(s, ctx))).data();
+  const session = person?.[sessionKey(s)];
+  const current = session?.current;
+  conflict(current && input.token === current.token);
+  const item = (await tx.get(imageRef(s, current.photo))).data();
+  conflict(item.tier === s.tier && leased(item, current, ctx.user.uid, ctx.clock()));
+  return { item, session, person };
+}
+
+async function image(ctx, input) {
+  async function check(served = false) {
+    return ctx.db.runTransaction(async (tx) => {
+      const s = await scope(ctx, tx, input.admin);
+      validate(s, input);
+      const { item, session } = await loadLease(tx, ctx, s, input);
+      if (served && !session.current.served)
+        tx.update(participant(s, ctx), { [sessionKey(s) + '.current.served']: true });
+      return item;
+    });
+  }
+  const item = await check();
+  const bytes = await ctx.store.preview(ctx.bucket, input.batch, item);
+  await check(true);
+  return bytes;
+}
+
+function updateTotals(tx, ctx, vote, oldResult, newResult) {
+  const change = {};
+  if (newResult?.counted === false) change.creditOnly = FieldValue.increment(1);
+  const count = Number(!!newResult) - Number(!!oldResult);
+  if (count) {
+    change.count = FieldValue.increment(count);
+    change[vote.answer] = FieldValue.increment(count);
+  }
+  const outcomes = {
+    overturned: (result) => result?.overturns.length > 0,
+    sameTier: (result) => !!result?.overturns.some((r) => r.kind === 'same-tier'),
+    higherTier: (result) => !!result?.overturns.some((r) => r.kind === 'higher-tier'),
+  };
+  for (const [key, test] of Object.entries(outcomes)) {
+    const delta = Number(test(newResult)) - Number(test(oldResult));
+    if (delta) change[key] = FieldValue.increment(delta);
+  }
+  if (Object.keys(change).length) tx.set(totalRef(ctx, vote.uid), change, { merge: true });
+}
+
+// Keep the ledger, counters, reversible exclusion and append-only event in the
+// same commit. Only the active path (at most seven voters) is replayed.
+function record(tx, ctx, s, item, votes, event) {
+  const ref = imageRef(s, item.id);
+  const before = replay(item.id, item.votes, s.batch, s.definition);
+  const after = replay(item.id, votes, s.batch, s.definition);
+  const index = new Map(before.results.map((r) => [r.id, r]));
+  const actionRef = ref.collection('actions').doc(event.id);
+  const sequence = item.sequence + 1;
+  const at = timestamp();
+  tx.create(actionRef, {
+    ...event,
+    at,
+    sequence,
+    previous: item.latest,
+    before: before.state,
+    after: after.state,
+    sampling: event.kind === 'vote' ? after.chain.at(-1).sampling : null,
+  });
+  for (const [i, v] of votes.entries()) {
+    const result = after.results[i];
+    const old = index.get(v.id);
+    const vote = voteRef(ctx, v.id);
+    const fields = {
+      ...result,
+      sameTier: result.overturns.some((r) => r.kind === 'same-tier'),
+      higherTier: result.overturns.some((r) => r.kind === 'higher-tier'),
+    };
+    if (!old)
+      tx.create(vote, {
+        ...v,
+        ...fields,
+        project: ctx.root.id,
+        task: ctx.ref.id,
+        version: s.batch.version,
+        batch: s.batch.id,
+        photo: item.id,
+        revision: s.batch.revision,
+        at,
+        active: true,
+        counted: true,
+        sequence,
+        previous: item.latest,
+        reason: after.state.reason || 'continue',
+        replaces: event.replaces,
+      });
+    else tx.update(vote, fields);
+    updateTotals(tx, ctx, v, old, result);
+  }
+  if (event.kind === 'undo') {
+    const v = item.votes.at(-1);
+    tx.update(voteRef(ctx, v.id), { active: false, undoneAt: at, reversedBy: event.id });
+    updateTotals(tx, ctx, v, index.get(v.id), null);
+  }
+  if (after.state.final === 'no' || before.state.final === 'no') {
+    tx.set(ctx.ref.collection('exclusions').doc(item.id), {
+      active: after.state.final === 'no',
+      revision: s.batch.revision,
+      photo: item.id,
+      batch: s.batch.id,
+      version: s.batch.version,
+      action: event.id,
+      at,
+      scope: 'all-matching-pairs',
+    });
+  }
+  const tier = after.state.tier;
+  const closed = event.kind === 'undo' || tier !== item.tier;
+  if (closed)
+    tx.create(ref.collection('transitions').doc(String(item.epoch)), {
+      action: event.id,
+      kind: event.kind,
+      from: item.tier,
+      to: tier,
+    });
+  const leases = closed ? [] : item.leases.filter((l) => l.uid !== ctx.user.uid && l.until > ctx.clock());
+  tx.update(ref, {
+    votes,
+    state: after.state,
+    tier,
+    latest: event.id,
+    sequence,
+    leases,
+    epoch: item.epoch + Number(closed),
+    ready: tier ? availability({ ...item, tier }, leases, ctx.clock()) : null,
+  });
+  return after.state;
+}
+async function decide(ctx, input) {
+  const uid = ctx.user.uid;
+  const id = hash(uid + ':' + guardInput(input.requestId, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/));
+  const undo = input.action === 'undo';
+  const op = ctx.ref.collection('requests').doc(id);
+  const signature = hash(
+    JSON.stringify([
+      input.action,
+      input.batch,
+      input.version,
+      input.admin,
+      input.token,
+      input.answer,
+      input.vote,
+    ]),
+  );
+  const response = await ctx.db.runTransaction(async (tx) => {
+    const s = await scope(ctx, tx, input.admin);
+    const old = (await tx.get(op)).data();
+    if (old) {
+      conflict(old.signature === signature);
+      return old.response;
+    }
+    if (!undo && s.batch?.id !== input.batch) {
+      // A new release may have started while the last page was still open.
+      s.ref = batchRef(ctx, input.batch);
+      s.batch = (await tx.get(s.ref)).data();
+      conflict(s.batch?.status === 'complete');
+    }
+    if (undo) validate(s, input, true);
+    else
+      conflict(
+        s.batch &&
+          s.batch.id === input.batch &&
+          s.batch.version === input.version &&
+          ['open', 'complete'].includes(s.batch.status),
+      );
+    const key = sessionKey(s);
+    let response;
+    if (undo) {
+      const person = (await tx.get(participant(s, ctx))).data();
+      const session = person?.[key];
+      conflict(session?.lastVote && session.lastVote === input.vote);
+      const item = (await tx.get(imageRef(s, session.lastPhoto))).data();
+      const last = item.votes.at(-1);
+      // A later action permanently locks earlier votes, even if itself undone.
+      requireThat(
+        item.latest === input.vote && last?.id === input.vote && last.uid === uid && last.tier === s.tier,
+        409,
+        'A later review has locked this answer.',
+      );
+      const event = { id, kind: 'undo', uid, reverses: input.vote, tier: s.tier };
+      record(tx, ctx, s, item, item.votes.slice(0, -1), event);
+      if (s.batch.status === 'complete') tx.update(s.ref, { status: 'open', completedAt: null });
+      // Park the already loaded next photo until this correction is submitted.
+      response = assign(
+        tx,
+        ctx,
+        s,
+        { ...item, tier: s.tier, epoch: item.epoch + 1, leases: [] },
+        { lastVote: null, suspended: session.current || null, replaces: input.vote },
+        person,
+      );
+    } else {
+      requireThat(
+        (s.tier === 4 ? ['yes', 'no', 'exclude'] : ['yes', 'no', 'unsure']).includes(input.answer),
+        400,
+        'Invalid answer',
+      );
+      const person = (await tx.get(participant(s, ctx))).data();
+      const session = person?.[key];
+      const issued = session?.current;
+      conflict(
+        issued?.served &&
+          input.token === issued.token &&
+          issued.tier === s.tier &&
+          issued.until > ctx.clock(),
+      );
+      const item = (await tx.get(imageRef(s, issued.photo))).data();
+      conflict(!item.votes.some((v) => v.uid === uid));
+      if (issued.epoch !== item.epoch && item.tier !== s.tier) {
+        // A valid, previously viewed assignment lost the race to a deciding
+        // vote. Credit work once without touching the decision or undo lock.
+        const closure = (
+          await tx.get(imageRef(s, item.id).collection('transitions').doc(String(issued.epoch)))
+        ).data();
+        conflict(closure?.kind === 'vote' && closure.from === issued.tier);
+        const receipt = {
+          id,
+          uid,
+          project: ctx.root.id,
+          task: ctx.ref.id,
+          version: s.batch.version,
+          batch: s.batch.id,
+          photo: item.id,
+          revision: s.batch.revision,
+          at: timestamp(),
+          tier: s.tier,
+          answer: input.answer,
+          active: true,
+          counted: false,
+          outcome: 'credit-only',
+          closedBy: closure.action,
+          route: 'late',
+          overturns: [],
+          decisionActions: [],
+          higherTier: false,
+          sameTier: false,
+        };
+        tx.create(voteRef(ctx, id), receipt);
+        updateTotals(tx, ctx, receipt, null, receipt);
+        tx.set(participant(s, ctx), { ...person, [key]: { lastVote: null, current: null } });
+        response = { vote: null };
+        tx.create(op, { signature, response, at: timestamp() });
+        return response;
+      }
+      validate(s, input);
+      conflict(item.tier === s.tier && leased(item, issued, uid, ctx.clock()));
+      const suspended = session.suspended;
+      let current = null;
+      if (suspended) {
+        const held = (await tx.get(imageRef(s, suspended.photo))).data();
+        if (leased(held, suspended, uid, ctx.clock())) current = suspended;
+      }
+      const vote = { id, uid, tier: s.tier, route: item.state.route, answer: input.answer };
+      const state = record(tx, ctx, s, item, [...item.votes, vote], {
+        ...vote,
+        kind: 'vote',
+        replaces: session.replaces || null,
+      });
+      tx.set(participant(s, ctx), { ...person, [key]: { lastVote: id, lastPhoto: item.id, current } });
+      response = { vote: id, checkCompletion: !!state.final };
+    }
+    tx.create(op, { signature, response, at: timestamp() });
+    return response;
+  });
+  if (response.checkCompletion) await complete(ctx, input.batch);
+  if (!undo) return { vote: response.vote };
+  return response;
+}
+
+export function createService({ db, bucket, store = archive, projects = catalog, clock = Date.now }) {
+  return async (user, input) => {
+    requireThat(
+      user?.email_verified === true && user.email && typeof user.uid === 'string' && !user.uid.includes('/'),
+    );
+    const { project, task, action } = input;
+    requireThat(
+      Object.hasOwn(projects, project) && projects[project].some((t) => t.id === task),
+      404,
+      'Unknown task',
+    );
+    const root = db.collection('projects').doc(project);
+    const ctx = { user, db, bucket, root, ref: root.collection('tasks').doc(task), store, clock };
+    switch (action) {
+      case 'info':
+      case 'acknowledge':
+        return info(ctx, input);
+      case 'next':
+        return next(ctx, input);
+      case 'image':
+        return image(ctx, input);
+      case 'vote':
+      case 'undo':
+        return decide(ctx, input);
+      case 'dashboard':
+        return dashboard(ctx);
+      case 'configure':
+      case 'pause':
+      case 'resume':
+      case 'release':
+        return manage(ctx, input);
+      case 'report':
+        return report(ctx, input);
+      case 'history':
+        return history(ctx, input);
+      case 'reconcile':
+        return reconcile(ctx, input);
+      default:
+        throw new Error('Unsupported operation');
+    }
+  };
+}

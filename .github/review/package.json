@@ -1,0 +1,9 @@
+{
+  "name": "dermlab-review-service",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "firebase-admin": "14.7.0",
+    "sharp": "0.35.6"
+  }
+}
