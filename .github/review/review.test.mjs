@@ -359,3 +359,53 @@ test('stale queue hints cannot bypass capacity or a tier change', async () => {
   await f.vote('resident', 'yes', resident);
   assert.equal((await page.get()).data().p0, null);
 });
+
+test('a closed transaction retries once without duplicating a lease or credit and other errors propagate', async (t) => {
+  const f = await fixture();
+  await f.release();
+  await f.ack('a');
+  const transaction = db.runTransaction.bind(db);
+  const closed = Object.assign(new Error('Closed'), {
+    code: 3,
+    details: 'Transaction is invalid or closed.',
+  });
+  let attempts = 0,
+    failure = closed,
+    committed;
+  t.mock.method(db, 'runTransaction', async (...args) => {
+    const result = await transaction(...args);
+    attempts++;
+    if (failure) {
+      committed = result;
+      const error = failure;
+      failure = null;
+      throw error;
+    }
+    return result;
+  });
+  const lease = await f.submit('a', 'next');
+  assert.equal(attempts, 2);
+  assert.equal(lease.token, committed.token);
+  await f.submit('a', 'image', lease);
+  failure = closed;
+  const answer = await f.vote('a', 'yes', lease);
+  assert.equal(answer.vote, committed.vote);
+  assert.equal((await f.call('a', 'info')).totals.count, 1);
+  failure = Object.assign(new Error('Bad request'), { code: 3, details: 'Invalid input' });
+  const before = attempts;
+  await assert.rejects(f.submit('a', 'next'), /Bad request/);
+  assert.equal(attempts, before + 1);
+});
+
+test('simultaneous requests on separate service instances converge on one assignment', async () => {
+  const f = await fixture([0, 0], 3);
+  await f.release();
+  await f.ack('a');
+  const worker = createService({ db, projects: f.projects, store: f.store });
+  const user = { uid: f.uid('a'), email: 'fixture@example.org', email_verified: true };
+  const args = { project: f.project, task: 'relevance', action: 'next', batch: '00', version: 1 };
+  const [local, other] = await Promise.all([f.submit('a', 'next'), worker(user, args)]);
+  assert.equal(local.token, other.token);
+  const items = await f.ref.collection('batches').doc('00').collection('items').get();
+  assert.equal(items.docs.flatMap((x) => x.data().leases).length, 1);
+});

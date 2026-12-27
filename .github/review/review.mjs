@@ -1,4 +1,5 @@
 import { randomUUID, randomInt } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { FieldValue } from 'firebase-admin/firestore';
 import {
   catalog,
@@ -466,7 +467,36 @@ async function decide(ctx, input) {
   return response;
 }
 
+// The SDK retries aborted transactions, but a lock timeout can also surface
+// as an already-closed transaction. Only retry this exact case, once. The
+// assignment lease and vote/undo request ID make these operations idempotent.
+async function retryClosed(run) {
+  try {
+    return await run();
+  } catch (error) {
+    if (error.code !== 3 || error.details !== 'Transaction is invalid or closed.') throw error;
+    await delay(randomInt(50, 200));
+    return run();
+  }
+}
+
 export function createService({ db, bucket, store = archive, projects = catalog, clock = Date.now }) {
+  // Stagger requests from multiple tabs on the same worker. Never share a
+  // response. Each request still rechecks access and the database transaction
+  // remains authoritative across workers.
+  const pending = new Map();
+  async function requestLease(ctx, input) {
+    const uid = ctx.user.uid;
+    const run = () => retryClosed(() => next(ctx, input));
+    const previous = pending.get(uid);
+    const current = previous ? previous.then(run, run) : run();
+    pending.set(uid, current);
+    try {
+      return await current;
+    } finally {
+      if (pending.get(uid) === current) pending.delete(uid);
+    }
+  }
   return async (user, input) => {
     requireThat(
       user?.email_verified === true && user.email && typeof user.uid === 'string' && !user.uid.includes('/'),
@@ -485,12 +515,12 @@ export function createService({ db, bucket, store = archive, projects = catalog,
       case 'acknowledge':
         return info(ctx, input);
       case 'next':
-        return next(ctx, input);
+        return requestLease(ctx, input);
       case 'image':
         return image(ctx, input);
       case 'vote':
       case 'undo':
-        return decide(ctx, input);
+        return retryClosed(() => decide(ctx, input));
       case 'dashboard':
         return dashboard(ctx);
       case 'configure':
