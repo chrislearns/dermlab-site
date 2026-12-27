@@ -182,12 +182,8 @@ export function review(call, adjudicate) {
     } while (cursor);
     task = await call('info');
     progress.textContent = '';
-    finish(
-      'All caught up',
-      task.status === 'complete'
-        ? 'This batch is complete.'
-        : 'There are no photos waiting for you right now.',
-    );
+    if (task.status === 'complete') return finish('Batch complete', 'All required reviews are in.');
+    finish('All caught up', 'There are no photos waiting for you right now.');
   }
   async function load() {
     progress.textContent = 'Checking access…';

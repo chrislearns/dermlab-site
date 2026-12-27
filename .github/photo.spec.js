@@ -67,9 +67,11 @@ async function visit(page, mode = '', status = 'open') {
         });
       case 'vote':
         state.votes.push(input);
+        if (state.votes.length === 3) state.status = 'complete';
         return json({ vote: input.requestId });
       case 'undo':
         expect(input.vote).toBe(state.votes.pop().requestId);
+        state.status = 'open';
         return json(lease);
       case 'report':
         return json({
@@ -189,6 +191,7 @@ test('instructions, independent answers, visible flashes, pause, last-photo undo
     await expect(page.locator('.confirmation')).toHaveText(new RegExp(choice, 'i'));
     await page.keyboard.press('y');
   }
+  await expect(page.locator('#finishedTitle')).toHaveText('Batch complete');
   await expect(page.locator('#undoFinal')).toBeVisible();
   expect(state.votes.map((v) => v.answer)).toEqual(['yes', 'no', 'unsure']);
   if (isMobile) await page.locator('#undoFinal').click();

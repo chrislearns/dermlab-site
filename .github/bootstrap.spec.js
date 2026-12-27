@@ -12,3 +12,9 @@ test('hosted Firebase bootstrap works with the production SDK', async ({ page, b
   await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible({ timeout: 15000 });
   await expect(page.locator('#profile')).toBeHidden();
 });
+
+test('the real SDK shows the signed-out boundary on direct review links', async ({page}) => {
+  await page.goto('/account/review/');
+  await expect(page.locator('#status')).toContainText('Sign in to your verified account', {timeout:15000});
+  await expect(page.locator('#review')).toBeEmpty();
+});
