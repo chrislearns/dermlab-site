@@ -4,18 +4,21 @@ import { reviewTarget, reviewPath } from './review-link.mjs?v=2';
 import { projects } from './projects.mjs?v=18';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=1';
-import { discovery } from './discovery.mjs?v=18';
-import { overview } from './overview.mjs?v=17';
-import { applicationReview } from './reviews.mjs?v=17';
+import { discovery } from './discovery.mjs?v=19';
+import { overview } from './overview.mjs?v=18';
+import { applicationReview } from './reviews.mjs?v=18';
+import { memberDirectory } from './members.mjs?v=1';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
 const projectRoute = () => /^#project\/([a-z0-9][a-z0-9-]{0,79})$/.exec(location.hash)?.[1];
 import { agreementVersion, hasCurrentAgreement } from './agreement.mjs?v=12';
-import { typePicker, profileIssues } from './qualification.mjs?v=16';
+import { typePicker, profileIssues } from './qualification.mjs?v=17';
+import { phoneField } from './phone.mjs?v=1';
 const fields = ['firstName', 'lastName', 'institution'];
 const profile = get('profile');
 const picker = typePicker(profile);
+const phone = phoneField(profile);
 const emailForm = get('change-email');
 const message = get('message');
 const emailMessage = get('email-message');
@@ -37,10 +40,11 @@ async function initialize() {
   });
   const api = projects(database, firestore);
   const showCollaboration = collaboration(database, firestore);
-  const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications);
+  const members = memberDirectory(api, () => isAdmin && adminView && savedProfile ? auth.currentUser : null);
+  const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications, members);
   const showProjects = overview(api, project => {
     if (isAdmin && adminView && auth.currentUser) reviews.open(project, auth.currentUser);
-  });
+  }, members.open);
   const showDiscovery = discovery(api, () => signIn.click(), project => {
     const user = auth.currentUser;
     if (!user) return;
@@ -50,7 +54,7 @@ async function initialize() {
       snapshot => {
         if (!snapshot.metadata.fromCache && !snapshot.exists()) lostAccess();
       }, lostAccess));
-  });
+  }, members.open);
   let returnProject = '';
   const returnReview = new URLSearchParams(location.search).get('review') === '1'
     ? reviewTarget(location.search) : null;
@@ -105,6 +109,7 @@ async function initialize() {
   get('admin-view').onclick = () => switchView(true);
 
   function render() {
+    members.close();
     reviews.close();
     const user = auth.currentUser;
     const signup = !user && location.hash === '#signup';
@@ -192,13 +197,14 @@ async function initialize() {
     if (!editing && !enrolling) clearValidation();
     if (editing && !wasEditing) {
       picker.load(savedProfile.qualification, savedProfile.institution);
+      phone.load(savedProfile.phone);
       for (const name of ['firstName', 'lastName']) get(name).value = savedProfile[name] || '';
     }
     refreshForm();
   }
 
   function sameProfile(values) {
-    return savedProfile && fields.every(id => values[id] === savedProfile[id]) &&
+    return savedProfile && values.phone === savedProfile.phone && fields.every(id => values[id] === savedProfile[id]) &&
       Object.entries(values.qualification).every(([k, value]) => savedProfile.qualification[k] === value);
   }
   function refreshForm() {
@@ -212,7 +218,7 @@ async function initialize() {
     const values = Object.fromEntries(fields.map(id => [id, get(id).value.trim()]));
     const qualification = picker.read();
     if (get('independent').checked) values.institution = 'Independent';
-    return { ...values, qualification };
+    return { ...values, phone: phone.read(), qualification };
   }
 
   function clearValidation() {
@@ -222,6 +228,7 @@ async function initialize() {
       field.removeAttribute('aria-invalid');
       field.removeAttribute('aria-describedby');
     }
+    get('phone').setAttribute('aria-describedby', 'phone-help');
   }
 
   function validateProfile(submit) {
@@ -236,7 +243,7 @@ async function initialize() {
       note.className = 'field-error';
       note.textContent = description;
       field.setAttribute('aria-invalid', 'true');
-      field.setAttribute('aria-describedby', note.id);
+      field.setAttribute('aria-describedby', id === 'phone' ? note.id + ' phone-help' : note.id);
       field.closest('label').append(note);
     }
     const missing = Object.keys(errors);
@@ -338,6 +345,7 @@ async function initialize() {
       savedProfile = !updating && receipt ? stored : null;
       if (stored && !savedProfile) {
         picker.load(stored.qualification, stored.institution);
+        phone.load(stored.phone);
         for (const field of ['firstName', 'lastName']) get(field).value = stored[field] || '';
       }
       if (savedProfile && returnReview) return location.replace(reviewPath(returnReview));

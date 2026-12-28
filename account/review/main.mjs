@@ -1,6 +1,6 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { profileIssues } from '../qualification.mjs?v=16';
+import { profileIssues } from '../qualification.mjs?v=17';
 import { hasCurrentAgreement } from '../agreement.mjs?v=12';
 import {
   doc,

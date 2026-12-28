@@ -25,6 +25,7 @@ async function visit(page, mode = '', status = 'open', hash = '') {
         admin,
         profile: {
           firstName: 'Alex',
+          phone: '+12025550123',
           lastName: 'Lee',
           institution: 'Lab',
           qualification: { type: 'attending', email: 'a@hospital.org' },
@@ -531,6 +532,7 @@ test('the shared link carries only the task through sign-in and profile completi
   await page.locator('#sign-in').click();
   await expect(page).toHaveURL(/#update-profile$/);
   await page.locator('#graduationMonth').selectOption('5');
+  await page.locator('#phone').fill('+44 20 7946 0123');
   await page.locator('#agree').check();
   await page.locator('#save-profile').click();
   await expect(page).toHaveURL(memberPath);

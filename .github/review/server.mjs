@@ -1,4 +1,5 @@
 import { profilePhotos } from './profile-photos.mjs';
+import { projectMembers } from './members.mjs';
 import { createServer } from 'node:http';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -75,7 +76,7 @@ export function authentication(auth, request = fetch) {
   };
 }
 
-async function parse(req) {
+async function parse(req, members = false) {
   requireThat(req.headers['content-type']?.split(';')[0] === 'application/json', 415, 'JSON required');
   let size = 0;
   const chunks = [];
@@ -90,6 +91,10 @@ async function parse(req) {
   } catch {
     throw new ReviewError(400, 'Invalid JSON');
   }
+  if (members) {
+    requireThat(input && typeof input === 'object' && !Array.isArray(input), 400, 'Invalid member request');
+    return input;
+  }
   requireThat(
     input &&
       actions.has(input.action) &&
@@ -102,7 +107,7 @@ async function parse(req) {
   return input;
 }
 
-export function server(verify, perform, photoHandler) {
+export function server(verify, perform, photoHandler, memberHandler) {
   return createServer({ maxHeaderSize: 16384, requestTimeout: 60000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -120,7 +125,8 @@ export function server(verify, perform, photoHandler) {
         return;
       }
       const photo = req.url === '/profile-photo' && !!photoHandler;
-      requireThat(photo || req.url === '/review', 404, 'Unknown endpoint');
+      const members = req.url === '/project-members' && !!memberHandler;
+      requireThat(photo || members || req.url === '/review', 404, 'Unknown endpoint');
       if (req.method === 'OPTIONS') {
         res.setHeader('Access-Control-Allow-Methods', photo ? 'GET, POST, DELETE' : 'POST');
         res.setHeader(
@@ -142,7 +148,11 @@ export function server(verify, perform, photoHandler) {
         throw new ReviewError(401, 'Sign in again');
       });
       if (photo) return await photoHandler(user, req, res);
-      const input = await parse(req);
+      const input = await parse(req, members);
+      if (members) {
+        res.end(JSON.stringify(await memberHandler(user, input)));
+        return;
+      }
       background = input.action === 'prefetch' || input.action === 'preview';
       const result = await perform(user, input);
       if (input.action === 'tutorial') {
@@ -174,7 +184,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     await provision(db);
     const photos = profilePhotos(db, getStorage(app).bucket(projectId + '-profile-photos'));
-    server(authentication(getAuth(app)), createService({ db, bucket }), photos).listen(
+    server(authentication(getAuth(app)), createService({ db, bucket }), photos, projectMembers(db)).listen(
       Number(process.env.PORT || 8080),
       '0.0.0.0',
     );

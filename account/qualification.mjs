@@ -1,3 +1,5 @@
+import { validPhone } from './phone.mjs?v=1';
+
 const technicalRoles = {
   ai_researcher: 'AI Researcher',
   ai_engineer: 'AI Engineer',
@@ -57,6 +59,8 @@ export function profileIssues(profile) {
   const errors = {};
   if (!text(profile?.firstName, 80)) errors.firstName = 'Enter your first name.';
   if (!text(profile?.lastName, 80)) errors.lastName = 'Enter your last name.';
+  if (!validPhone(profile?.phone)) errors.phone = profile?.phone === null || profile?.phone
+    ? 'Check the country and number, including the area code.' : 'Enter your phone number.';
   if (!text(profile?.institution, 160)) errors.institution = 'Enter your institution.';
   return { ...errors, ...qualificationIssues(profile?.qualification) };
 }

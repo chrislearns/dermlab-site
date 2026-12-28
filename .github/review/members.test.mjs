@@ -1,0 +1,108 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { projectMembers } from './members.mjs';
+import { server } from './server.mjs';
+
+assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):\d+$/);
+const app = initializeApp({ projectId: 'demo-dermlab' });
+const db = getFirestore(app);
+after(() => deleteApp(app));
+
+async function fixture() {
+  const project = randomUUID(), uid = randomUUID(), member = randomUUID();
+  const user = {uid, email_verified:true, email:'admin@example.test'};
+  const root = db.doc('projects/' + project);
+  const grant = db.doc('projectAdmins/' + uid);
+  const account = db.doc('profiles/' + uid);
+  const profile = db.doc('profiles/' + member);
+  const entry = root.collection('applications').doc(member);
+  const current = {phone:'+442079460123', agreement:{version:2, acceptedAt:new Date()}};
+  const batch = db.batch();
+  batch.set(root,{status:'active'}).set(grant,{}).set(account,current)
+    .set(profile,{...current, firstName:'Current', lastName:'Name', institution:'Research Lab',
+      qualification:{type:'resident',email:'member@lab.edu',month:7,year:2090}})
+    .set(profile.collection('media').doc('avatar'),{thumbnail:Buffer.from('test-image'),version:'private-id',original:'never expose'})
+    .set(entry,{status:'accepted',firstName:'Old',qualification:{type:'medical'},decidedAt:new Date(2000),
+      email:'member@example.test',answers:['sensitive'],decidedBy:'hidden'});
+  await batch.commit();
+  const service = projectMembers(db);
+  return { user, project, grant, account, root, member, entry, service,
+    request: (fields={}, actor=user) => service(actor,{project,...fields}) };
+}
+
+test('member lists and individual profiles verify admin privileges and exact project membership on each call', async () => {
+  const {user, project, root, request, grant, member, account, entry} = await fixture();
+  const outsider = randomUUID();
+  const otherProject = randomUUID();
+  await db.doc('projects/'+otherProject).set({status:'active'});
+  await root.collection('reviewers').doc(member).set({});
+  await root.collection('applications').doc(outsider).set({status:'pending'});
+  const denied = (promise,status=403) => assert.rejects(promise,e=>e.status===status);
+  for (const payload of [{}, {member}, {portraits:[member]}]) {
+    await denied(request(payload,{...user,uid:member}));
+    await denied(request(payload,{...user,email_verified:false}));
+  }
+  await denied(request({member,project:otherProject}),404);
+  await denied(request({member:outsider}),404);
+  for (const data of [{project:'a/b'},{member:'a/b'},{after:''},{portraits:[]},{portraits:[member, member]},
+    {portraits:Array.from({length:51},()=>randomUUID())},{member,after:member},{member,original:true}])
+    await denied(request(data),400);
+  const rows = await request();
+  assert.equal(rows.members.length,1);
+  assert.deepEqual(rows.members[0],{id:member, firstName:'Current',lastName:'Name',institution:'Research Lab',
+    role:'resident',other:'',thumbnail:Buffer.from('test-image').toString('base64')});
+  const details = await request({member});
+  assert.equal(details.phone,'+442079460123');
+  assert.equal(details.approvedRole,'medical');
+  assert.equal(details.institutionalEmail,'member@lab.edu');
+  assert.equal(details.graduationMonth,7);
+  assert.equal(details.joinedAt,2000);
+  assert.doesNotMatch(JSON.stringify(details),/sensitive|private-id|never expose|hidden|agreement/);
+  assert.deepEqual((await request({portraits:[member,outsider]})).portraits,[{id:member,thumbnail:details.thumbnail}]);
+  await entry.update({status:'revoked',revokedAt:new Date()});
+  await denied(request({member}),404);
+  assert.deepEqual((await request()).members,[]);
+  assert.deepEqual((await request({portraits:[member]})).portraits,[]);
+  await account.update({phone:''});
+  await denied(request());
+  await account.update({phone:'+12025550111'});
+  await grant.delete();
+  await denied(request());
+});
+
+test('accepted directory paginates without skipping or duplicating members and supports missing profiles',async()=>{
+  const {request,root}=await fixture();
+  const batch=db.batch();
+  for(let n=0;n<46;n++)batch.set(root.collection('applications').doc('sample-'+n),{
+    status: n===0?'rejected':'accepted',firstName:'Sample',lastName:String(n)});
+  await batch.commit();
+  const first=await request();
+  assert.equal(first.members.length,40);
+  const second=await request({after:first.next});
+  assert.equal(second.members.length,6);
+  assert.equal(second.next,null);
+  const all=[...first.members,...second.members];
+  assert.equal(new Set(all.map(m=>m.id)).size,46);
+  assert.equal(all.find(m=>m.id==='sample-1').thumbnail,null);
+  assert.equal((await request({member:'sample-1'})).phone,'');
+});
+
+test('the member endpoint is private, POST only, and rejects anonymous and cross-origin requests', async t=>{
+  const {service,user,project}=await fixture();
+  const api=server(async token=>{assert.equal(token,'fixture');return user},()=>assert.fail(),null,service);
+  await new Promise(resolve=>api.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(r=>api.close(r)));
+  const url='http://127.0.0.1:'+api.address().port+'/project-members';
+  for(const [method,token,origin,status] of [['OPTIONS',false,'https://dermlab.ai',204],['GET',true,'https://dermlab.ai',405],
+    ['POST',false,'https://dermlab.ai',401],['POST',true,'https://example.test',403],['POST',true,'https://dermlab.ai',200]]){
+    const r=await fetch(url,{method,headers:{Origin:origin,'Content-Type':'application/json',...(token?{Authorization:'Bearer fixture'}:{})},
+      body:method==='POST'?JSON.stringify({project}):undefined});
+    assert.equal(r.status,status);
+    assert.equal(r.headers.get('cache-control'),'private, no-store');
+    if(status===200) assert.equal((await r.json()).members.length,1);
+    else await r.body?.cancel();
+  }
+});

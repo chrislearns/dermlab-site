@@ -25,6 +25,9 @@ service cloud.firestore {
     function currentAgreement() {
       return 2;
     }
+    function internationalPhone(value) {
+      return value is string && value.matches('^[+][1-9][0-9]{3,14}$');
+    }
     match /profiles/{uid} {
       function isOwner() {
         return request.auth != null && request.auth.uid == uid &&
@@ -56,14 +59,14 @@ service cloud.firestore {
       // Originals stay in private storage. Only the authenticated photo service
       // may write or remove the separately generated thumbnail.
       match /media/avatar {
-        allow get: if isOwner() && verified();
+        allow get: if isOwner() && get(/databases/$(database)/documents/profiles/$(uid)).data.agreement.version == currentAgreement();
       }
       function validProfile() {
         let profile = request.resource.data;
-        let keys = ['firstName', 'lastName', 'institution', 'qualification', 'agreement', 'updatedAt'];
+        let keys = ['firstName', 'lastName', 'phone', 'institution', 'qualification', 'agreement', 'updatedAt'];
         return profile.keys().hasAll(keys) && profile.keys().hasOnly(keys) &&
           providedText(profile.firstName, 80) && providedText(profile.lastName, 80) &&
-          providedText(profile.institution, 160) && profile.updatedAt == request.time &&
+          internationalPhone(profile.phone) && providedText(profile.institution, 160) && profile.updatedAt == request.time &&
           validQualification(profile.qualification) && signed(profile.agreement);
       }
 
@@ -78,6 +81,7 @@ service cloud.firestore {
 
     function verified() {
       return verifiedLogin() &&
+        internationalPhone(get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.phone) &&
         get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.agreement.version == currentAgreement();
     }
 

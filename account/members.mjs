@@ -1,0 +1,244 @@
+import { types } from './qualification.mjs?v=17';
+import { displayPhone } from './phone.mjs?v=1';
+
+const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/project-members';
+const fullName = person => [person.firstName, person.lastName].filter(Boolean).join(' ') || 'Project member';
+const role = (key, other) => (key === 'other' && other) || (Object.hasOwn(types, key) ? types[key] : '');
+const collator = new Intl.Collator('en', {sensitivity:'base'});
+const normalized = value => value.normalize('NFKD').replace(/\p{Mark}/gu, '').toLowerCase();
+
+function el(tag, text = '', style = '') {
+  const node = document.createElement(tag);
+  node.className = style;
+  node.textContent = text;
+  return node;
+}
+function button(label, run, style = 'text') {
+  const node = el('button', label, style);
+  node.type = 'button';
+  node.onclick = run;
+  return node;
+}
+
+export function portrait(person) {
+  const face = el('span', [person.firstName, person.lastName]
+    .map(value => Array.from(value?.trim() || '')[0]).join('').toUpperCase() || '•', 'avatar member-avatar');
+  face.setAttribute('aria-hidden', 'true');
+  const tone = fullName(person).codePointAt(0) % 4;
+  face.dataset.tone = tone;
+  if (person.thumbnail) {
+    const image = new Image();
+    image.alt = '';
+    image.onerror = () => image.remove();
+    image.src = 'data:image/webp;base64,' + person.thumbnail;
+    face.append(image);
+  }
+  return face;
+}
+
+async function request(user, data, signal) {
+  const token = await user.getIdToken();
+  const response = await fetch(endpoint, {
+    method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!response.ok) throw Object.assign(new Error('Member unavailable'), {status: response.status});
+  return response.json();
+}
+
+function details(person) {
+  const result = el('div', '', 'member-details');
+  const header = el('div', '', 'member-heading');
+  const summary = el('div');
+  const name = el('h2', fullName(person));
+  name.id = 'member-name';
+  const current = role(person.role, person.other);
+  const approved = role(person.approvedRole, person.approvedOther);
+  summary.append(name, el('p', current || 'Member'));
+  header.append(portrait(person), summary);
+  const fields = el('dl');
+  function add(label, value) {
+    const pair = el('div');
+    pair.append(el('dt',label), el('dd',value || 'Not provided'));
+    fields.append(pair);
+  }
+  add('Institution', person.institution);
+  add('Phone number', displayPhone(person.phone));
+  add('Application email', person.applicationEmail);
+  if (person.institutionalEmail) add('Institutional email', person.institutionalEmail);
+  if (person.graduationYear) {
+    const month = person.graduationMonth;
+    const date = month >= 1 && month <= 12
+      ? new Date(2000, month-1).toLocaleString('en-US', {month:'long'}) + ' ' : '';
+    add('Graduation', date + person.graduationYear);
+  }
+  if (approved && approved !== current) add('Role at approval', approved);
+  if (person.joinedAt) add('Member since', new Date(person.joinedAt).toLocaleDateString('en-US', {dateStyle:'long'}));
+  result.append(header, fields);
+  return result;
+}
+
+export function memberDirectory(api, viewer) {
+  const dialog = el('dialog');
+  dialog.id = 'members-dialog';
+  dialog.setAttribute('aria-label', 'Project members');
+  document.body.append(dialog);
+  let session, stop, detail;
+  function leaveProfile() {
+    stop?.();
+    stop = null;
+    detail?.abort();
+    detail = null;
+  }
+  function close() {
+    leaveProfile();
+    session?.abort();
+    session = null;
+    if (dialog.open) dialog.close();
+    dialog.replaceChildren();
+  }
+  dialog.oncancel = event => { event.preventDefault(); close(); };
+  window.addEventListener('pagehide', close);
+
+  function open(project, selected) {
+    close();
+    const user = viewer();
+    if (!user) return;
+    const {signal} = session = new AbortController();
+    const active = () => !signal.aborted && viewer()?.uid === user.uid;
+    const bar = el('div', '', 'member-bar');
+    const title = el('h2','Members');
+    const count = el('span', '', 'member-count');
+    title.append(count);
+    const search = el('input');
+    search.type = 'search';
+    search.autocomplete = 'off';
+    search.placeholder = 'Search by name, role or institution';
+    search.setAttribute('aria-label',search.placeholder);
+    const state = el('p','','member-state');
+    state.setAttribute('role','status');
+    const list = el('div','','member-list');
+    const more = button('Load more members', () => load());
+    const refresh = button('Refresh', () => open(project));
+    const tools = el('div','','member-bar member-footer');
+    tools.append(refresh, more);
+    const directory = el('section');
+    directory.append(title, search, state, list, tools);
+    const profile = el('section');
+    profile.hidden = true;
+    const back = button('← Members', returnToList);
+    const projectName = el('span', project.name,'eyebrow');
+    const exit = button('Close', close);
+    bar.append(projectName, exit);
+    dialog.replaceChildren(bar, directory, profile);
+    dialog.showModal();
+    let cursor, loading=false, failed=false, focusRow, scrollTop=0, searched=0;
+    const entries = new Map();
+    function returnToList() {
+      leaveProfile();
+      profile.replaceChildren();
+      profile.hidden = true;
+      directory.hidden = false;
+      back.replaceWith(projectName);
+      paint();
+      dialog.scrollTop = scrollTop;
+      (focusRow?.isConnected ? focusRow : search).focus({preventScroll:true});
+    }
+    function show(id, row) {
+      if (!active()) return;
+      leaveProfile();
+      const controller = detail = new AbortController();
+      const current = () => active() && !controller.signal.aborted;
+      if (!directory.hidden && !selected) {
+        scrollTop = dialog.scrollTop;
+        focusRow = row;
+        projectName.replaceWith(back);
+      }
+      directory.hidden = true;
+      profile.hidden = false;
+      const note = el('p','Loading profile…','member-state');
+      note.setAttribute('role','status');
+      profile.replaceChildren(note);
+      dialog.scrollTop = 0;
+      (selected ? exit : back).focus();
+      function unavailable() {
+        if (!current()) return;
+        leaveProfile();
+        entries.delete(id);
+        profile.replaceChildren(el('p','This member is no longer available.','member-state'));
+      }
+      stop = api.watchApplication(project.id, id, data => {
+        if (data?.status !== 'accepted' || data.revokedAt) unavailable();
+      }, unavailable);
+      request(user, {project:project.id, member:id}, controller.signal).then(person => {
+        if (!current()) return;
+        if (person.id !== id) return unavailable();
+        profile.replaceChildren(details(person));
+      }).catch(error => {
+        if (!current()) return;
+        if ([401,403,404].includes(error.status)) return unavailable();
+        profile.replaceChildren(el('p','Could not load the profile.','member-state'), button('Try again',()=>show(id,row)));
+      });
+    }
+    function paint() {
+      const query = normalized(search.value.trim());
+      const rows = [...entries.values()].filter(item => item.match.includes(query))
+        .sort((a,b) => collator.compare(a.name,b.name));
+      list.replaceChildren(...rows.map(item=>item.row));
+      count.textContent = entries.size + (cursor ? '+' : '');
+      state.textContent = failed ? 'Could not load members. Try again.' : loading ? 'Loading members…' :
+        rows.length ? '' : query ? (cursor ? 'No matches yet. Load more to keep searching.' : 'No matching members.') :
+          'No approved members yet.';
+      more.hidden = loading || (!failed && !cursor);
+      more.textContent = failed ? 'Try again' : query ? 'Search more members' : 'Load more members';
+      refresh.disabled = loading;
+      // Bound extra reads for a search, even when a large roster has no matching name.
+      if (query && !failed && !loading && cursor && rows.length < 10 && searched < 2) {
+        searched++;
+        load();
+      }
+    }
+    async function load() {
+      if (!active() || loading) return;
+      loading = true;
+      failed = false;
+      paint();
+      try {
+        const result = await request(user, {project:project.id, after:cursor}, signal);
+        if (!active()) return;
+        for (const person of result.members) {
+          const name = fullName(person);
+          const subtitle = [role(person.role,person.other),person.institution].filter(Boolean).join(' · ');
+          const row = button('', () => show(person.id,row), 'member-row');
+          row.setAttribute('aria-label', 'View profile for ' + name);
+          const copy = el('span');
+          copy.append(el('strong',name),el('small',subtitle));
+          row.append(portrait(person),copy);
+          entries.set(person.id, {row, name, match:normalized(name+' '+subtitle)});
+        }
+        cursor = result.next || undefined;
+      } catch (error) {
+        if (!active()) return;
+        if ([401,403].includes(error.status)) return close();
+        failed = true;
+      } finally {
+        loading = false;
+        if (active()) paint();
+      }
+    }
+    search.oninput = () => { searched = 0; paint(); };
+    if (selected) show(selected);
+    else load();
+  }
+  return {
+    open, close,
+    async portraits(project, ids, signal) {
+      const user = viewer();
+      if (!user || !ids.length) return [];
+      const result = await request(user, {project, portraits:ids}, signal);
+      return viewer()?.uid === user.uid ? result.portraits : [];
+    },
+  };
+}

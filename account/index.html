@@ -7,7 +7,8 @@
   <title>Account · DermLab</title>
   <meta name="theme-color" content="#080808">
   <link rel="icon" href="/assets/mark.svg">
-  <link rel="stylesheet" href="./account.css?v=16">
+  <link rel="stylesheet" href="./account.css?v=17">
+  <link rel="stylesheet" href="./members.css?v=1">
   <link rel="stylesheet" href="./discovery.css?v=15">
   <link rel="stylesheet" href="./contributions.css?v=1">
   <link rel="stylesheet" href="./markdown.css?v=12">
@@ -17,7 +18,7 @@
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="./account.js?v=19"></script>
+  <script type="module" src="./account.js?v=20"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -123,6 +124,11 @@
         <div class="row">
           <label>First name<input id="firstName" required maxlength="80" autocomplete="given-name"></label>
           <label>Last name<input id="lastName" required maxlength="80" autocomplete="family-name"></label>
+        </div>
+        <div class="phone-fields">
+          <label>Country or region<select id="phoneCountry" aria-label="Phone country or region"></select></label>
+          <label>Phone number<input id="phone" type="tel" required inputmode="tel" autocomplete="tel" maxlength="50" aria-describedby="phone-help" placeholder="Phone number"></label>
+          <small id="phone-help">Use a local number or include the country code with +. Project admins can see your number after you join.</small>
         </div>
         <label>User type<select id="userType" required><option value="">Select your role</option></select></label>
         <label id="independent-option" hidden><input type="checkbox" id="independent">I’m contributing independently</label>

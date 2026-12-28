@@ -1,4 +1,5 @@
 import { describe, eligibleType } from './qualification.mjs?v=16';
+import { portrait } from './members.mjs?v=1';
 const states = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', revoked: 'Revoked' };
 
 function node(tag, text = '', style = '') {
@@ -40,15 +41,17 @@ function submission(data) {
   return copy;
 }
 
-export function applicationReview(api, canApproveOwn = () => false) {
+export function applicationReview(api, canApproveOwn = () => false, members) {
   const dialog = node('dialog');
   dialog.id = 'review-dialog';
   dialog.setAttribute('aria-labelledby', 'review-title review-project');
   document.body.append(dialog);
   let generation = 0;
   let unsubscribe;
+  let portraits;
   function close() {
     generation++;
+    portraits?.abort();
     unsubscribe?.();
     unsubscribe = undefined;
     if (dialog.open) dialog.close();
@@ -96,8 +99,12 @@ export function applicationReview(api, canApproveOwn = () => false) {
       const summary = node('summary');
       const identity = node('span', person);
       identity.append(node('small', data.institution));
+      if (data.status === 'accepted') summary.append(portrait(data));
       summary.append(identity);
       row.append(summary, submission(data));
+      if (data.status === 'accepted' && !watchAssignment) {
+        row.append(action('View profile', () => members.open(project, doc.id), 'text member-profile-link'));
+      }
       if (data.attempt > 1) {
         const history = node('div');
         let after;
@@ -198,7 +205,11 @@ export function applicationReview(api, canApproveOwn = () => false) {
     async function load(after) {
       const request = after ? version : ++version;
       const current = () => generation === session && request === version;
-      if (!after) list.replaceChildren();
+      if (!after) {
+        portraits?.abort();
+        portraits = new AbortController();
+        list.replaceChildren();
+      }
       for (const filter of filters.children) filter.setAttribute('aria-pressed', String(filter.value === status));
       notice.textContent = 'Loading applications…';
       more.hidden = true;
@@ -207,7 +218,22 @@ export function applicationReview(api, canApproveOwn = () => false) {
       try {
         const { docs } = await api.applications(project.id, status, after);
         if (!current()) return;
-        for (const doc of docs) list.append(card(doc, current));
+        const added = new Map();
+        for (const doc of docs) {
+          const row = card(doc, current);
+          added.set(doc.id, {row, data:doc.data()});
+          list.append(row);
+        }
+        if (status === 'accepted' && !watchAssignment && docs.length) {
+          members.portraits(project.id, [...added.keys()], portraits.signal).then(images => {
+            if (!current()) return;
+            for (const person of images) {
+              const record = added.get(person.id);
+              if (record && person.thumbnail) record.row.querySelector('.member-avatar')?.replaceWith(
+                portrait({firstName:record.data.firstName,lastName:record.data.lastName,thumbnail:person.thumbnail}));
+            }
+          }).catch(() => { /* Keep the initials if thumbnails are unavailable. */ });
+        }
         cursor = docs.at(-1);
         more.hidden = docs.length < 50;
         notice.textContent = list.childElementCount ? '' : 'No ' + status + ' applications.';
