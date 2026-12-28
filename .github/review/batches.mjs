@@ -81,8 +81,13 @@ export function batchRef(ctx, id) {
   requireThat(Object.hasOwn(ctx.store.counts, id), 400, 'Unknown batch');
   return ctx.ref.collection('batches').doc(id);
 }
+const countries = new Set('AD|AE|AF|AG|AI|AL|AM|AO|AQ|AR|AS|AT|AU|AW|AX|AZ|BA|BB|BD|BE|BF|BG|BH|BI|BJ|BL|BM|BN|BO|BQ|BR|BS|BT|BV|BW|BY|BZ|CA|CC|CD|CF|CG|CH|CI|CK|CL|CM|CN|CO|CR|CU|CV|CW|CX|CY|CZ|DE|DJ|DK|DM|DO|DZ|EC|EE|EG|EH|ER|ES|ET|FI|FJ|FK|FM|FO|FR|GA|GB|GD|GE|GF|GG|GH|GI|GL|GM|GN|GP|GQ|GR|GS|GT|GU|GW|GY|HK|HM|HN|HR|HT|HU|ID|IE|IL|IM|IN|IO|IQ|IR|IS|IT|JE|JM|JO|JP|KE|KG|KH|KI|KM|KN|KP|KR|KW|KY|KZ|LA|LB|LC|LI|LK|LR|LS|LT|LU|LV|LY|MA|MC|MD|ME|MF|MG|MH|MK|ML|MM|MN|MO|MP|MQ|MR|MS|MT|MU|MV|MW|MX|MY|MZ|NA|NC|NE|NF|NG|NI|NL|NO|NP|NR|NU|NZ|OM|PA|PE|PF|PG|PH|PK|PL|PM|PN|PR|PS|PT|PW|PY|QA|RE|RO|RS|RU|RW|SA|SB|SC|SD|SE|SG|SH|SI|SJ|SK|SL|SM|SN|SO|SR|SS|ST|SV|SX|SY|SZ|TC|TD|TF|TG|TH|TJ|TK|TL|TM|TN|TO|TR|TT|TV|TW|TZ|UA|UG|UM|US|UY|UZ|VA|VC|VE|VG|VI|VN|VU|WF|WS|XK|YE|YT|ZA|ZM|ZW'.split('|'));
+const states = new Set('AK|AL|AR|AS|AZ|CA|CO|CT|DC|DE|FL|GA|GU|HI|IA|ID|IL|IN|KS|KY|LA|MA|MD|ME|MI|MN|MO|MP|MS|MT|NC|ND|NE|NH|NJ|NM|NV|NY|OH|OK|OR|PA|PR|RI|SC|SD|TN|TX|UT|VA|VI|VT|WA|WI|WV|WY'.split('|'));
+
 export function completeAccount(data) {
   return data?.agreement?.version === 2 && !!data.agreement.acceptedAt?.toMillis &&
+    (!Object.hasOwn(data, 'country') || (countries.has(data.country) &&
+      (data.country === 'US' ? states.has(data.state) : !Object.hasOwn(data, 'state')))) &&
     typeof data.phone === 'string' && /^\+[1-9]\d{3,14}$/.test(data.phone);
 }
 
@@ -309,15 +314,42 @@ export async function manage(ctx, input) {
   return dashboard(ctx);
 }
 
+// Count distinct photos in one consistent snapshot. Undo restores the original
+// step, so neither a reverted vote nor an extra credit inflates these totals.
+export async function releaseProgress(tx,ref,batch) {
+  const items=ref.collection('items');
+  const [untouched,first,resolved]=await Promise.all([
+    tx.get(items.where('state.step','==',batch.initialStep||'start').count()),
+    tx.get(items.where('tier','==',1).count()),
+    tx.get(items.where('tier','==',0).count()),
+  ]);
+  const reviewed=batch.size-untouched.data().count;
+  const throughFirst=batch.size-first.data().count;
+  const threshold=Math.ceil(batch.size*0.90);
+  const alerts=[];
+  if (batch.size && ['open','complete'].includes(batch.status)) {
+    if (reviewed>=threshold) alerts.push('firstReview');
+    if (throughFirst>=threshold) alerts.push('firstStage');
+    if (batch.status==='complete') alerts.push('ready');
+  }
+  return {resolved:resolved.data().count,reviewed,throughFirst,alerts};
+}
+
 export async function dashboard(ctx) {
   const { task, personal } = await ctx.db.runTransaction(async (tx) => {
     const { task } = await authorize(ctx, tx, true);
     return { task, personal: await contributions(ctx, tx) };
   });
   const queues = [0, 0, 0, 0, 0];
+  let releaseStatus;
   if (task.current) {
     await complete(ctx, task.current);
-    const items = batchRef(ctx, task.current).collection('items');
+    const currentRef = batchRef(ctx, task.current);
+    const items = currentRef.collection('items');
+    releaseStatus = await ctx.db.runTransaction(async tx=>{
+      const batch = (await tx.get(currentRef)).data();
+      return releaseProgress(tx,currentRef,batch);
+    },{readOnly:true});
     await Promise.all(
       queues.map(async (_, tier) => {
         queues[tier] = (await items.where('tier', '==', tier).count().get()).data().count;
@@ -335,6 +367,7 @@ export async function dashboard(ctx) {
   const { activeVersion, current, staging, extraTiers = [] } = task;
   return {
     batches,
+    ...(releaseStatus?{releaseStatus}:{}),
     personal,
     queues,
     tasks: ctx.tasks,

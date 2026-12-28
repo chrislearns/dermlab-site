@@ -4,6 +4,7 @@ import {
   batchRef,
   conflict,
   contributions,
+  releaseProgress,
   guardInput,
   requireThat,
   timestamp,
@@ -52,8 +53,7 @@ async function progress(ctx) {
     const ref = batchRef(ctx, task.current);
     const batch = (await tx.get(ref)).data();
     conflict(batch && ['open', 'paused', 'complete'].includes(batch.status));
-    const resolved = (await tx.get(ref.collection('items').where('tier', '==', 0).count())).data().count;
-    return { batch: batch.id, status: batch.status, size: batch.size, resolved, personal };
+    return { batch: batch.id, status: batch.status, size: batch.size, ...await releaseProgress(tx,ref,batch), personal };
   });
 }
 

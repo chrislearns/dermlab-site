@@ -1,3 +1,4 @@
+import { readCalendar, saveCompetition, competitionMembers } from './competitions.mjs';
 import { friendLink, referralReport } from './invites.mjs';
 import { contests, leaderboard, setExclusion, setPresentation } from './leaderboards.mjs';
 import { tutorialKey, movieDuration, issuePlayback, recordPlayback } from './requirements.mjs';
@@ -766,6 +767,12 @@ export function createService({ db, bucket, store = archive, projects = catalog,
         return friendLink(ctx);
       case 'referralReport':
         return referralReport(ctx,input);
+      case 'contestCalendar':
+        return readCalendar(ctx, input);
+      case 'saveCompetition':
+        return saveCompetition(ctx, input);
+      case 'competitionMembers':
+        return competitionMembers(ctx, input);
       case 'leaderboard':
         return leaderboard(ctx, input);
       case 'setLeaderboardDisplay':
