@@ -2,6 +2,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/fireba
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=2';
 import { projects } from './projects.mjs?v=17';
+import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=1';
 import { discovery } from './discovery.mjs?v=17';
 import { overview } from './overview.mjs?v=17';
@@ -30,6 +31,10 @@ async function initialize() {
   const auth = getAuth(app);
   const { doc, getDocFromServer, getFirestore, serverTimestamp, setDoc, onSnapshot } = firestore;
   const database = getFirestore(app);
+  const avatar = profilePhoto({
+    read: user => getDocFromServer(doc(database, 'profiles', user.uid, 'media', 'avatar')),
+    refresh: refreshForm,
+  });
   const api = projects(database, firestore);
   const showCollaboration = collaboration(database, firestore);
   const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications);
@@ -144,7 +149,7 @@ async function initialize() {
     get('admin-view').setAttribute('aria-pressed', String(adminView));
     get('personal-view').setAttribute('aria-pressed', String(!adminView));
     get('tabs').querySelector('[href="#home"]').textContent = isAdmin ? 'Home' : 'Account';
-    get('tabs').querySelector('[href="#edit"]').textContent = isAdmin ? 'Profile' : 'Edit profile';
+    get('profile-label').textContent = isAdmin ? 'Profile' : 'Edit profile';
     for (const link of get('tabs').children) {
       link.hidden = ['#home', '#edit'].includes(link.hash) !== !!savedProfile;
       if (!id && !directory && !proposing && link.hash === current) link.setAttribute('aria-current', 'page');
@@ -180,6 +185,7 @@ async function initialize() {
       enrolling && updating ? 'Complete the missing details and save your profile to continue.' :
       enrolling ? 'Confirm your details and role to continue.' : '';
     if (!editing && dialog.open) dialog.close();
+    if (wasEditing && !editing && !saving) avatar.clearDraft();
     if (!editing && !enrolling) clearValidation();
     if (editing && !wasEditing) {
       picker.load(savedProfile.qualification, savedProfile.institution);
@@ -188,12 +194,15 @@ async function initialize() {
     refreshForm();
   }
 
+  function sameProfile(values) {
+    return savedProfile && fields.every(id => values[id] === savedProfile[id]) &&
+      Object.entries(values.qualification).every(([k, value]) => savedProfile.qualification[k] === value);
+  }
   function refreshForm() {
-    get('initials').textContent = fields.slice(0, 2).map(id => Array.from(get(id).value.trim())[0] || '').join('').toUpperCase()
-      || (auth.currentUser?.email || '').charAt(0).toUpperCase();
     const values = readProfile();
-    const q = values.qualification;
-    save.disabled = saving || (!!savedProfile && Object.keys(q).every(k => q[k] === savedProfile.qualification[k]) && fields.every(id => values[id] === savedProfile[id]));
+    avatar.identify(values, savedProfile);
+    avatar.setBusy(saving);
+    save.disabled = saving || avatar.preparing || (!!sameProfile(values) && !avatar.changed());
   }
   let saving = false;
   function readProfile() {
@@ -294,6 +303,8 @@ async function initialize() {
     previousReceipt = null;
     updating = false;
     clearValidation();
+    avatar.bind(null);
+    saving = false;
     profile.reset();
     emailForm.reset();
     emailMessage.textContent = '';
@@ -327,6 +338,7 @@ async function initialize() {
         for (const field of ['firstName', 'lastName']) get(field).value = stored[field] || '';
       }
       if (savedProfile && returnReview) return location.replace(reviewPath(returnReview));
+      avatar.bind(user, !!receipt);
       watchRole(user, active);
       get('email').value = user.email;
       loading = false;
@@ -349,7 +361,7 @@ async function initialize() {
   profile.onsubmit = async event => {
     event.preventDefault();
     const user = auth.currentUser;
-    if (saving || !user?.emailVerified || !user.email) return;
+    if (saving || avatar.preparing || !user?.emailVerified || !user.email) return;
     const invalid = validateProfile(true);
     if (invalid) {
       get(invalid).focus();
@@ -369,9 +381,10 @@ async function initialize() {
         batch.set(history, previousReceipt);
         batch.set(profileRef(user), data);
         await batch.commit();
-      } else {
+      } else if (!sameProfile(values)) {
         await setDoc(profileRef(user), data);
       }
+      if (active !== revision || auth.currentUser?.uid !== user.uid) return;
       const stored = receipt ? { ...values, agreement } : (await getDocFromServer(profileRef(user))).data();
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
       if (!hasCurrentAgreement(stored) || Object.keys(profileIssues(stored)).length) throw new Error('Profile incomplete');
@@ -379,6 +392,15 @@ async function initialize() {
       updating = false;
       previousReceipt = null;
       receipt = stored.agreement;
+      try {
+        await avatar.save();
+      } catch {
+        if (active !== revision) return;
+        navigate('#edit');
+        message.textContent = 'Profile details saved. Check the photo below and try again.';
+        return;
+      }
+      if (active !== revision || auth.currentUser?.uid !== user.uid) return;
       if (returnReview) return location.replace(reviewPath(returnReview));
       navigate(returnProject);
       returnProject = '';
@@ -387,8 +409,10 @@ async function initialize() {
       if (active !== revision) return;
       message.textContent = 'Could not save your profile. Try again.';
     } finally {
-      saving = false;
-      refreshForm();
+      if (active === revision) {
+        saving = false;
+        refreshForm();
+      }
     }
   };
 

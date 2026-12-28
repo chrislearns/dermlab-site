@@ -104,3 +104,11 @@ Set the task’s `tutorialUrl` to its private, content-addressed MP4 under `tuto
 `requirements.mjs` evaluates each task rule against server-owned evidence in the review transaction. Add future rules to the registry and the task’s `reviewRequirements` map. Unknown rules block review. Rule setup and progress are separate from pinned consensus policy.
 
 The player measures continuously played ranges and pauses when hidden. The service accepts bounded checkpoints from one active session per account, task and video. It enforces elapsed time at up to 2× playback. The final checkpoint writes a dated receipt with the video hash, duration and rule revision. These checks establish playback progress. They cannot prove attention. Admin browsing remains separate from adjudication.
+
+## Profile photos
+
+Signup and Edit profile share the same picker. A name-based monogram stays available when no photo is selected. Choosing a file creates a local preview. The browser submits it after the profile and current agreement have been saved. A failed upload can be retried independently.
+
+The authenticated `/profile-photo` handler accepts JPEG, PNG and WebP files up to 10 MiB and 50 megapixels. It validates the image, preserves the original in the dedicated profile bucket and produces a 256 × 256 WebP thumbnail without embedded camera metadata. The original can contain location or other metadata. The normal account UI reads the thumbnail from `profiles/{uid}/media/avatar`. The signed-in owner can explicitly download the original.
+
+The runtime needs object access restricted to `originals/v1/` in the separate profile bucket with public access prevention enabled. The service derives object names from the verified identity and a new version ID. Replacement and deletion check the previous version in a transaction. Failed storage cleanup is tracked under `profiles/{uid}/photoCleanup` and retried on subsequent photo changes. Keep photo content and references out of applications, proposals, project listings and clinical storage.

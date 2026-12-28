@@ -1119,3 +1119,106 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await expect(page.locator('.project-link')).toContainText(study.name);
   await checkLayout(page);
 });
+
+// Synthetic solid-color image. Photo requests never contact production.
+const tinyImage='UklGRkQAAABXRUJQVlA4IDgAAABQAwCdASogABgAPm00lkekIyIhKAgAgA2JZQB2APwAAI1/sAD+2ib//153OdnP//maGeSjxwAAAA==';
+const selfie=()=>({name:'sample.webp',mimeType:'image/webp',buffer:Buffer.from(tinyImage,'base64')});
+async function mockPhotos(page){
+  const requests=[];
+  const state={requests};
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/profile-photo',async route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET, POST, DELETE',
+      'Access-Control-Allow-Headers':'Authorization, Content-Type, X-Profile-Version'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const prior=req.headers()['x-profile-version'];
+    expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    requests.push([req.method(),prior]);
+    if(req.method()==='GET') return route.fulfill({headers,contentType:'image/webp',body:selfie().buffer});
+    if(req.method()==='DELETE')return route.fulfill({headers,json:{version:null}});
+    expect(req.headers()['content-type']).toBe('image/webp');
+    expect(req.postDataBuffer()).toEqual(selfie().buffer);
+    if(state.offline)return route.abort();
+    return route.fulfill({headers,json:{version:'new-version',thumbnail:tinyImage}});
+  });
+  return state;
+}
+
+test('optional signup photo previews locally, waits for consent, and retries without repeating signup',async({page})=>{
+  const mock=await mockPhotos(page);
+  await signIn(page);
+  await expect(page.locator('.photo-title')).toHaveText('Add a profile photo');
+  await expect(page.locator('#photo-file')).not.toHaveAttribute('required');
+  await expect(page.locator('#photo-help')).toHaveText('JPG, PNG or WebP · Up to 10 MB');
+  await page.locator('#firstName').fill('Alex');
+  await page.locator('#lastName').fill('Lee');
+  await expect(page.locator('#initials')).toHaveText('AL');
+  const color=await page.locator('#profile-face').evaluate(el=>getComputedStyle(el).backgroundColor);
+  await page.locator('#userType').selectOption('ai_engineer');
+  await page.locator('#independent').check();
+  const chooser=page.waitForEvent('filechooser');
+  await page.locator('#choose-photo').click();
+  await (await chooser).setFiles(selfie());
+  await expect(page.locator('#photo-preview')).toHaveAttribute('src',/^blob:/);
+  await expect(page.locator('#initials')).toBeHidden();
+  await checkLayout(page);
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#agree-error')).toBeVisible();
+  expect(mock.requests).toHaveLength(0);
+  await page.locator('#agree').check();
+  mock.offline=true;
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#photo-notice')).toContainText('Try saving again');
+  await expect(page.locator('#photo-preview')).toBeVisible();
+  await expect(page.locator('#save-profile')).toBeEnabled();
+  mock.offline=false;
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#heading')).toHaveText('My projects');
+  await expect(page.locator('#account-thumbnail')).toBeVisible();
+  expect(await page.locator('#account-face').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe(color);
+  expect(mock.requests).toEqual([['POST','none'],['POST','none']]);
+  expect((await readState(page)).writes).toHaveLength(1);
+  await page.locator('#sign-out').click();
+  await expect(page.locator('#sign-in')).toBeVisible();
+  expect(await page.locator('#account-thumbnail').getAttribute('src')).toBeNull();
+  expect(await page.locator('#photo-preview').getAttribute('src')).toBeNull();
+});
+
+test('saved avatar supports original download, invalid file, undo, cancel, replacement and removal',async({page})=>{
+  const mock=await mockPhotos(page);
+  await signIn(page,{profile,photo:{version:'first-version',thumbnail:tinyImage}});
+  await openEditor(page);
+  const preview=page.locator('#photo-preview');
+  const input=page.locator('#photo-file');
+  const save=page.locator('#save-profile');
+  await expect(preview).toHaveAttribute('src',/^data:image\/webp/);
+  await expect(save).toBeDisabled();
+  const download=page.waitForEvent('download');
+  await page.locator('#original-photo').click();
+  expect((await download).suggestedFilename()).toBe('profile.webp');
+  await input.setInputFiles({name:'fake.png',mimeType:'image/png',buffer:Buffer.from('<svg/>')});
+  await expect(page.locator('#photo-notice')).toContainText('Choose a valid');
+  await expect(save).toBeDisabled();
+  await input.setInputFiles(selfie());
+  await expect(save).toBeEnabled();
+  await page.locator('#undo-photo').click();
+  await expect(save).toBeDisabled();
+  await input.setInputFiles(selfie());
+  await expect(preview).toHaveAttribute('src',/^blob:/);
+  await page.locator('#back').click();
+  await openEditor(page);
+  await expect(preview).toHaveAttribute('src',/^data:image\/webp/);
+  await expect(save).toBeDisabled();
+  await input.setInputFiles(selfie());
+  await save.click();
+  await openEditor(page);
+  await page.locator('#remove-photo').click();
+  await expect(page.locator('#initials')).toHaveText('AL');
+  await expect(page.locator('#initials')).toBeVisible();
+  await checkLayout(page);
+  await save.click();
+  await expect(page.locator('#heading')).toHaveText('My projects');
+  await expect(page.locator('#account-thumbnail')).toBeHidden();
+  expect(mock.requests).toEqual([['GET','first-version'],['POST','first-version'],['DELETE','new-version']]);
+  expect((await readState(page)).writes).toHaveLength(0);
+});

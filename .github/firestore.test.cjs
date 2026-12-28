@@ -684,3 +684,21 @@ test('unlisted active projects allow one guest lookup, signed-in discovery, and 
   await assertFails(guest.get(id));
   assert.ok(!(await api.discover()).docs.some(d=>d.id===id));
 });
+
+test('profile thumbnail is owner-readable after consent and service-writable only',async()=>{
+  const id='photo-member';
+  const owner=user(id);
+  const photo=db=>doc(db,'profiles',id,'media','avatar');
+  const data={thumbnail:sdk.Bytes.fromUint8Array(new Uint8Array([1,2,3])),version:'sample'};
+  await env.withSecurityRulesDisabled(async ctx=>setDoc(photo(ctx.firestore()),data));
+  await assertFails(getDoc(photo(owner)));
+  await setDoc(ref(owner,id),profile());
+  await assertSucceeds(getDoc(photo(owner)));
+  for(const client of [env.unauthenticatedContext().firestore(),user('admin'),user('reader'),user(id,false),owner]){
+    if(client!==owner) await assertFails(getDoc(photo(client)));
+    await assertFails(getDocs(collection(client,'profiles',id,'media')));
+    await assertFails(setDoc(photo(client),data));
+    await assertFails(deleteDoc(photo(client)));
+    await assertFails(setDoc(doc(client,'profiles',id,'photoCleanup','sample'),{after:0}));
+  }
+});
