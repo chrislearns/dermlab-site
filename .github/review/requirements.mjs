@@ -97,6 +97,14 @@ export function evaluateRequirements(ctx, task, receipt) {
 // seconds keeps the review hot path at its existing single receipt read.
 const progressRef = (ctx, task) =>
   ctx.ref.collection('tutorialProgress').doc(ctx.user.uid).collection('versions').doc(mediaHash(ctx, task));
+// Only look up progress for members without a completion. Issuing the first
+// playback session already creates this record, even before the first checkpoint.
+export async function firstTutorial(ctx, tx, state) {
+  const lesson = state.requirements.results.watchTutorial;
+  if (!lesson?.valid || lesson.complete || state.receiptData?.requirements?.watchTutorial) return false;
+  return !(await tx.get(progressRef(ctx, state.task))).exists;
+}
+
 const intervalMs = 6000;
 const maxRate = 2;
 const maxAdvanceMs = 16000;

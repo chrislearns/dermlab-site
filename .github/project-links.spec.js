@@ -24,7 +24,7 @@ test('the Derm1M short link opens the unlisted project directly with the usual a
     await expect(page).toHaveURL('/projects/derm1m-review/');
     await expect(page.locator('#title')).toHaveText('Derm1M Review');
     await expect(page.getByRole('button', { name: 'Login to join project', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Review photos' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Start Reviewing' })).toHaveCount(0);
   }
 });
 

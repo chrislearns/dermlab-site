@@ -348,7 +348,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
     }
   } else if (p.outcome === 'rejected') box.append(el('p', 'Reapplication is currently unavailable.'));
   if (p.id === 'derm1m-review' && p.outcome === 'accepted') {
-    box.append(link('Review photos', reviewPath(), 'primary'));
+    box.append(link('Start Reviewing', reviewPath(), 'primary start-review'));
   }
   const overview = el('div', '', 'project-about');
   const meta = el('div', '', 'project-meta');
@@ -369,7 +369,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
       actions.append(link('Manage photo reviews', url, 'primary'), link('Browse photos', url + '#photos', 'text'));
       const personal = box.querySelector('a.primary');
       if (personal) {
-        personal.className = 'text';
+        personal.classList.replace('primary', 'text');
         actions.append(personal);
       }
       management.classList.add('screening-panel');

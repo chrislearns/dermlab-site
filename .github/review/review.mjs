@@ -2,7 +2,7 @@ import { logVote } from './activity.mjs';
 import { readCalendar, saveCompetition, competitionMembers } from './competitions.mjs';
 import { friendLink, referralReport } from './invites.mjs';
 import { contests, leaderboard, setExclusion, setPresentation } from './leaderboards.mjs';
-import { tutorialKey, movieDuration, issuePlayback, recordPlayback } from './requirements.mjs';
+import { tutorialKey, movieDuration, firstTutorial, issuePlayback, recordPlayback } from './requirements.mjs';
 import { createHash, randomUUID, randomInt, randomBytes, createCipheriv } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -225,6 +225,7 @@ async function info(ctx, input) {
       bufferSize,
       commentsEnabled: true,
       tutorialAvailable: !!tutorialKey(ctx, s.task),
+      firstTutorial: input.action === 'info' && !input.admin && await firstTutorial(ctx, tx, s),
       requirements: s.requirements,
       name: d.name,
       question: s.task.displayQuestion || d.question,

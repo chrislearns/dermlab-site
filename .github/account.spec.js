@@ -886,11 +886,11 @@ test('accepted members and admins have separate photo review entry points', asyn
     route.fulfill({ headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'}, json:{ personal:{ count:0 } } }));
   await signIn(page, { profile, admin:true, projects:[study], records:{[key]:{status:'pending',qualification:profile.qualification}} });
   await page.locator('.project-link').first().click();
-  await expect(page.getByRole('link', { name:'Review photos' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name:'Start Reviewing' })).toHaveCount(0);
   await page.locator('#project-return').click();
   await update(page, {records:{[key]:{status:'accepted',qualification:profile.qualification}}});
   await page.locator('.project-link').first().click();
-  await expect(page.getByRole('link', { name:'Review photos' })).toHaveAttribute('href','/projects/derm1m-review/review/?task=relevance');
+  await expect(page.getByRole('link', { name:'Start Reviewing' })).toHaveAttribute('href','/projects/derm1m-review/review/?task=relevance');
   await page.locator('#project-return').click();
   await page.locator('#admin-view').click();
   await page.locator('#project-list summary').click();
@@ -1036,7 +1036,9 @@ test('member details open below actions and counts while admin details stay coll
   const member = page.locator('#personal-view');
   const admin = page.locator('#admin-view');
   await expect(member).toHaveText('Member');
-  await expect(page.locator('.joined-project a.primary')).toHaveText('Review photos');
+  await expect(page.locator('.joined-project a.primary')).toHaveText('Start Reviewing');
+  const startReview = page.getByRole('link', { name: 'Start Reviewing', exact: true });
+  await expect(startReview).toHaveCSS('background-color', 'rgb(167, 231, 200)');
   await expect(page.getByRole('link',{name:'Watch tutorial'})).toHaveAttribute('href','/projects/derm1m-review/review/?task=relevance&mode=tutorial');
   await expect(page.locator('.joined-project .personal-counts strong')).toHaveText(['146','104','35','7']);
   await expect(page.locator('.project-copy')).toBeVisible();
@@ -1054,6 +1056,7 @@ test('member details open below actions and counts while admin details stay coll
   await expect(page.locator('.project-copy')).toBeHidden();
   await admin.click();
   await expect(page).toHaveURL('/projects/derm1m-review/?view=admin');
+  await expect(startReview).toHaveCSS('background-color', 'rgb(167, 231, 200)');
   const summary = page.locator('.batch-progress');
   await expect(summary.getByRole('region',{name:'Released batches'})).toContainText('Released batches · 2');
   await expect(summary.getByRole('region',{name:'All batches'})).toContainText('All batches · 256');
@@ -1324,7 +1327,7 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await expect(guest.getByRole('dialog',{name:'Prize disclaimer'})).toBeVisible();
   await page.keyboard.press('Escape');
   await checkLayout(page);
-  await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
+  await expect(page.getByRole('link',{name:'Start Reviewing'})).toHaveCount(0);
   await page.getByRole('button',{name:'Login to join project'}).click();
   await expect(page.getByRole('button',{name:'Join Project'})).toBeVisible();
   await page.locator('#my-projects').click();
@@ -1701,10 +1704,10 @@ test('an approval email link lets signed-out members log in without applying aga
   const login = page.getByRole('button', {name:'Login to join project', exact:true});
   await expect(login).toBeInViewport({ratio:1});
   await expect(page.locator('.application-box')).toContainText('Use the Google account you applied with.');
-  await expect(page.getByRole('link', {name:'Review photos'})).toHaveCount(0);
+  await expect(page.getByRole('link', {name:'Start Reviewing'})).toHaveCount(0);
   await login.click();
   await expect(page.getByRole('heading', {name:'Application approved'})).toBeVisible();
-  await expect(page.getByRole('link', {name:'Review photos'})).toHaveAttribute('href',url+'review/?task=relevance');
+  await expect(page.getByRole('link', {name:'Start Reviewing'})).toHaveAttribute('href',url+'review/?task=relevance');
   await expect(page.getByRole('link', {name:'Watch tutorial'})).toBeVisible();
   await expect(login).toHaveCount(0);
   await expect(page.getByRole('button', {name:'Join Project',exact:true})).toHaveCount(0);
@@ -1741,7 +1744,7 @@ test('a friend invite opens the project and records the referral only when the a
   const {records}=await readState(page);
   expect(records['projects/derm1m-review/referrals/sample'].code).toBe(code);
   expect(records['projects/derm1m-review/applications/sample'].status).toBe('pending');
-  await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
+  await expect(page.getByRole('link',{name:'Start Reviewing'})).toHaveCount(0);
 });
 
 test('missing country requires an update, US state follows country and city stays optional',async({page})=>{
