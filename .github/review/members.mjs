@@ -1,6 +1,7 @@
 import { FieldPath } from 'firebase-admin/firestore';
 import { memberContests } from './leaderboards.mjs';
-import { completeAccount, requireThat } from './batches.mjs';
+import { catalog, completeAccount, requireThat } from './batches.mjs';
+import { evaluateRequirements } from './requirements.mjs';
 
 const size = 40;
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
@@ -23,7 +24,7 @@ function summary(id, profile, application) {
 }
 
 // A restricted read model. Profile documents and full-size photos stay owner-only.
-export function projectMembers(db) {
+export function projectMembers(db, projects = catalog) {
   return async (user, input) => {
     requireThat(user?.email_verified === true && user.email && validId(user.uid));
     const { project, member, after, portraits } = input;
@@ -81,12 +82,32 @@ export function projectMembers(db) {
       if (after) query = query.startAfter(after);
       const { docs } = await tx.get(query.limit(size + 1));
       const page = docs.slice(0, size).filter(doc => active(doc.data()));
-      const current = page.length ? await tx.getAll(...page.map(doc => profiles.doc(doc.id)), {
-        fieldMask: ['firstName', 'lastName', 'institution', 'qualification.type', 'qualification.other'],
-      }) : [];
-      const avatars = await pictures(page.map(doc => doc.id));
+      // Only a task from the server's project catalog may supply member progress.
+      // The profile, thumbnail and cross-project directory paths never fetch it.
+      const definitions = Object.hasOwn(projects, project) ? projects[project] : [];
+      const ref = definitions.length === 1 && root.collection('tasks').doc(definitions[0].id);
+      const task = ref && (await tx.get(ref)).data();
+      const tracking = !!task && !!evaluateRequirements({ root, ref }, task).results.watchTutorial;
+      const pageFields = (collection, fieldMask) => page.length ?
+        tx.getAll(...page.map(doc => collection.doc(doc.id)), { fieldMask }) : [];
+      const [current, avatars, receipts, totals] = await Promise.all([
+        pageFields(profiles, ['firstName', 'lastName', 'institution', 'qualification.type', 'qualification.other']),
+        pictures(page.map(doc => doc.id)),
+        tracking && pageFields(ref.collection('acknowledgements'), ['requirements']),
+        tracking && pageFields(ref.collection('totals'), ['count']),
+      ]);
       return {
-        members: page.map((doc, i) => ({ ...summary(doc.id, current[i].data(), doc.data()), ...avatars[i] })),
+        ...(tracking ? { tracking: true } : {}),
+        members: page.map((doc, i) => {
+          const person = { ...summary(doc.id, current[i].data(), doc.data()), ...avatars[i] };
+          if (tracking) {
+            // Use the same valid and grandfathered completions as the review gate.
+            // Older reviewers can have votes without a current completion.
+            person.onboarded = evaluateRequirements({ root, ref }, task, receipts[i].data()).ready;
+            person.reviewed = totals[i].get('count') > 0;
+          }
+          return person;
+        }),
         next: docs.length > size ? docs[size - 1].id : null,
       };
     }, { readOnly: true });

@@ -1,0 +1,127 @@
+// Each approved person contributes one unit of width. The two milestones
+// are independent so an earlier reviewer can still need the current tutorial.
+const svg = (tag, attributes = {}) => {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+};
+const all = () => true;
+const done = member => member.onboarded;
+const started = member => member.reviewed;
+const pending = member => !member.onboarded;
+const waiting = member => !member.reviewed;
+
+export function memberFlow(host, members, filter) {
+  host.replaceChildren();
+  host.classList.remove('flow-filtered');
+  host.hidden = !members.length;
+  if (!members.length) return;
+  const count = test => members.filter(test).length;
+  const total = members.length;
+  const finished = count(done);
+  const reviewing = count(started);
+  const chart = svg('svg', {
+    viewBox: '0 0 480 116', preserveAspectRatio: 'none', role: 'group',
+    'aria-label': 'Approved members by onboarding and review activity',
+  });
+  const top = document.createElement('div');
+  const bottom = document.createElement('div');
+  top.className = 'flow-steps';
+  bottom.className = 'flow-steps flow-lower';
+  const selected = document.createElement('div');
+  selected.className = 'flow-selected';
+  selected.setAttribute('role', 'status');
+  const controls = [];
+  let current;
+  function choose(control, title, test) {
+    current = control === current || test === all ? null : control;
+    for (const node of controls) node.setAttribute('aria-pressed', String(current ? current === node : node === reset));
+    host.classList.toggle('flow-filtered', !!current);
+    selected.textContent = current ? title + ' · ' + count(test).toLocaleString() : '';
+    filter(current ? test : all);
+  }
+  function wire(node, title, test, n) {
+    node.setAttribute('aria-label', title + ' (' + n.toLocaleString() + ')');
+    node.setAttribute('aria-pressed', String(test === all));
+    node.addEventListener('click', () => choose(node, title, test));
+    controls.push(node);
+  }
+  function step(parent, label, title, test, tone) {
+    const n = count(test);
+    const control = document.createElement('button');
+    control.type = 'button';
+    control.className = 'flow-' + tone;
+    const number = document.createElement('b');
+    number.textContent = n.toLocaleString();
+    control.append(label, number);
+    control.disabled = !n;
+    wire(control, title, test, n);
+    parent.append(control);
+    return control;
+  }
+  const reset = step(top, 'Approved', 'All approved members', all, 'all');
+  step(top, 'Onboarded', 'Onboarding complete', done, 'done');
+  step(top, 'Reviewed', 'Started reviewing', started, 'started');
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'flow-reset';
+  clear.textContent = 'Show all';
+  clear.onclick = () => choose(reset, '', all);
+  const hint = document.createElement('span');
+  hint.className = 'flow-hint';
+  hint.textContent = 'Select a flow';
+  bottom.append(hint, clear);
+  step(bottom, 'Pending', 'Onboarding incomplete', pending, 'pending');
+  step(bottom, 'No reviews', 'No reviews yet', waiting, 'waiting');
+
+  const unit = 86 / total;
+  // Order both ends independently, preserving the width of each ribbon.
+  const split = n => n > 0 && n < total ? [4, 26 + unit * n] : [15, 15 + unit * n];
+  const mid = split(finished);
+  const end = split(reviewing);
+  function ribbon(x1, y1, x2, y2, n, tone, title, test) {
+    if (!n) return;
+    const center = (x1 + x2) / 2;
+    const h = unit * n;
+    const d = 'M' + x1 + ' ' + y1 + ' C' + center + ' ' + y1 + ' ' + center + ' ' + y2 + ' ' + x2 + ' ' + y2 +
+      ' v' + h + ' C' + center + ' ' + (y2 + h) + ' ' + center + ' ' + (y1 + h) + ' ' + x1 + ' ' + (y1 + h) + ' Z';
+    const band = svg('path', { d, class: 'flow-' + tone, role: 'button', tabindex: 0 });
+    const hint = svg('title');
+    hint.textContent = title + ' · ' + n.toLocaleString();
+    band.append(hint);
+    wire(band, title, test, n);
+    band.onkeydown = event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        choose(band, title, test);
+      }
+    };
+    chart.append(band);
+  }
+  ribbon(14, 15, 240, mid[0], finished, 'done', 'Onboarding complete', done);
+  ribbon(14, 15 + finished * unit, 240, mid[1], total - finished, 'pending', 'Onboarding incomplete', pending);
+  const source = [...mid], target = [...end];
+  for (const [i, left] of [done, pending].entries()) {
+    for (const [j, right] of [started, waiting].entries()) {
+      const match = member => left(member) && right(member);
+      const n = count(match);
+      const title = (i ? 'Onboarding incomplete' : 'Onboarded') + (j ? ' · No reviews' : ' · Started reviewing');
+      ribbon(240, source[i], 466, target[j], n, j ? 'waiting' : 'started', title, match);
+      source[i] += unit * n;
+      target[j] += unit * n;
+    }
+  }
+  function node(x, y, n, tone) {
+    if (!n) return;
+    const bar = svg('rect', { x, y, width: 10, height: unit * n, rx: 3, class: 'flow-' + tone });
+    const control = controls.find(item => item.tagName === 'BUTTON' && item.classList.contains('flow-' + tone));
+    bar.addEventListener('click', () => control.click());
+    chart.append(bar);
+  }
+  node(9, 15, total, 'all');
+  node(235, mid[0], finished, 'done');
+  node(235, mid[1], total - finished, 'pending');
+  node(461, end[0], reviewing, 'started');
+  node(461, end[1], total - reviewing, 'waiting');
+  host.append(top, chart, bottom, selected);
+}

@@ -2038,3 +2038,63 @@ test('admin progress handles empty, fully resolved and rolling deployments witho
   await expect(page.locator('.release-alerts')).toHaveText('All photos resolved');
   await checkLayout(page);
 });
+
+test('admins can filter the complete member roster by onboarding, reviews or a connecting flow', async ({page}) => {
+  const people = ['Ada','Ben','Chen','Devi','Evan'].map((firstName,i) => ({
+    id:'flow-'+i,firstName,lastName:'Example',role:'resident',onboarded:i<3,reviewed:i===0||i===1||i===3,
+  }));
+  const records = Object.fromEntries(people.map(p=>['projects/signed/applications/'+p.id,{...applicant,status:'accepted'}]));
+  let firstPage = true;
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/project-members',async route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    const input=req.postDataJSON();
+    expect(input.project).toBe('signed');
+    if(input.member) return route.fulfill({headers,json:people.find(p=>p.id===input.member)});
+    if(input.after && firstPage) {
+      firstPage=false;
+      return route.abort('connectionreset');
+    }
+    return route.fulfill({headers,json:{tracking:true,members:input.after?people.slice(2):people.slice(0,2),next:input.after?null:'flow-1'}});
+  });
+  await signIn(page,{profile,projects:[signedStudy],admin:true,records});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'View members',exact:true}).click();
+  const dialog = page.locator('#members-dialog');
+  const flow = dialog.getByRole('region',{name:'Onboarding and reviews'});
+  const rows = dialog.locator('.member-row strong');
+  await expect(dialog).toContainText('Could not load members.');
+  await expect(flow).toBeHidden();
+  await dialog.getByRole('button',{name:'Try again'}).click();
+  await expect(flow).toBeVisible();
+  await expect(rows).toHaveCount(5);
+  const top = flow.locator('.flow-steps').first();
+  await expect(top.locator('b')).toHaveText(['5','3','3']);
+  await expect(flow.locator('svg path')).toHaveCount(6);
+  await top.getByRole('button',{name:'Onboarding complete (3)'}).click();
+  await expect(rows).toHaveText(['Ada Example','Ben Example','Chen Example']);
+  await top.getByRole('button',{name:'Started reviewing (3)'}).click();
+  await expect(rows).toHaveText(['Ada Example','Ben Example','Devi Example']);
+  const trained = flow.getByRole('button',{name:'Onboarded · No reviews (1)'});
+  await trained.press('Enter');
+  await expect(rows).toHaveText(['Chen Example']);
+  await dialog.getByRole('button',{name:'View profile for Chen Example'}).click();
+  await expect(dialog.locator('#member-name')).toHaveText('Chen Example');
+  await dialog.getByRole('button',{name:'← Members'}).click();
+  await expect(trained).toHaveAttribute('aria-pressed','true');
+  await expect(rows).toHaveText(['Chen Example']);
+  await flow.getByRole('button',{name:'Show all'}).click();
+  await expect(rows).toHaveCount(5);
+  await flow.getByRole('button',{name:'No reviews yet (2)'}).click();
+  await expect(rows).toHaveText(['Chen Example','Evan Example']);
+  await dialog.getByRole('searchbox').fill('Evan');
+  await expect(rows).toHaveText(['Evan Example']);
+  expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
+  await page.evaluate(()=>{window.fakeFirebase.admin=false;window.refreshRole()});
+  await expect(dialog).toBeHidden();
+  await expect(dialog).toBeEmpty();
+  expect((await readState(page)).writes).toHaveLength(0);
+});
