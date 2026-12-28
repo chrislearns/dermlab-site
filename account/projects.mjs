@@ -1,4 +1,4 @@
-import { completeQualification } from './qualification.mjs?v=12';
+import { completeQualification } from './qualification.mjs?v=16';
 
 // Supply the same modular Firestore SDK used by the signed-in account.
 // Firestore rules enforce permissions and transitions even for raw SDK callers.

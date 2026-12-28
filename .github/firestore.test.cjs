@@ -419,6 +419,36 @@ test('role requirements, eligibility, frozen applications and server-only tasks'
   }
 });
 
+const nonClinical = ['ai_researcher', 'ai_engineer', 'researcher', 'data_scientist', 'software_engineer'];
+
+test('research and engineering roles require verification and explicit project eligibility', async () => {
+  const { types } = await import('../account/qualification.mjs');
+  const id = 'model-evaluation';
+  await admin.create(projectData(id));
+  await admin.update(id, open);
+  for (const type of nonClinical) {
+    const who = identity('user-' + type);
+    const db = user(who.uid);
+    const data = { ...profile(), institution: 'Independent', qualification: { type } };
+    await assertFails(setDoc(ref(user(who.uid, false), who.uid), data));
+    await assertFails(setDoc(ref(db, who.uid), { ...data, qualification: { type, email: 'fake@lab.edu' } }));
+    await assertFails(setDoc(ref(db, who.uid), { ...data, qualification: { type, admin: true } }));
+    await assertSucceeds(setDoc(ref(db, who.uid), data));
+    await assertFails(service(db).apply(id, who));
+    await assertFails(getDoc(doc(db, 'projects', 'derm1m-review', 'tasks', 'relevance')));
+  }
+  await admin.update(id, { eligibleUserTypes: Object.keys(types) });
+  for (const type of nonClinical) {
+    const who = identity('user-' + type);
+    const api = service(user(who.uid));
+    await assertSucceeds(api.apply(id, who));
+    const saved = (await api.getApplication(id, who.uid)).data();
+    assert.equal(saved.status, 'pending');
+    assert.deepEqual(saved.qualification, { type });
+    assert.equal(saved.email, who.email);
+  }
+});
+
 test('legacy pending attempts require a signed profile, an exact archive and a fresh decision', async () => {
   const id = 'derm1m-review';
   const who = identity('legacy');
@@ -429,7 +459,7 @@ test('legacy pending attempts require a signed profile, an exact archive and a f
     questions: [], answers: [], status: 'pending', attempt: 1, submittedAt: new Date(1000),
   };
   await admin.create(projectData(id));
-  for (const type of ['other', 'undergraduate']) {
+  for (const type of ['other', 'undergraduate', ...nonClinical]) {
     await assertFails(admin.update(id, { ...open, eligibleUserTypes: ['medical', type] }));
   }
   await admin.update(id, { ...open, eligibleUserTypes: ['medical', 'resident', 'attending'] });
@@ -438,6 +468,10 @@ test('legacy pending attempts require a signed profile, an exact archive and a f
     await setDoc(entry(seed, id, who.uid), old);
     await setDoc(ref(seed, who.uid), { firstName: 'Alex', lastName: 'Lee', institution: 'Lab' });
   });
+  const engineer = identity('clinical-check');
+  const nonMember = user(engineer.uid);
+  await setDoc(ref(nonMember, engineer.uid), { ...profile(), qualification: { type: 'ai_engineer' } });
+  await assertFails(service(nonMember).apply(id, engineer));
   const accept = attempt => admin.decide(id, who.uid, identity('admin'), 'accepted', attempt);
   await assertFails(accept(1));
   const values = profile();

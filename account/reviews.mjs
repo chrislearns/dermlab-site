@@ -1,4 +1,4 @@
-import { describe, eligibleType } from './qualification.mjs?v=12';
+import { describe, eligibleType } from './qualification.mjs?v=16';
 const states = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', revoked: 'Revoked' };
 
 function node(tag, text = '', style = '') {

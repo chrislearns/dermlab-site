@@ -1,9 +1,9 @@
 import { showContributions } from './contributions.mjs?v=1';
 import { reviewPath, screening } from './review-link.mjs?v=2';
-import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=12';
+import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=16';
 import { plainCopy } from './markdown.mjs?v=12';
 
-import { audience, describe, eligibleType, completeQualification } from './qualification.mjs?v=12';
+import { audience, describe, eligibleType, completeQualification } from './qualification.mjs?v=16';
 const outcomes = { pending: 'Pending review', accepted: 'Member', rejected: 'Not accepted', revoked: 'Membership ended' };
 const el = (tag, text, className) => {
   const node = document.createElement(tag);

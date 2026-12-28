@@ -1,16 +1,16 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=2';
-import { projects } from './projects.mjs?v=12';
-import { discovery } from './discovery.mjs?v=15';
-import { overview } from './overview.mjs?v=14';
-import { applicationReview } from './reviews.mjs?v=12';
+import { projects } from './projects.mjs?v=16';
+import { discovery } from './discovery.mjs?v=16';
+import { overview } from './overview.mjs?v=16';
+import { applicationReview } from './reviews.mjs?v=16';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
 const projectRoute = () => /^#project\/([a-z0-9][a-z0-9-]{0,79})$/.exec(location.hash)?.[1];
 import { agreementVersion, hasCurrentAgreement } from './agreement.mjs?v=12';
-import { typePicker, profileIssues } from './qualification.mjs?v=12';
+import { typePicker, profileIssues } from './qualification.mjs?v=16';
 const fields = ['firstName', 'lastName', 'institution'];
 const profile = get('profile');
 const picker = typePicker(profile);
@@ -165,15 +165,15 @@ async function initialize() {
     get('back').hidden = !editing;
     save.textContent = editing ? 'Save changes' : updating ? 'Save profile' : previousReceipt ? 'Accept and continue' : 'Create account';
     get('intro').textContent = screen === 'signin' ? (returnReview ? 'Sign in to continue to Derm1M Review.' : 'Sign in to DermLab to pick up where you left off.') :
-      signup ? 'Use Google to create your DermLab account.' :
+      signup ? 'All backgrounds are welcome. Use Google to create your profile, then apply to projects that match your experience.' :
       enrolling && previousReceipt ? 'Version ' + agreementVersion + ' requires you to follow the rules for every dataset you access. Check your profile and accept the updated agreement to continue.' :
       enrolling && updating ? 'Complete the missing details and save your profile to continue.' :
       enrolling ? 'Confirm your details and role to continue.' : '';
     if (!editing && dialog.open) dialog.close();
     if (!editing && !enrolling) clearValidation();
     if (editing && !wasEditing) {
-      picker.load(savedProfile.qualification);
-      for (const name of fields) get(name).value = savedProfile[name] || '';
+      picker.load(savedProfile.qualification, savedProfile.institution);
+      for (const name of ['firstName', 'lastName']) get(name).value = savedProfile[name] || '';
     }
     refreshForm();
   }
@@ -181,13 +181,16 @@ async function initialize() {
   function refreshForm() {
     get('initials').textContent = fields.slice(0, 2).map(id => Array.from(get(id).value.trim())[0] || '').join('').toUpperCase()
       || (auth.currentUser?.email || '').charAt(0).toUpperCase();
-    const q = picker.read();
-    save.disabled = saving || (!!savedProfile && Object.keys(q).every(k => q[k] === savedProfile.qualification[k]) && fields.every(id => get(id).value.trim() === savedProfile[id]));
+    const values = readProfile();
+    const q = values.qualification;
+    save.disabled = saving || (!!savedProfile && Object.keys(q).every(k => q[k] === savedProfile.qualification[k]) && fields.every(id => values[id] === savedProfile[id]));
   }
   let saving = false;
   function readProfile() {
     const values = Object.fromEntries(fields.map(id => [id, get(id).value.trim()]));
-    return { ...values, qualification: picker.read() };
+    const qualification = picker.read();
+    if (get('independent').checked) values.institution = 'Independent';
+    return { ...values, qualification };
   }
 
   function clearValidation() {
@@ -310,8 +313,8 @@ async function initialize() {
       updating = !!stored && Object.keys(profileIssues(stored)).length > 0;
       savedProfile = !updating && receipt ? stored : null;
       if (stored && !savedProfile) {
-        picker.load(stored.qualification);
-        for (const field of fields) get(field).value = stored[field] || '';
+        picker.load(stored.qualification, stored.institution);
+        for (const field of ['firstName', 'lastName']) get(field).value = stored[field] || '';
       }
       if (savedProfile && returnReview) return location.replace(reviewPath(returnReview));
       watchRole(user, active);

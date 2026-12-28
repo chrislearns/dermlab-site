@@ -1,6 +1,6 @@
 import { reviewPath, screening } from './review-link.mjs?v=1';
-import { audience } from './qualification.mjs?v=12';
-import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=12';
+import { audience } from './qualification.mjs?v=16';
+import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=16';
 
 // Drop results from an earlier screen or session, even if a read finishes after sign-out.
 export function overview(projects, review) {

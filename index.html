@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DermLab — Open-weight AI for dermatology</title>
-<meta name="description" content="Explore DermLab’s open-weight dermatology research, model previews and release guide.">
+<title>DermLab — Collaborative AI research in dermatology</title>
+<meta name="description" content="Help improve dermatology datasets, train and evaluate AI models, and contribute to research with DermLab. Explore projects or propose a collaboration.">
 <meta name="theme-color" content="#080707"><link rel="icon" href="assets/mark.svg">
 <link rel="preload" href="assets/sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/display.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/0.webp" as="image">
-<link rel="stylesheet" href="style.css?v=4"><script src="lab.js?v=4" defer></script>
+<link rel="stylesheet" href="style.css?v=5"><script src="lab.js?v=5" defer></script>
 </head>
 <body>
 <svg aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -16,52 +16,134 @@
 <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
 <symbol id="plus" viewBox="0 0 24 24"><path d="M3 12h18M12 3v18"/></symbol>
 </defs></svg>
-<a href="#models" class="skip">Skip to models</a>
+<a href="#projects" class="skip">Skip to projects</a>
 <main>
 <section class="hero" id="home" aria-label="DermLab">
-<div class="scene">
-<img src="assets/0.webp" alt="" fetchpriority="high">
-</div>
-<header>
-<a class="wordmark" href="#home"><img src="assets/mark.svg" alt="">DermLab</a>
-<nav id="menu"><a href="#models">Models</a><a href="#approach">Approach</a><a href="#about">About</a><a href="/account/#projects">Projects</a><a href="/account/">Sign in / Profile</a></nav>
-<button class="outline guide">Release guide <svg><use href="#out"/></svg></button>
-<button aria-label="Navigation" id="hamburger" aria-expanded="false" aria-controls="menu"><i></i><i></i></button>
-</header>
-<div class="intro">
-<div class="micro kicker"><b></b> Dermatology Research Lab</div>
-<h1>Open-weight AI<br>for <em>dermatology<span>.</span></em></h1>
-<p>We’re building models that researchers can download, study and adapt for dermatology.</p>
-<a class="primary" href="#models">Explore models <svg class="down"><use href="#arrow"/></svg></a>
-</div>
+  <div class="scene"><img src="assets/0.webp" alt="" fetchpriority="high"></div>
+  <header>
+    <a class="wordmark" href="#home"><img src="assets/mark.svg" alt="">DermLab</a>
+    <nav id="menu">
+      <a href="#projects">Projects</a>
+      <a href="#approach">Approach</a>
+      <a href="#about">About</a>
+      <a href="/account/">Sign in / Profile</a>
+    </nav>
+    <a class="outline" href="/account/#signup">Join DermLab <svg aria-hidden="true"><use href="#out"/></svg></a>
+    <button aria-label="Navigation" id="hamburger" aria-expanded="false" aria-controls="menu"><i></i><i></i></button>
+  </header>
+  <div class="intro">
+    <div class="micro kicker"><b></b> Dermatology Research Lab</div>
+    <h1>Dermatology AI,<br><em>built together<span>.</span></em></h1>
+    <p>Clinicians, students, researchers and engineers work side by side to improve skin image datasets and test AI models.</p>
+    <div class="actions">
+      <a class="primary" href="#projects">Explore projects <svg class="down" aria-hidden="true"><use href="#arrow"/></svg></a>
+      <button class="propose" data-panel="collaborate">Propose a collaboration <svg aria-hidden="true"><use href="#out"/></svg></button>
+    </div>
+  </div>
 </section>
-<section id="models" class="paper block">
-<div class="micro sectiontag">01 / Models</div>
-<div class="heading"><h2>Model <em>index</em></h2><p>Our first weights are forthcoming. Explore example model cards to see how each release will be documented.</p></div>
-<div class="list" id="index"></div>
-<noscript>Enable JavaScript to browse the preview cards.</noscript>
+<section id="projects" class="paper block">
+  <div class="micro sectiontag">01 / Current work</div>
+  <div class="heading">
+    <h2>Our <em>research</em></h2>
+    <p>Explore the questions we’re working on. Sign in to see which projects are recruiting and who can apply.</p>
+  </div>
+  <div class="list" id="index">
+    <button class="row" data-panel="data">
+      <img loading="lazy" src="assets/0.webp" alt="">
+      <strong>Dataset curation</strong><small>Which photos belong in a dermatology dataset?</small>
+      <span class="circle"><svg aria-hidden="true"><use href="#arrow"/></svg></span>
+    </button>
+    <button class="row" data-panel="models">
+      <img loading="lazy" src="assets/1.webp" alt="">
+      <strong>AI models</strong><small>What has a model learned from the images?</small>
+      <span class="circle"><svg aria-hidden="true"><use href="#arrow"/></svg></span>
+    </button>
+    <button class="row" data-panel="studies">
+      <img loading="lazy" src="assets/2.webp" alt="">
+      <strong>Research studies</strong><small>What can the evidence tell us about using AI in dermatology?</small>
+      <span class="circle"><svg aria-hidden="true"><use href="#arrow"/></svg></span>
+    </button>
+  </div>
+  <a class="directory" href="/account/#projects">Browse project directory <svg aria-hidden="true"><use href="#out"/></svg></a>
 </section>
 <section id="approach" class="block">
-<div class="micro sectiontag">02 / Approach</div>
-<h2>Our <em>approach</em></h2>
-<div class="lab">
-<div class="plate"><img loading="lazy" src="assets/1.webp" alt="Golden branching cell illustration"></div>
-<div class="essay"><h3>What does a model see?</h3>
-<p>Two skin images can look alike because they share a texture, a pattern of pigment, or simply the same lighting. A researcher needs a way to tell those signals apart.</p>
-<p>With the weights in hand, you can run the model locally, inspect its representations and test what happens when the camera or setting changes.</p>
-</div></div>
+  <div class="micro sectiontag">02 / Approach</div>
+  <h2>One photo <em>at a time.</em></h2>
+  <div class="lab">
+    <div class="plate"><img loading="lazy" src="assets/1.webp" alt="Golden branching cell illustration"></div>
+    <div class="essay">
+      <h3>What makes a skin photo useful?</h3>
+      <p>A close-up of a hand can show healthy skin or a skin condition. In a photo of someone holding a bottle, the same hand might just happen to be in the frame.</p>
+      <p>Our reviewers make that distinction when they clean up image datasets. They review photos independently, flag uncertain cases and bring in more experienced reviewers when opinions differ.</p>
+      <button class="propose" data-panel="data">How image review works <svg aria-hidden="true"><use href="#arrow"/></svg></button>
+    </div>
+  </div>
 </section>
 <section id="about" class="paper block">
-<div class="micro sectiontag">03 / About</div>
-<div class="about"><h2>Inside <em>DermLab</em></h2><div>
-<p>DermLab is a research lab focused on open-weight AI for dermatology. We want teams to be able to study the same model, question its assumptions and reproduce each other’s work.</p>
-<details><summary>What will a release include?</summary><p>We plan to publish versioned weights, a model card, evaluation notes, a license and a minimal example for local inference. Each card will describe the inputs and outputs and where testing falls short.</p></details>
-<details><summary>Can I download the models now?</summary><p>The current cards are examples. When the first weights are published, the corresponding card will link to the files and their license. You can already download the example documentation.</p></details>
-<details><summary>Can I use these for patient care?</summary><p>The previews are for research planning only. DermLab does not provide clinical advice or a diagnostic service. The images on this page are AI-generated illustrations.</p></details>
-<details><summary>Does open weight mean unrestricted use?</summary><p>Each release will have its own terms. Check that model’s license before adapting the weights, sharing a derivative or using it commercially.</p></details>
-</div></div>
+  <div class="micro sectiontag">03 / About</div>
+  <div class="about">
+    <div>
+      <h2>Inside <em>DermLab</em></h2>
+      <a class="primary" href="/account/#signup">Join DermLab <svg aria-hidden="true"><use href="#out"/></svg></a>
+    </div>
+    <div>
+      <p>We’re a collaborative dermatology research lab. Our goals are to build trustworthy datasets, release open-weight AI models and develop clinical tools that help clinicians care for patients.</p>
+      <details><summary>Who can join?</summary><p>Anyone interested in dermatology research can create a profile. We welcome people with clinical, technical and other backgrounds. Each project sets its own eligibility and access requirements.</p></details>
+      <details><summary>How do I get involved?</summary><p>Browse the <a href="/account/#projects">project directory</a>, create a profile and apply to a project that matches your experience. Sign in to see projects available to members.</p></details>
+      <details><summary>What do you share publicly?</summary><p>We aim to share as much of our methods, findings, data and model weights as privacy, permissions and licenses allow. Some images and datasets must remain restricted.</p></details>
+      <details><summary>Can I download a model?</summary><p>We’re training and evaluating models. We haven’t released model weights for download yet.</p></details>
+      <details><summary>Does DermLab provide patient care?</summary><p>DermLab conducts research. We don’t provide diagnoses or medical advice. The images on this page are AI-generated illustrations.</p></details>
+    </div>
+  </div>
 </section>
 </main>
-<footer><a class="wordmark" href="#home"><img src="assets/mark.svg" alt="">DermLab</a><button class="guide">Release guide ↗</button><a href="#home">Back to top ↑</a></footer>
-<dialog id="drawer" aria-labelledby="detailTitle"><div class="sheet"><button class="circle close" aria-label="Close panel"><svg><use href="#plus"/></svg></button><div id="detail"></div></div></dialog>
+<footer>
+  <a class="wordmark" href="#home"><img src="assets/mark.svg" alt="">DermLab</a>
+  <button data-panel="collaborate">Propose a collaboration ↗</button>
+  <a href="#home">Back to top ↑</a>
+</footer>
+
+<template id="data">
+  <div class="micro">Image review</div>
+  <h2>Dataset <em>curation</em></h2>
+  <img src="assets/0.webp" alt="">
+  <p>Images drawn from video can include a presenter, a product or a slide. We’re reviewing images and improving labels so researchers can identify the ones that belong in a dermatology dataset.</p>
+  <h3>What reviewers do</h3>
+  <p>Medical students, residents and attending physicians decide whether a photo is relevant. Normal skin counts when it’s the subject. Reviewers can mark uncertain images for another look.</p>
+  <h3>How decisions are checked</h3>
+  <p>We compare independent votes, route disagreements for further review and keep a record of how each decision was reached.</p>
+  <a class="primary" href="/account/">View member projects <svg aria-hidden="true"><use href="#out"/></svg></a>
+</template>
+<template id="models">
+  <div class="micro">Training and evaluation</div>
+  <h2>AI <em>models</em></h2>
+  <img src="assets/1.webp" alt="">
+  <p>We’re training and evaluating models for dermatology. One challenge is knowing whether a model picks up a feature of the skin or something about the way the photo was taken.</p>
+  <h3>Why open weights matter</h3>
+  <p>Our goal is to release trained models that other teams can run on their own computers, study and adapt. That would let them test how the models perform on different datasets.</p>
+  <a class="primary" href="/account/">View member projects <svg aria-hidden="true"><use href="#out"/></svg></a>
+</template>
+<template id="studies">
+  <div class="micro">Studies and manuscripts</div>
+  <h2>Research <em>studies</em></h2>
+  <img src="assets/2.webp" alt="">
+  <p>Our research brings clinical and technical perspectives to the same question. How could AI help the people who care for patients with skin conditions?</p>
+  <h3>Sharing the evidence</h3>
+  <p>We’re working on studies and manuscripts. We want other teams to understand how we selected the data, what we measured and where the findings may fall short.</p>
+  <a class="primary" href="/account/">View member projects <svg aria-hidden="true"><use href="#out"/></svg></a>
+</template>
+<template id="collaborate">
+  <div class="micro">Work with us</div>
+  <h2>Propose a <em>collaboration</em></h2>
+  <p>Have a research question, an evaluation idea or a dataset you’re authorized to work with? Tell us what you’d like to investigate and how we could work together.</p>
+  <h3>Send a short introduction</h3>
+  <p>Use the contact form on DRM’s website and mention DermLab. Describe the idea in general terms. Please leave out patient information, images and private data.</p>
+  <a class="primary" href="https://www.drm.skin/" target="_blank" rel="noopener noreferrer">Contact DRM <svg aria-hidden="true"><use href="#out"/></svg></a>
+</template>
+<dialog id="drawer" aria-labelledby="detailTitle">
+  <div class="sheet">
+    <button class="circle close" aria-label="Close panel"><svg aria-hidden="true"><use href="#plus"/></svg></button>
+    <div id="detail"></div>
+  </div>
+</dialog>
 </body></html>

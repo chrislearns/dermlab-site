@@ -1,14 +1,23 @@
+const technicalRoles = {
+  ai_researcher: 'AI Researcher',
+  ai_engineer: 'AI Engineer',
+  researcher: 'Researcher',
+  data_scientist: 'Data Scientist',
+  software_engineer: 'Software Engineer',
+};
 export const types = {
   attending: 'Attending physician',
   resident: 'Resident physician',
   medical: 'Medical student',
   undergraduate: 'Undergraduate student',
+  ...technicalRoles,
   other: 'Other',
 };
 export const audience = (p) => (p.eligibleUserTypes || []).map((t) => types[t]).join(' · ');
 const months = Array.from({ length: 12 }, (_, i) =>
   new Date(Date.UTC(2000, i, 1)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' }),
 );
+const technical = (role) => Object.hasOwn(technicalRoles, role);
 const requiresDate = (type) => ['resident', 'medical', 'undergraduate'].includes(type);
 
 const institutional = (address) =>
@@ -25,6 +34,8 @@ function qualificationIssues(q) {
   if (!Object.hasOwn(types, q?.type)) return { userType: 'Choose your user type.' };
   if (q.type === 'other') {
     if (!text(q.other, 25)) errors.otherType = 'Describe your role in 25 characters or fewer.';
+  } else if (technical(q.type)) {
+    if (Object.keys(q).length !== 1) errors.userType = 'Confirm your role.';
   } else if (!institutional(q.email)) {
     errors.institutionalEmail = 'Enter your university, hospital or other institutional email.';
   }
@@ -62,6 +73,8 @@ export function typePicker(form) {
   const find = (id) => form.querySelector('#' + id);
   const type = find('userType'),
     email = find('institutionalEmail');
+  const independent = find('independent');
+  const institution = find('institution');
   const year = find('graduationYear'),
     month = find('graduationMonth'),
     other = find('otherType');
@@ -74,13 +87,18 @@ export function typePicker(form) {
   }
   function read() {
     const t = type.value;
-    field(email, t && t !== 'other');
+    const optionalAffiliation = technical(t) || t === 'other';
+    independent.parentElement.hidden = independent.disabled = !optionalAffiliation;
+    if (!optionalAffiliation) independent.checked = false;
+    field(institution, !independent.checked);
+    field(email, t && !optionalAffiliation);
     field(other, t === 'other');
     const graduating = requiresDate(t);
     find('graduation').hidden = !graduating;
     field(month, graduating);
     field(year, graduating);
     const address = email.value.trim().toLowerCase();
+    if (technical(t)) return { type: t };
     if (t === 'other') return { type: t, other: other.value.trim() };
     return {
       type: t,
@@ -90,7 +108,9 @@ export function typePicker(form) {
   }
   return {
     read,
-    load(q) {
+    load(q, affiliation) {
+      independent.checked = affiliation === 'Independent' && (technical(q?.type) || q?.type === 'other');
+      institution.value = independent.checked ? '' : affiliation || '';
       type.value = q?.type || '';
       email.value = q?.email || '';
       month.value = q?.month || '';

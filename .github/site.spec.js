@@ -1,9 +1,8 @@
-const { readFile } = require('node:fs/promises');
 const { test, expect, checkLayout } = require('./browser');
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Open-weight AI');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Dermatology AI,');
   await checkLayout(page);
 });
 
@@ -37,7 +36,7 @@ test('section links, keyboard dismissal and account link', async ({ page, isMobi
     await expect(menu).toBeFocused();
     await expect(menu).toHaveAttribute('aria-expanded', 'false');
   }
-  for (const id of ['models', 'approach', 'about']) {
+  for (const id of ['projects', 'approach', 'about']) {
     if (isMobile) await menu.click();
     await page.locator('nav a[href="#' + id + '"]').click();
     await expect(page).toHaveURL('/#' + id);
@@ -49,44 +48,47 @@ test('section links, keyboard dismissal and account link', async ({ page, isMobi
   await expect(page.locator('nav a[href="/account/"]')).toHaveText('Sign in / Profile');
 });
 
-test('model cards open, download their own documentation and close', async ({ page }) => {
-  await page.getByRole('link', { name: 'Explore models' }).click();
-  await expect(page).toHaveURL('/#models');
+test('visitors can explore current work, view a project directory or join', async ({ page }) => {
+  await expect(page.getByText(/DermLab (Embed|Trace|Align)|Release guide/)).toHaveCount(0);
+  await expect(page.locator('header a[href="/account/#signup"]')).toHaveText('Join DermLab');
+  await page.getByRole('link', { name: 'Explore projects' }).click();
+  await expect(page).toHaveURL('/#projects');
+  await expect(page.locator('#projects a.directory')).toHaveAttribute('href','/account/#projects');
   const cards = page.locator('#index button');
   await expect(cards).toHaveCount(3);
-  for (const [i, name] of ['Embed', 'Trace', 'Align'].entries()) {
+  for (const [i, name] of ['Dataset curation', 'AI models', 'Research studies'].entries()) {
     const card = cards.nth(i);
-    await expect(card).toContainText('DermLab ' + name);
+    await expect(card).toContainText(name);
     await card.click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog).toHaveAccessibleName('DermLab ' + name);
+    await expect(dialog).toHaveAccessibleName(name);
     await expect(dialog.getByRole('button', { name: 'Close panel' })).toBeFocused();
     await expect(dialog.locator('img')).toHaveAttribute('src', 'assets/' + i + '.webp');
-    const pending = page.waitForEvent('download');
-    await dialog.getByRole('link', { name: /Download card/ }).click();
-    const file = await pending;
-    expect(file.suggestedFilename()).toBe('DermLab-' + name + '-preview.md');
-    const contents = await readFile(await file.path(), 'utf8');
-    expect(contents).toContain('# DermLab ' + name);
-    expect(contents).toContain('Research only.');
-    expect(contents).toContain('## Evaluation plan');
+    await expect(dialog.getByRole('link')).toHaveAttribute('href','/account/');
     if (i === 0) await page.keyboard.press('Escape');
     else await dialog.getByRole('button', { name: 'Close panel' }).click();
     await expect(dialog).toHaveCount(0);
+    await expect(card).toBeFocused();
   }
+  await page.getByRole('button', { name:'How image review works' }).click();
+  await expect(page.getByRole('dialog')).toContainText('independent votes');
+  await page.keyboard.press('Escape');
 });
-
-test('both release guides and every FAQ disclosure work', async ({ page }) => {
-  const guides = page.getByRole('button', { name: /Release guide/ });
-  await expect(guides).toHaveCount(2);
-  for (const guide of await guides.all()) {
-    await guide.click();
+test('collaboration controls and FAQs describe actual access and release status', async ({ page }) => {
+  const buttons = page.getByRole('button', { name: /Propose a collaboration/ });
+  await expect(buttons).toHaveCount(2);
+  for (const button of await buttons.all()) {
+    await button.click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog).toContainText('Check the license');
-    await dialog.getByRole('link', { name: /Browse preview cards/ }).click();
+    await expect(dialog).toHaveAccessibleName('Propose a collaboration');
+    await expect(dialog).toContainText('leave out patient information');
+    await expect(dialog.getByRole('link')).toHaveAttribute('href','https://www.drm.skin/');
+    await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
-    await expect(page).toHaveURL('/#models');
   }
+  await expect(page.locator('#about')).toContainText('Anyone interested');
+  await expect(page.locator('#about')).toContainText('privacy, permissions and licenses');
+  await expect(page.locator('#about')).toContainText('haven’t released model weights');
   const questions = page.locator('details');
   expect(await questions.count()).toBeGreaterThanOrEqual(4);
   for (const item of await questions.all()) {
