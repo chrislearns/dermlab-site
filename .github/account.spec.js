@@ -368,20 +368,87 @@ test('public directory filters audiences and sign-in returns to the project to a
   await update(page, { writeFails: true });
   await submit.click();
   await expect(page.locator('.application-box [role=alert]')).toContainText('Could not submit');
+  await expect(page.locator('.application-receipt')).toHaveCount(0);
+  await expect(submit).toBeEnabled();
   await update(page, { writeFails: false });
   await submit.click();
-  await expect(page.locator('.application-box')).toContainText('Application submitted');
+  await expect(page.locator('.application-receipt')).toContainText('Application received!');
+  await expect(page.locator('.application-receipt')).toBeFocused();
   const { writes } = await readState(page);
   expect(writes.map(w => w.path)).toEqual(['profiles/sample/projectApplications/web', 'projects/web/applications/sample']);
   expect(writes[1].data).toMatchObject({ answers: ['Photography'], status: 'pending', attempt: 1 });
-  await page.locator('#project-return').click();
+  await page.getByRole('link', { name: 'View my projects' }).click();
   await expect(page.locator('.project-link')).toHaveCount(2);
+  await expect(page.locator('a[href="#project/web"]')).toContainText('Application received');
   await expect(page.locator('a[href="#project/web"]')).toContainText('Pending review');
   await page.locator('a[href="#project/web"]').click();
   await expect(page.locator('.application-box')).toContainText('Pending review');
+  await expect(page.locator('.application-receipt')).toContainText('No further action is needed.');
+  await expect(page.locator('.application-receipt')).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('button', { name: 'Apply to join' })).toHaveCount(0);
   await page.locator('#sign-out').click();
   await expect(page.locator('#home')).toBeEmpty();
+  expect(await page.evaluate(() => typeof window.refreshAssignment)).toBe('undefined');
+});
+
+test('creating an account is separate from submitting and the receipt stays above the description', async ({ page }) => {
+  const project = { ...webStudy, questions: [], description: 'A long project description. '.repeat(42) };
+  await page.goto('/account/');
+  await update(page, { projects: [project] });
+  await page.goto('/account/#project/web');
+  const button = name => page.getByRole('button', { name, exact: true });
+  await expect(button('Sign in to apply')).toBeInViewport({ ratio: 1 });
+  await button('Sign in to apply').click();
+  await expect(page.locator('#intro')).toContainText('Then review and submit');
+  await page.fill('#firstName', 'Alex');
+  await page.fill('#lastName', 'Lee');
+  await page.selectOption('#userType', 'attending');
+  await page.fill('#institution', profile.institution);
+  await page.fill('#institutionalEmail', profile.qualification.email);
+  await page.check('#agree');
+  await button('Create account and continue').click();
+  await expect(page.locator('#message')).toHaveText('Account created.');
+  await expect(page.locator('.application-box')).toContainText('You haven’t applied yet');
+  await expect(button('Apply to join')).toBeInViewport({ ratio: 1 });
+  await button('Apply to join').click();
+  await button('Cancel').click();
+  expect((await readState(page)).writes.map(w => w.path)).toEqual(['profiles/sample']);
+  await button('Apply to join').click();
+  await button('Submit application').click();
+  const receipt = page.getByRole('region', { name: 'Application submitted' });
+  await expect(receipt).toBeInViewport({ ratio: 1 });
+  await expect(receipt.locator('time')).toHaveAttribute('datetime', '2026-12-28T15:30:00.000Z');
+  await expect(receipt).toContainText('You’ve applied to Open research');
+  await expect(page.locator('#message')).toBeEmpty();
+  await checkLayout(page);
+  const record = (await readState(page)).records;
+  await page.addInitScript(records => Object.assign(window.fakeFirebase, records),
+    { records:record, profile, initialSession:true, signedIn:true, projects:[project] });
+  await page.reload();
+  await expect(receipt).toBeInViewport({ ratio:1 });
+  await expect(receipt).toContainText('No further action is needed.');
+  await expect(receipt.locator('time')).toHaveAttribute('datetime', '2026-12-28T15:30:00.000Z');
+  await expect(page.locator('form.application-box, .application-box .eligible-list')).toHaveCount(0);
+  await page.evaluate(() => {
+    window.fakeFirebase.records['projects/web/applications/sample'].status = 'accepted';
+    window.fakeFirebase.applicationCached = true;
+    window.refreshAssignment();
+  });
+  await expect(receipt).toBeVisible();
+  await page.evaluate(() => {
+    window.fakeFirebase.applicationCached = false;
+    window.fakeFirebase.applicationWriting = true;
+    window.refreshAssignment();
+  });
+  await expect(receipt).toBeVisible();
+  await page.evaluate(() => {
+    window.fakeFirebase.applicationWriting = false;
+    window.refreshAssignment();
+  });
+  await expect(page.locator('.joined-project')).toContainText('Member');
+  await expect(receipt).toHaveCount(0);
+  expect(await page.evaluate(() => typeof window.refreshAssignment)).toBe('undefined');
+  expect((await readState(page)).writes).toHaveLength(0);
 });
 
 test('signed-in discovery searches beyond the first page and respects closed intake', async ({ page }) => {
@@ -424,7 +491,7 @@ test('private invitations, memberships and application outcomes stay associated 
   await page.getByRole('button', { name: 'Apply again' }).click();
   await page.getByLabel('What interests you?').fill('Research');
   await page.getByRole('button', {name:'Submit application'}).click();
-  await expect(page.locator('.application-box')).toContainText('Application submitted');
+  await expect(page.locator('.application-receipt')).toContainText('Application received!');
   expect((await readState(page)).writes[0].path).toBe('projects/web/applications/sample/history/1');
 });
 
@@ -831,7 +898,7 @@ test('year-only profiles supply a graduation month once, preserving their signat
   await page.getByRole('button',{name:'Update application'}).click();
   await expect(page.locator('.application-box:visible')).toContainText('June 2090');
   await page.getByRole('button',{name:'Submit application'}).click();
-  await expect(page.locator('.application-box')).toContainText('Application submitted');
+  await expect(page.locator('.application-receipt')).toContainText('Application received!');
   const state = await readState(page);
   expect(state.profile.agreement).toEqual(profile.agreement);
   expect(state.records[key+'/history/1']).toEqual(old);

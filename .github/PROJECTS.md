@@ -43,6 +43,12 @@ Project admins opt into each application role. For Derm1M, only medical students
 attending physicians can apply. Editing a profile does not revise the approved application or
 grant any clinical permission.
 
+## Applicant status
+
+Creating a profile does not create a project application. The applicant reviews their data and chooses **Submit application**. Show the receipt only after the write succeeds or a server read confirms a pending application with a complete qualification. Use the recorded submission time. People with an incomplete earlier attempt still see the update action.
+
+The project page puts the receipt above the description. While the receipt is open, one listener watches that applicant’s document. A confirmed decision reloads the project and its permissions. Cached and uncommitted changes cannot grant access. Leaving the page or changing accounts removes the listener. The **My projects** list reads the status on each visit.
+
 ## Visibility and discovery
 
 The homepage introduces current research at #projects. Its directory link opens /account/#projects. Each active project has a stable page at /account/#project/{id}. The account home shows personal activity and accessible projects. Draft and archived records are excluded from discovery. The application method is independent of visibility.

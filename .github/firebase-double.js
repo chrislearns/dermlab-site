@@ -98,9 +98,13 @@ export function onSnapshot(path, options, change, fail) {
   }
   if (path.startsWith('projects/')) {
     const refresh = () => change({
-      metadata: { fromCache: false, hasPendingWrites: false },
+      metadata: { fromCache: !!state.applicationCached, hasPendingWrites: !!state.applicationWriting },
       exists: () => Boolean(state.records?.[path]),
-      data: () => state.records?.[path],
+      data: () => {
+        const record = state.records?.[path];
+        return record?.submittedAt === 'server-time'
+          ? { ...record, submittedAt: { toDate: () => new Date('2026-12-28T15:30:00Z') } } : record;
+      },
     });
     window.refreshAssignment = refresh;
     queueMicrotask(refresh);

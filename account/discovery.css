@@ -45,6 +45,24 @@ a.project-link:hover,a.project-link:focus-visible{border-color:#ff946c99;backgro
 .application-box textarea,#project-dialog select{width:100%;box-sizing:border-box;resize:vertical;border-radius:12px;border:1px solid #ffffff36;background:#181716;color:white;padding:12px;font:16px/1.45 DM,Arial,sans-serif}
 #home .application-box .actions>*{margin-top:0}
 #home .application-box [role=alert]{color:#ffc1a6}
+#home>.application-box+.project-about{margin-top:18px}
+#home .application-receipt{border-color:#79d6a552;background:linear-gradient(115deg,#18261ff7,#131514f7);scroll-margin:20px}
+#home .application-receipt h2{display:flex;align-items:center;gap:12px;letter-spacing:-.035em;font-size:clamp(21px,2vw,28px)}
+.receipt-check{display:grid;place-items:center;flex:0 0 35px;height:35px;border-radius:50%;background:#a7e7c8}
+.receipt-check:after{content:"";width:13px;height:7px;transform:translateY(-2px) rotate(-45deg);border:solid #12291e;border-width:0 0 2.5px 2.5px}
+#home .application-receipt p{color:#e0e8e3;max-width:55ch;margin-top:14px}
+.receipt-status{display:flex;flex-wrap:wrap;align-items:center;gap:9px 14px;margin-top:16px}
+.receipt-status time{color:#c2c8c3;font-size:13px}
+.receipt-status time:empty{display:none}
+#home .application-receipt .primary{height:46px;gap:14px}
+.application-receipt .primary:after{content:"";width:8px;height:8px;transform:rotate(-45deg);border:solid currentColor;border-width:0 2px 2px 0}
+.project-link small.receipt-summary{color:#a7e7c8;display:block}
+#home .joined-project.screening-panel h2{margin-bottom:15px}
+@media(max-width:520px){
+  #home .application-receipt .primary{width:100%}
+  #home .application-receipt h2{gap:9px}
+  .receipt-check{flex-basis:30px;height:30px}
+}
 #home .empty-projects,#home .results-note:not(:empty){padding:19px 22px;border:1px dashed #ffffff38;background:#161514bc;border-radius:18px;color:#ddd6d0;font-size:15px}
 #home .results-note{margin-top:15px}
 #home .results-note:empty{display:none}
