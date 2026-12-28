@@ -760,3 +760,23 @@ test('Manage photo reviews changes the contribution order immediately and keeps 
   await expect(page.locator('#results article')).toHaveCount(1);
   await expect(page.locator('#adminMessage')).toBeEmpty();
 });
+
+for (const mode of ['admin', '']) {
+  test('the review header returns to the correct ' + (mode || 'member') + ' project view', async ({ page }) => {
+    const state = await visit(page, mode);
+    if (mode === 'admin') await expect(page.locator('#results article')).toHaveCount(1);
+    else {
+      await page.locator('#begin').click();
+      await expect(page.locator('#yes')).toBeEnabled();
+    }
+    const link = page.locator('header').getByRole('link', { name:'Derm1M Review', exact:true });
+    const project = '/projects/derm1m-review/' + (mode === 'admin' ? '?view=admin' : '');
+    await expect(link).toHaveAttribute('href', project);
+    await expect(page.locator('footer a')).toHaveAttribute('href', project);
+    expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await checkLayout(page);
+    await link.click();
+    await expect(page).toHaveURL(project);
+    expect(state.events.some(e => e.action === 'vote' || e.action === 'release')).toBe(false);
+  });
+}

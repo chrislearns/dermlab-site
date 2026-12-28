@@ -18,7 +18,8 @@ header{min-height:clamp(76px,11svh,108px);border-bottom:1px solid var(--line);ga
 .brand{gap:23px}
 .logo{gap:10px;font-size:28px;font-weight:600;letter-spacing:-1.05px}
 .logo img{height:35px;width:35px}
-.brand-name{border-left:1px solid var(--line);padding-left:23px;color:#d4cfcb;font-size:16px;letter-spacing:-.025em;height:25px;font-weight:500;white-space:nowrap}
+.brand-name{background:linear-gradient(var(--line),var(--line)) left center/1px 55% no-repeat;padding-left:23px;color:#d4cfcb;font-size:16px;letter-spacing:-.025em;min-height:44px;font-weight:500;white-space:nowrap;text-decoration:underline #ff79519e 1px;text-underline-offset:4px}
+.brand-name:hover,.brand-name:focus-visible{color:var(--ink);text-decoration-color:var(--accent)}
 .tools{gap:12px}
 .tool{border-radius:30px;min-height:43px;padding:0 17px;gap:8px;font-size:14px;font-weight:500}
 #help{color:#ccc7c4}
@@ -109,7 +110,7 @@ header{min-height:68px;padding-top:env(safe-area-inset-top)}
 .logo{gap:7px;font-size:22px;letter-spacing:-.8px}
 .logo img{width:27px;height:27px}
 .brand{gap:13px}
-.brand-name{font-size:13px;letter-spacing:-.03em;padding-left:12px;height:20px}
+.brand-name{font-size:13px;letter-spacing:-.03em;padding-left:12px}
 .tools{gap:2px}
 .tool{height:42px;width:42px;padding:0}
 .tool span,.desktop,.choice kbd{display:none}
@@ -130,7 +131,7 @@ h1 .subject{display:block}
 .finish{padding:36px 0}
 }
 @container app (max-width:360px){
-.brand-name{border:none;padding-left:0;font-size:12px}
+.brand-name{background:none;padding-left:0;font-size:12px}
 .feedback{max-width:165px}
 .logo{gap:4px}
 .brand{gap:8px}
