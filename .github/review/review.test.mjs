@@ -1482,6 +1482,14 @@ test('admin contributions start with the latest vote across pages, filters and e
   assert.deepEqual(filtered.rows.map(r => r.id), rows.filter(r =>
     r.uid === query.uid && r.batch === '00' && r.at >= from && r.at < to).map(r => r.id));
   assert.equal(filtered.cursor, null);
+  const oldest = await f.admin('report', { sort: 'oldest' });
+  const middle = await f.admin('report', { sort: 'oldest', cursor: oldest.cursor });
+  const latest = await f.admin('report', { sort: 'oldest', cursor: middle.cursor });
+  assert.deepEqual([...oldest.rows, ...middle.rows, ...latest.rows].map(r => r.id),
+    [...rows].reverse().concat(newer).map(r => r.id));
+  const ascending = await f.admin('report', { ...query, sort: 'oldest' });
+  assert.deepEqual(ascending.rows.map(r => r.id), filtered.rows.map(r => r.id).reverse());
+  await rejects(f.admin('report', { sort: 'other' }), 400);
   await rejects(f.admin('report', { cursor: hash('missing') }), 400);
   await rejects(f.admin('report', { from: 'invalid' }), 400);
   await rejects(f.call('a', 'report', { cursor: first.cursor }));

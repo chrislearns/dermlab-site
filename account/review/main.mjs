@@ -9,7 +9,7 @@ import {
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import { review } from './review.mjs?v=8';
-import { management } from './admin.mjs?v=6';
+import { management } from './admin.mjs?v=7';
 import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=3';
 
 const target = reviewTarget(location.search, true);

@@ -344,6 +344,7 @@ export function management(call, memberLink) {
     }
     if (!results.childElementCount && !cursor) results.textContent = 'No contributions match these filters.';
   }
+  get('contributionSort').onchange = () => run(() => report());
   filters.onsubmit = (event) => {
     event.preventDefault();
     run(() => report());

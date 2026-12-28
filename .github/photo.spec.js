@@ -731,3 +731,32 @@ test('the project browse link opens the viewer directly and closing drops its ph
   await expect(page.locator('#photoComments')).toBeEmpty();
   await expect(page).toHaveURL(memberPath + '&mode=admin');
 });
+
+test('Manage photo reviews changes the contribution order immediately and keeps the filters', async ({ page }) => {
+  const state = await visit(page, 'admin');
+  const sort = page.getByRole('combobox', { name: 'Sort by' });
+  const reports = () => state.events.filter(event => event.action === 'report');
+  await expect(page.locator('#results article')).toHaveCount(1);
+  await expect(sort).toHaveValue('newest');
+  expect(reports().at(-1).sort).toBe('newest');
+  await page.locator('#filters [name=uid]').fill('test-reviewer');
+  await page.locator('#filterBatch').selectOption('00');
+  await page.locator('#filters [name=outcome]').selectOption('sameTier');
+  await page.locator('#filters [name=from]').fill('2026-12-01');
+  await page.locator('#filters [name=to]').fill('2026-12-28');
+  await sort.selectOption('oldest');
+  await expect.poll(() => reports().at(-1).sort).toBe('oldest');
+  const current = reports().at(-1);
+  expect(current).toMatchObject({ uid:'test-reviewer', batch:'00', outcome:'sameTier',
+    cursor:null, from:expect.any(Number), to:expect.any(Number) });
+  await expect(page.locator('#results article')).toHaveCount(1);
+  await checkLayout(page);
+  await page.locator('#refresh').click();
+  await expect.poll(() => reports().length).toBe(3);
+  expect(reports().at(-1)).toEqual(current);
+  await expect(page.locator('#results article')).toHaveCount(1);
+  await sort.selectOption('newest');
+  await expect.poll(() => reports().at(-1)).toEqual({ ...current, sort:'newest' });
+  await expect(page.locator('#results article')).toHaveCount(1);
+  await expect(page.locator('#adminMessage')).toBeEmpty();
+});
