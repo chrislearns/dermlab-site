@@ -7,10 +7,10 @@ import { approvalBadges } from './approval-badges.mjs?v=3';
 import { projects } from './projects.mjs?v=21';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=2';
-import { discovery } from './discovery.mjs?v=28';
+import { discovery } from './discovery.mjs?v=30';
 import { overview } from './overview.mjs?v=21';
 import { applicationReview } from './reviews.mjs?v=20';
-import { memberDirectory } from './members.mjs?v=5';
+import { memberDirectory } from './members.mjs?v=6';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);

@@ -1,4 +1,5 @@
 import { FieldPath } from 'firebase-admin/firestore';
+import { activityPage } from './activity.mjs';
 import { memberContests } from './leaderboards.mjs';
 import { catalog, completeAccount, requireThat } from './batches.mjs';
 import { evaluateRequirements } from './requirements.mjs';
@@ -124,12 +125,19 @@ export function siteMembers(db) {
   return async (user,input)=>{
     requireThat(user?.email_verified===true && user.email && validId(user.uid));
     const {member,after}=input;
-    requireThat(Object.keys(input).every(k=>['after','member'].includes(k)) &&
-      (member===undefined || (validId(member)&&after===undefined)) && (after===undefined||validId(after)),
-      400,'Invalid directory request');
+    const history = Object.hasOwn(input, 'activity');
+    const keys = history ? ['member','activity','after','from','until'] : ['after','member'];
+    requireThat(Object.keys(input).every(k=>keys.includes(k)) &&
+      (history ? validId(member) : (member===undefined || (validId(member)&&after===undefined))) &&
+      (after===undefined||validId(after)), 400,'Invalid directory request');
     return db.runTransaction(async tx=>{
       const [role,account]=await tx.getAll(db.doc('projectAdmins/'+user.uid),profiles.doc(user.uid));
       requireThat(role.get('canBrowseSiteMembers')===true && completeAccount(account.data()));
+      if (history) {
+        const [target] = await tx.getAll(profiles.doc(member), {fieldMask:['firstName']});
+        requireThat(target.exists, 404, 'Member unavailable');
+        return activityPage(tx, db.collection('activityLog'), input);
+      }
       let docs;
       if (member) {
         docs=await tx.getAll(profiles.doc(member),{fieldMask:[...select,'qualification.month','qualification.year']});

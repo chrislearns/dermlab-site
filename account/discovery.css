@@ -184,6 +184,8 @@ button.stage-label:is(:hover,:focus-visible){color:var(--stage)}
 #home .screening-panel .project-actions>:not(.primary):hover{border-color:var(--accent);background:#ff795111}
 #home .screening-panel .primary:after{content:"";width:8px;height:8px;transform:rotate(-45deg);border:solid currentColor;border-width:0 2px 2px 0}
 #home .screening-panel .primary{gap:14px}
+#home .screening-panel .project-actions>a.start-review{background:#a7e7c8;border-color:transparent;color:#102219}
+#home .screening-panel .project-actions>a.start-review:hover{background:#bdf4da;border-color:transparent}
 .watch-tutorial:before{content:"";border:solid transparent;border-width:6px 0 6px 10px;border-left-color:#ff966c}
 .screening-panel .project-actions>:first-child:only-child,.screening-panel .project-actions>:first-child:has(+[hidden]:last-child),.screening-panel .project-actions>:nth-child(3):last-child{grid-column:1/-1}
 .screening-panel .personal-counts,.screening-panel .summary-status:not(:empty){border-top:1px solid #ffffff25;margin-top:23px;padding-top:22px}

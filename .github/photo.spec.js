@@ -79,7 +79,7 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
           contentType: 'video/mp4',
           // Three seconds of a solid color, no clinical images.
           body:
-            hash === '#watch'
+            ['#watch', '#first'].includes(hash)
               ? readFileSync(path.join(__dirname, 'tutorial-test.mp4'))
               : Buffer.from('invalid video'),
         });
@@ -103,8 +103,9 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
             reminder:'Choose No for dermatopathology slides. Dermoscopy counts as Yes.',
           }}),
           question: screeningQuestion,
-          tutorialAvailable: mode === 'tutorial' || hash === '#intro' || hash === '#watch',
-          requirements: { ready: state.watched || (hash !== '#intro' && hash !== '#watch') },
+          firstTutorial: hash === '#first' && !state.events.some((e) => e.action === 'tutorial'),
+          tutorialAvailable: mode === 'tutorial' || hash === '#intro' || ['#watch', '#first'].includes(hash),
+          requirements: { ready: state.watched || (hash !== '#intro' && !['#watch', '#first'].includes(hash)) },
           commentsEnabled: true,
           bufferSize: state.preview ? 5 : undefined,
           acknowledged: state.acknowledged,
@@ -289,6 +290,7 @@ test('a returning member can watch the task tutorial without leasing a photo or 
   const state = await visit(page, 'tutorial');
   const intro = page.locator('#onboard');
   await expect(intro).toBeVisible();
+  await expect(page.locator('#rewardsIntro')).toBeHidden();
   await expect(page.locator('dialog[open] #tutorialPanel')).toBeVisible();
   await expect(page.locator('#retryTutorial')).toBeVisible();
   await expect(page.locator('#introBody')).toBeVisible();
@@ -324,6 +326,36 @@ test('unavailable required video keeps the queue closed even if the start contro
   await checkLayout(page);
 });
 
+test('rewards precede the first video play and stay out of the way on return', async ({ page }) => {
+  const state = await visit(page, '', 'open', '#first');
+  const video = page.locator('#tutorialVideo');
+  const start = page.locator('#begin');
+  await expect(page.getByRole('dialog', { name: 'What you can earn.' })).toBeVisible();
+  await expect(page.locator('#rewardsTitle')).toBeFocused();
+  await expect(page.locator('#rewardsIntro')).toContainText('Monthly prizes');
+  await expect(page.locator('#rewardsIntro')).toContainText('Quarterly DermLab Award');
+  await expect(page.locator('#rewardsIntro')).toContainText('the top contributor across all DermLab projects');
+  await expect(start).toBeHidden();
+  await expect(video).toBeHidden();
+  await expect(start).toBeDisabled();
+  await checkLayout(page);
+  expect(state.events.some((e) => ['next', 'image', 'acknowledge', 'tutorialProgress'].includes(e.action))).toBe(false);
+  await video.evaluate((v) => { v.muted = true; });
+  await page.getByRole('button', { name: 'Watch tutorial' }).click();
+  await expect(page.locator('#rewardsIntro')).toBeHidden();
+  await expect(page.locator('#introTitle')).toBeFocused();
+  await expect(video).toBeVisible();
+  await expect(start).toHaveText('Start Reviewing');
+  await expect(start).toBeDisabled();
+  await page.waitForFunction(() => document.querySelector('video').readyState >= 2, {}, { timeout: 4400 });
+  await expect.poll(() => video.evaluate((v) => v.paused)).toBe(false);
+  await page.reload();
+  await expect(video).toBeVisible();
+  await expect(page.locator('#rewardsIntro')).toBeHidden();
+  await expect(start).toBeDisabled();
+  expect(state.events.some((e) => ['next', 'image', 'acknowledge'].includes(e.action))).toBe(false);
+});
+
 test('review requires continuous playback, server confirmation and an explicit start', async ({ page }) => {
   const state = await visit(page, '', 'open', '#watch');
   const video = page.locator('#tutorialVideo');
@@ -349,6 +381,7 @@ test('review requires continuous playback, server confirmation and an explicit s
   await expect(start).toBeDisabled();
   confirm();
   await expect(start).toBeEnabled();
+  await expect(start).toHaveCSS('background-color', 'rgb(166, 235, 202)');
   await expect(page.locator('#watchStatus')).toHaveText('Tutorial complete');
   expect(state.events.some((e) => ['next', 'image', 'acknowledge'].includes(e.action))).toBe(false);
   await start.click();

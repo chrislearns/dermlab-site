@@ -74,10 +74,11 @@ function prizeTitle(prize, notice) {
 
 function heading(board, notice) {
   const box = el('div', 'contest-heading');
-  const title = el('h2', 'contest-end', board.ended ? 'Ended on ' : 'Ends on ');
+  const title = el('h2', '', 'Monthly Leaderboard');
+  const period = el('div', 'contest-end', board.ended ? 'Ended on ' : 'Ends on ');
   const end = el('time', '', date.format(new Date(board.endDate + 'T00:00:00Z')));
   end.dateTime = board.endDate;
-  title.append(end);
+  period.append(end);
   const prize = el('div', 'contest-prize');
   const gift = el('img', 'contest-gift');
   gift.src = '/assets/dermatology-gift-box.webp';
@@ -99,7 +100,7 @@ function heading(board, notice) {
     prizeTitle(board.prize, notice),
   );
   prize.append(copy, gift);
-  box.append(title, prize);
+  box.append(title, period, prize);
   return box;
 }
 

@@ -169,7 +169,7 @@ h1{font-size:42px;margin:18px 0}
 .totals{grid-template-columns:repeat(3,1fr);gap:10px}
 .total:nth-child(2) strong{color:#ffdb9c}
 #onboard{width:min(94vw,615px);margin:auto;padding:0;max-height:94svh;overscroll-behavior:contain}
-#onboard:has(#tutorialPanel:not([hidden])){width:min(94vw,820px,calc(140svh - 320px));min-width:min(94vw,520px)}
+#onboard:has(#introLesson:not([hidden]) #tutorialPanel:not([hidden])){width:min(94vw,820px,calc(140svh - 320px));min-width:min(94vw,520px)}
 #onboard .card{padding:clamp(16px,3.1vw,28px);border:none}
 #onboard .close{display:grid;place-items:center;color:var(--ink);flex:none}
 #onboard .close:hover{border-color:var(--accent)}
@@ -185,6 +185,15 @@ h1{font-size:42px;margin:18px 0}
 .tutorial-credit{font-size:12px;color:var(--dim);margin-top:10px}
 .intro-actions{margin:20px 0 15px}
 #onboard .action{width:auto;min-height:46px;margin:0}
+#onboard #begin:enabled,#onboard #watchLesson{background:var(--mint);color:#102219}
+#onboard #begin:enabled:hover,#onboard #watchLesson:hover{background:#bdf4da}
+#onboard #watchLesson{margin-top:10px;width:100%;min-height:50px}
+#watchLesson svg{width:17px;height:17px}
+.reward{display:flex;align-items:center;gap:clamp(12px,2vw,18px);border-top:1px solid var(--line);padding:19px 0}
+.reward svg{width:46px;height:46px;padding:10px;border-radius:50%;color:var(--peach);background:#ff946619}
+.reward+.reward svg{color:#ffdb9c;background:#ffdb9c17}
+.reward h3{margin:0 0 4px;font-size:clamp(17px,2vw,20px);font-weight:560;letter-spacing:-.025em}
+#rewardsIntro .reward p{margin:0;font-size:15px;line-height:1.4;text-wrap:pretty}
 #introTotal{font-variant-numeric:tabular-nums;color:var(--dim);font-size:15px}
 #introNotes{border-top:1px solid var(--line);padding-top:10px}
 #introNotes summary{font-size:15px;font-weight:520;cursor:pointer;padding:6px 0}

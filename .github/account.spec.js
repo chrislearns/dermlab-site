@@ -365,7 +365,7 @@ test('public directory filters audiences and sign-in returns to the project to a
   await expect(page).toHaveURL('/projects/?project=web');
   await expect(page.locator('#heading')).toHaveText(webStudy.name);
   await expect(page.locator('.project-meta')).toContainText('Anyone');
-  await page.getByRole('button', { name: 'Join Project' }).click();
+  await page.getByRole('button', { name: 'Login to join project' }).click();
   await expect(page.locator('.application-box')).toContainText('You haven’t applied yet');
   await page.getByRole('button', { name: 'Join Project' }).click();
   await expect(page.locator('.application-box:visible')).toContainText(profile.institution);
@@ -408,8 +408,8 @@ test('creating an account is separate from submitting and the receipt stays abov
   await update(page, { projects: [project] });
   await page.goto('/account/#project/web');
   const button = name => page.getByRole('button', { name, exact: true });
-  await expect(button('Join Project')).toBeInViewport({ ratio: 1 });
-  await button('Join Project').click();
+  await expect(button('Login to join project')).toBeInViewport({ ratio: 1 });
+  await button('Login to join project').click();
   await expect(page.locator('#intro')).toContainText('Then review and submit');
   await page.fill('#firstName', 'Alex');
   await page.fill('#lastName', 'Lee');
@@ -886,11 +886,11 @@ test('accepted members and admins have separate photo review entry points', asyn
     route.fulfill({ headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'}, json:{ personal:{ count:0 } } }));
   await signIn(page, { profile, admin:true, projects:[study], records:{[key]:{status:'pending',qualification:profile.qualification}} });
   await page.locator('.project-link').first().click();
-  await expect(page.getByRole('link', { name:'Review photos' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name:'Start Reviewing' })).toHaveCount(0);
   await page.locator('#project-return').click();
   await update(page, {records:{[key]:{status:'accepted',qualification:profile.qualification}}});
   await page.locator('.project-link').first().click();
-  await expect(page.getByRole('link', { name:'Review photos' })).toHaveAttribute('href','/projects/derm1m-review/review/?task=relevance');
+  await expect(page.getByRole('link', { name:'Start Reviewing' })).toHaveAttribute('href','/projects/derm1m-review/review/?task=relevance');
   await page.locator('#project-return').click();
   await page.locator('#admin-view').click();
   await page.locator('#project-list summary').click();
@@ -1036,7 +1036,9 @@ test('member details open below actions and counts while admin details stay coll
   const member = page.locator('#personal-view');
   const admin = page.locator('#admin-view');
   await expect(member).toHaveText('Member');
-  await expect(page.locator('.joined-project a.primary')).toHaveText('Review photos');
+  await expect(page.locator('.joined-project a.primary')).toHaveText('Start Reviewing');
+  const startReview = page.getByRole('link', { name: 'Start Reviewing', exact: true });
+  await expect(startReview).toHaveCSS('background-color', 'rgb(167, 231, 200)');
   await expect(page.getByRole('link',{name:'Watch tutorial'})).toHaveAttribute('href','/projects/derm1m-review/review/?task=relevance&mode=tutorial');
   await expect(page.locator('.joined-project .personal-counts strong')).toHaveText(['146','104','35','7']);
   await expect(page.locator('.project-copy')).toBeVisible();
@@ -1054,6 +1056,7 @@ test('member details open below actions and counts while admin details stay coll
   await expect(page.locator('.project-copy')).toBeHidden();
   await admin.click();
   await expect(page).toHaveURL('/projects/derm1m-review/?view=admin');
+  await expect(startReview).toHaveCSS('background-color', 'rgb(167, 231, 200)');
   const summary = page.locator('.batch-progress');
   await expect(summary.getByRole('region',{name:'Released batches'})).toContainText('Released batches · 2');
   await expect(summary.getByRole('region',{name:'All batches'})).toContainText('All batches · 256');
@@ -1302,7 +1305,8 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await expect(guest).toBeVisible();
   const panel=guest.locator(':scope > .contest-content');
   await expect(panel.locator('.ranking-row:visible')).toHaveCount(isMobile?3:8);
-  await expect(panel.locator('h2')).toHaveText('Ends on January 31, 2027');
+  await expect(panel.locator('h2')).toHaveText('Monthly Leaderboard');
+  await expect(panel.locator('.contest-end')).toHaveText('Ends on January 31, 2027');
   await expect(panel.locator('.contest-prize')).toContainText('Dermatology Surprise Gift Box');
   await expect(panel.locator('.ranking-score').first()).toHaveText('930');
   await expect(panel.locator('.ranking-cup')).toHaveCount(2);
@@ -1323,8 +1327,8 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await expect(guest.getByRole('dialog',{name:'Prize disclaimer'})).toBeVisible();
   await page.keyboard.press('Escape');
   await checkLayout(page);
-  await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
-  await page.getByRole('button',{name:'Join Project'}).click();
+  await expect(page.getByRole('link',{name:'Start Reviewing'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Login to join project'}).click();
   await expect(page.getByRole('button',{name:'Join Project'})).toBeVisible();
   await page.locator('#my-projects').click();
   await expect(page).toHaveURL('/projects/');
@@ -1568,7 +1572,8 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   });
   await page.goto('/account/#project/derm1m-review');
   const card=page.locator('.contest>.contest-content');
-  await expect(card.locator('h2')).toHaveText('Ends on January 31, 2027');
+  await expect(card.locator('h2')).toHaveText('Monthly Leaderboard');
+  await expect(card.locator('.contest-end')).toHaveText('Ends on January 31, 2027');
   await expect(card.locator('.contest-prize')).toContainText('Dermatology Surprise Gift Box*');
   const info=card.getByRole('button',{name:'Prize disclaimer'});
   const notice=page.getByRole('dialog',{name:'Prize disclaimer'});
@@ -1685,6 +1690,32 @@ test('an admin can hide and restore a person for a single contest with explicit 
   await checkLayout(page);
 });
 
+test('an approval email link lets signed-out members log in without applying again', async ({page}) => {
+  const study = {...webStudy, id:'derm1m-review', name:'Derm1M Review', privacy:'unlisted', questions:[]};
+  const path = 'projects/derm1m-review/applications/sample';
+  await page.addInitScript(({study,profile,path})=>Object.assign(window.fakeFirebase,{
+    projects:[study], profile, records:{[path]:{status:'accepted',qualification:profile.qualification}},
+  }), {study,profile,path});
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review', route=>
+    route.fulfill({headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'},
+      json:{personal:{count:0},tutorialAvailable:true,leaderboard:null}}));
+  const url = '/projects/derm1m-review/';
+  await page.goto(url);
+  const login = page.getByRole('button', {name:'Login to join project', exact:true});
+  await expect(login).toBeInViewport({ratio:1});
+  await expect(page.locator('.application-box')).toContainText('Use the Google account you applied with.');
+  await expect(page.getByRole('link', {name:'Start Reviewing'})).toHaveCount(0);
+  await login.click();
+  await expect(page.getByRole('heading', {name:'Application approved'})).toBeVisible();
+  await expect(page.getByRole('link', {name:'Start Reviewing'})).toHaveAttribute('href',url+'review/?task=relevance');
+  await expect(page.getByRole('link', {name:'Watch tutorial'})).toBeVisible();
+  await expect(login).toHaveCount(0);
+  await expect(page.getByRole('button', {name:'Join Project',exact:true})).toHaveCount(0);
+  await expect(page).toHaveURL(url);
+  expect((await readState(page)).writes).toEqual([]);
+  await checkLayout(page);
+});
+
 test('a friend invite opens the project and records the referral only when the attendee applies',async({page})=>{
   const study={...webStudy,id:'derm1m-review',name:'Derm1M Review',privacy:'unlisted',
     eligibleUserTypes:['attending'],applicationMethod:'apply',questions:[]};
@@ -1703,7 +1734,7 @@ test('a friend invite opens the project and records the referral only when the a
   await page.goto('/account/#project/derm1m-review/invite/'+code);
   await expect(page).toHaveURL('/projects/derm1m-review/#invite/'+code);
   await expect(page.locator('.invite-welcome')).toContainText('Amina H. invited you');
-  await page.getByRole('button',{name:'Join Project'}).click();
+  await page.getByRole('button',{name:'Login to join project'}).click();
   await expect(page.locator('.application-box')).toContainText('You haven’t applied yet');
   await page.getByRole('button',{name:'Join Project'}).click();
   await expect(page.locator('.referral-note')).toContainText('Amina H.');
@@ -1713,7 +1744,7 @@ test('a friend invite opens the project and records the referral only when the a
   const {records}=await readState(page);
   expect(records['projects/derm1m-review/referrals/sample'].code).toBe(code);
   expect(records['projects/derm1m-review/applications/sample'].status).toBe('pending');
-  await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
+  await expect(page.getByRole('link',{name:'Start Reviewing'})).toHaveCount(0);
 });
 
 test('missing country requires an update, US state follows country and city stays optional',async({page})=>{
@@ -1958,6 +1989,7 @@ test('all site members are sorted across pages and protected by a separate revoc
   await names.first().click();
   await expect(dialog).toContainText('York');
   await expect(dialog.getByRole('heading',{name:'Cara Anders'})).toBeVisible();
+  await expect(dialog.getByRole('button',{name:'Activity history'})).toBeVisible();
   expect(requests.at(-1)).toEqual({member:'first'});
   await update(page,{canBrowseSiteMembers:false});
   await page.evaluate(()=>window.refreshRole());
@@ -2085,6 +2117,7 @@ test('admins can filter the complete member roster by onboarding, reviews or a c
   await expect(rows).toHaveText(['Chen Example']);
   await dialog.getByRole('button',{name:'View profile for Chen Example'}).click();
   await expect(dialog.locator('#member-name')).toHaveText('Chen Example');
+  await expect(dialog.getByRole('button',{name:'Activity history'})).toHaveCount(0);
   await dialog.getByRole('button',{name:'← Members'}).click();
   await expect(trained).toHaveAttribute('aria-pressed','true');
   await expect(rows).toHaveText(['Chen Example']);
@@ -2147,4 +2180,106 @@ test('excluded viewers see their own unnumbered comparison without displacing th
   await expect(board.locator('.ranking-self .you-chip')).toBeVisible();
   await expect(board.locator('.ranking-self .rank-number')).toHaveCount(0);
   await checkLayout(page);
+});
+
+test('the site directory opens one member’s activity on demand, filters days and actions, and clears revoked history',async({page})=>{
+  const people=[
+    {id:'alex',firstName:'Alex',lastName:'Lee',country:'US',state:'MD',lastActive:1720000000000},
+    {id:'taylor',firstName:'Taylor',lastName:'Jones',country:'CA',lastActive:1710000000000},
+  ];
+  const queries=[];
+  const vote={at:Date.parse('2026-12-28T18:14:08Z'),source:'service',label:'Reviewed a photo',project:'derm1m-review',commented:true};
+  const login={at:Date.parse('2026-12-26T02:30:01Z'),source:'firebase',label:'Signed in'};
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/site-members',async route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const input=req.postDataJSON();
+    if(!input.activity)return route.fulfill({headers,json:input.member?people.find(p=>p.id===input.member):{members:people,next:null}});
+    queries.push(input);
+    const json=input.member==='taylor'||input.from ? {events:[],next:null} :
+      input.after||input.activity==='signins' ? {events:[login],next:null} : {events:[vote],next:'next-cursor'};
+    return route.fulfill({headers,json});
+  });
+  await signIn(page,{profile,admin:true,canBrowseSiteMembers:true,projects:[]});
+  await page.locator('#admin-view').click();
+  await page.locator('#site-members').click();
+  const dialog=page.getByRole('dialog',{name:'All site members'});
+  const button=name=>dialog.getByRole('button',{name,exact:true});
+  await button('View profile for Alex Lee').click();
+  await expect(button('Profile')).toHaveAttribute('aria-pressed','true');
+  expect(queries).toEqual([]);
+  await button('Activity history').click();
+  const panel=dialog.getByRole('region',{name:'Member activity history'});
+  await expect(panel).toContainText('Reviewed a photo');
+  await expect(panel).toContainText('Derm1M Review · With comment · Server');
+  await expect(panel.locator('time')).toHaveAttribute('datetime','2026-12-28T18:14:08.000Z');
+  expect(queries).toEqual([{member:'alex',activity:'all'}]);
+  await button('Older →').click();
+  await expect(panel).toContainText('Signed in');
+  await expect(panel).not.toContainText('Reviewed a photo');
+  expect(queries.at(-1)).toEqual({member:'alex',activity:'all',after:'next-cursor'});
+  await button('← Newer').click();
+  await expect(panel).toContainText('Reviewed a photo');
+  const select=panel.getByLabel('Activity type');
+  await select.selectOption('signins');
+  await expect(panel).toContainText('Verified sign-in');
+  expect(queries.at(-1)).toEqual({member:'alex',activity:'signins'});
+  await panel.getByLabel('Date',{exact:true}).fill('2026-12-20');
+  await expect(panel).toContainText('No matching activity.');
+  const bounds=await page.evaluate(()=>({from:new Date(2026,11,20).getTime(),until:new Date(2026,11,21).getTime()}));
+  expect(queries.at(-1)).toEqual({member:'alex',activity:'signins',...bounds});
+  expect(await dialog.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
+  await button('Clear filters').click();
+  await expect(panel).toContainText('Reviewed a photo');
+  await button('Profile').click();
+  await expect(panel).toBeHidden();
+  await expect(dialog.locator('.history-list')).toBeEmpty();
+  await button('← Members').click();
+  await button('View profile for Taylor Jones').click();
+  await button('Activity history').click();
+  await expect(panel).toContainText('No activity recorded yet.');
+  expect(queries.at(-1)).toEqual({member:'taylor',activity:'all'});
+  // Model a grant lost between pages before the role listener catches up.
+  await page.evaluate(()=>{
+    const fetch = window.fetch.bind(window);
+    window.fetch = (url,opts) => String(url).endsWith('/site-members') && JSON.parse(opts.body).activity
+      ? Promise.resolve(Response.json({error:'Access denied'},{status:403})) : fetch(url,opts);
+  });
+  await button('Refresh').click();
+  await expect(page.locator('#members-dialog')).toBeEmpty();
+  await checkLayout(page);
+});
+
+test('a late activity response cannot populate a different member’s profile', async({page})=>{
+  const people=[{id:'first',firstName:'Alex'},{id:'second',firstName:'Casey'}];
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  let requested=false;
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/site-members',async route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const input=req.postDataJSON();
+    if(!input.activity)return route.fulfill({headers,json:input.member?people.find(p=>p.id===input.member):{members:people,next:null}});
+    if(input.member==='first'){requested=true;await gate}
+    return route.fulfill({headers,json:{events:[{at:123456,source:'browser',label:input.member==='first'?'Old entry':'New entry'}],next:null}});
+  });
+  await signIn(page,{profile,admin:true,canBrowseSiteMembers:true,projects:[]});
+  await page.locator('#admin-view').click();
+  await page.locator('#site-members').click();
+  const dialog=page.getByRole('dialog',{name:'All site members'});
+  const click=name=>dialog.getByRole('button',{name,exact:true}).click();
+  await click('View profile for Alex');
+  await click('Activity history');
+  await expect.poll(()=>requested).toBe(true);
+  await click('← Members');
+  await click('View profile for Casey');
+  await click('Activity history');
+  await expect(dialog).toContainText('New entry');
+  release();
+  await expect(dialog).not.toContainText('Old entry');
+  await update(page,{canBrowseSiteMembers:false});
+  await page.evaluate(()=>window.refreshRole());
+  await expect(page.locator('#members-dialog')).toBeEmpty();
 });

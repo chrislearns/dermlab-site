@@ -1115,6 +1115,9 @@ test('task prerequisites guard existing leases, direct calls and adjudication, l
   const info = await f.call('a', 'info');
   assert.equal(info.acknowledged, false);
   assert.equal(info.requirements.results.watchTutorial.valid, true);
+  assert.equal(info.firstTutorial, true);
+  assert.equal((await f.call('a', 'info')).firstTutorial, true);
+  assert.equal((await f.admin('info')).firstTutorial, false);
   await rejects(f.submit('a', 'next', { requirements: { ready: true } }), 409);
   await rejects(f.submit('a', 'image', old), 409);
   await rejects(f.submit('a', 'prefetch', old), 409);
@@ -1127,6 +1130,8 @@ test('task prerequisites guard existing leases, direct calls and adjudication, l
     f.call(who, 'tutorialProgress', { token: grant.token, watchedMs, ended });
   const first = await watch('a');
   assert.equal(first.watchedMs, 0);
+  assert.equal((await f.call('a', 'info')).firstTutorial, false);
+  assert.equal((await f.call('b', 'info')).firstTutorial, true);
   await rejects(f.ack('a'), 409);
   await rejects(progress('a', first, 24000, true), 409);
   await rejects(progress('a', first, 6000), 409);
@@ -1136,6 +1141,7 @@ test('task prerequisites guard existing leases, direct calls and adjudication, l
   await progress('a', first, 6000);
   const second = await watch('a');
   assert.equal(second.watchedMs, 6000);
+  assert.equal((await f.call('a', 'info')).firstTutorial, false);
   f.advance(30000);
   await rejects(progress('a', first, 12000), 409);
   await rejects(progress('a', second, 4000), 409);
@@ -1148,6 +1154,7 @@ test('task prerequisites guard existing leases, direct calls and adjudication, l
   assert.equal(res.complete, true);
   assert.deepEqual(await progress('a', second, 24000, true), res);
   assert.equal((await watch('a')).complete, true);
+  assert.equal((await f.call('a', 'info')).firstTutorial, false);
   assert.equal((await f.call('a', 'info')).acknowledged, true);
   assert.equal((await f.submit('a', 'next')).token, old.token);
   const other = await watch('b');
@@ -1180,6 +1187,7 @@ test('task prerequisites guard existing leases, direct calls and adjudication, l
   const tutorialUrl = url.replace(hash(data), replacement);
   const prior = f.ref.collection('acknowledgements').doc(f.uid('a'));
   const originalReceipt = (await prior.get()).data();
+  assert.equal((await f.call('a', 'info')).firstTutorial, false);
   await f.ref.update({tutorialCompatibility: {tutorialUrl, completedMedia:[hash(data)]}});
   assert.equal((await f.call('a','info')).acknowledged, true);
   assert.ok((await f.submit('a','next',{batch:'01'})).token);

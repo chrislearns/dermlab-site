@@ -134,6 +134,137 @@ function details(person, site = false) {
   return result;
 }
 
+// A single active page belongs to the selected site member. Only request
+// activity after the operator opens it, and discard it when they leave.
+function activityHistory(panel, read, signal, current, denied, unavailable) {
+  const fields = panel.querySelector('dl');
+  const tabs = el('div', '', 'member-tabs');
+  tabs.setAttribute('role', 'group');
+  tabs.setAttribute('aria-label', 'Member details');
+  const profile = button('Profile', () => switchTo(false));
+  const history = button('Activity history', () => switchTo(true));
+  tabs.append(profile, history);
+  const view = el('section', '', 'member-history');
+  view.setAttribute('aria-label', 'Member activity history');
+  const filters = el('div', '', 'history-filters');
+  const type = el('select');
+  for (const [id,title] of [
+    ['all','All activity'], ['signins','Sign-ins'], ['reviews','Photo reviews'],
+    ['account','Account'], ['projects','Projects'], ['admin','Project admin'], ['directory','Site directory'],
+  ]) type.add(new Option(title,id));
+  const category = el('label','Activity type');
+  category.append(type);
+  const date = el('input');
+  date.type = 'date';
+  date.min = '1970-01-02';
+  date.max = '9999-12-30';
+  const day = el('label','Date');
+  day.append(date);
+  const reset = button('Clear filters', () => {
+    type.value = 'all';
+    date.value = '';
+    refresh();
+  });
+  const reload = button('Refresh', refresh);
+  filters.append(category,day);
+  const status = el('div', '', 'history-state');
+  status.setAttribute('role','status');
+  const tools = el('div','','history-tools');
+  tools.append(status,reset,reload);
+  const list = el('ol','','history-list');
+  const pages = el('div','','member-bar history-pages');
+  const newer = button('← Newer', () => load(cursors.slice(0,-1)));
+  const older = button('Older →', () => load([...cursors,next]));
+  pages.append(newer,older);
+  view.append(filters,tools,list,pages);
+  fields.before(tabs);
+  panel.append(view);
+
+  const dates = new Intl.DateTimeFormat('en-US',{dateStyle:'medium'});
+  const clock = new Intl.DateTimeFormat('en-US',{timeStyle:'medium'});
+  const sources = {firebase:'Verified sign-in',browser:'Browser',service:'Server'};
+  let pending, next, cursors;
+  function draw(events) {
+    const content = document.createDocumentFragment();
+    let previous;
+    for (const event of events) {
+      const at = new Date(event.at);
+      const stamp = dates.format(at);
+      const item = el('li');
+      if (stamp !== previous) {
+        item.append(el('h3',stamp));
+        previous = stamp;
+      }
+      const line = el('div','','history-line');
+      const time = el('time', clock.format(at));
+      time.dateTime = at.toISOString();
+      const text = el('div');
+      const project = event.project === 'derm1m-review' ? 'Derm1M Review' : event.project;
+      const meta = [project, event.commented && 'With comment', sources[event.source]].filter(Boolean);
+      text.append(el('strong',event.label), el('small',meta.join(' · ')));
+      line.append(text,time);
+      item.append(line);
+      content.append(item);
+    }
+    list.replaceChildren(content);
+  }
+  function refresh() { return load([undefined]); }
+  async function load(trail) {
+    pending?.abort();
+    if (!current() || view.hidden) return;
+    const controller = pending = new AbortController();
+    const active = () => current() && !controller.signal.aborted;
+    const input = {activity:type.value,after:trail.at(-1)};
+    if (date.value) {
+      const start = new Date(date.value + 'T00:00:00');
+      input.from = start.getTime();
+      start.setDate(start.getDate()+1);
+      input.until = start.getTime();
+    }
+    panel.closest('dialog').scrollTop = 0;
+    reset.hidden = type.value === 'all' && !date.value;
+    reload.textContent = 'Refresh';
+    reload.disabled = true;
+    list.replaceChildren();
+    pages.hidden = true;
+    status.textContent = 'Loading activity…';
+    try {
+      const data = await read(input,AbortSignal.any([signal,controller.signal]));
+      if (!active()) return;
+      draw(data.events);
+      next = data.next;
+      cursors = trail;
+      newer.disabled = trail.length === 1;
+      older.disabled = !next;
+      pages.hidden = !next && newer.disabled;
+      status.textContent = data.events.length ? 'Page ' + trail.length + ' · Local time' :
+        reset.hidden ? 'No activity recorded yet.' : 'No matching activity.';
+    } catch (error) {
+      if (!active()) return;
+      if ([401,403].includes(error.status)) return denied();
+      if (error.status === 404) return unavailable();
+      status.textContent = 'Could not load activity.';
+      reload.textContent = 'Try again';
+      reload.onclick = () => load(trail);
+      return;
+    } finally {
+      if (active()) reload.disabled = false;
+    }
+    reload.onclick = refresh;
+  }
+  function switchTo(show) {
+    pending?.abort();
+    profile.setAttribute('aria-pressed',String(!show));
+    history.setAttribute('aria-pressed',String(show));
+    fields.hidden = show;
+    view.hidden = !show;
+    list.replaceChildren();
+    if (show) refresh();
+  }
+  date.onchange = type.onchange = refresh;
+  switchTo(false);
+}
+
 export function memberDirectory(api, viewer, canBrowse = () => false) {
   const dialog = el('dialog');
   dialog.id = 'members-dialog';
@@ -269,6 +400,8 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
           },()=>show(id,row)));
         }
         profile.replaceChildren(panel);
+        if (site) activityHistory(panel, (filters, cancel) => read({member:id,...filters},cancel),
+          controller.signal, current, close, unavailable);
       }).catch(error => {
         if (!current()) return;
         if (site && [401,403].includes(error.status)) return close();

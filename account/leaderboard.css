@@ -58,6 +58,8 @@ body:has(.contest-modal[open]){overflow:hidden}
 .contest-access .text{color:#ffb092;font-size:14px}
 .contest-access .text+.text{margin-left:20px}
 .contest-heading{container-type:inline-size}
+#home .contest .contest-heading h2{margin:0}
+.contest-end{margin-top:4px;color:#cdc4bb;font-size:14px;letter-spacing:-.01em;line-height:1.4}
 .contest-prize{isolation:isolate;position:relative;z-index:1;pointer-events:none;overflow:hidden;display:flex;align-items:center;margin-top:16px;min-height:clamp(130px,42cqw,194px);background:linear-gradient(120deg,#172e43,#263d53);padding:15px 16px;border:1px solid #afcee643;border-radius:15px}
 .prize-copy{position:relative;z-index:1;min-width:0;width:49%;overflow-wrap:anywhere}
 .prize-copy>span{display:block;font:550 clamp(9px,2.85cqw,12px)/1.35 DM,Arial,sans-serif;text-transform:uppercase;letter-spacing:.09em;color:#c1deee;margin-bottom:7px}

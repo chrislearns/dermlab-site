@@ -1,7 +1,7 @@
 import { projectPath } from './project-routes.mjs?v=1';
 import { releaseAlerts } from './release-alerts.mjs?v=2';
 import { inviteCode, invitation, welcome } from './invites.mjs?v=3';
-import { showGuestLeaderboard, showLeaderboard } from './leaderboard.mjs?v=6';
+import { showGuestLeaderboard, showLeaderboard } from './leaderboard.mjs?v=7';
 import { showContributions } from './contributions.mjs?v=1';
 import { reviewPath, screening } from './review-link.mjs?v=3';
 import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=18';
@@ -342,13 +342,13 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
       box.append(el('p', 'Your current user type is outside this project’s eligibility criteria.'));
     } else {
       if (!legacy && !p.outcome) box.append(el('p', account ? 'You haven’t applied yet. Review your details and send them to the project team for approval.' :
-        'Sign in or create an account to apply. The project team reviews each request.'));
+        'Already approved? Use the Google account you applied with. New applications require approval.'));
       box.append(account ? button(legacy ? 'Update application' : p.outcome ? 'Apply again' : 'Join Project',
-        () => application(box, p, account, api, current, watch)) : button('Join Project', signIn));
+        () => application(box, p, account, api, current, watch)) : button('Login to join project', signIn));
     }
   } else if (p.outcome === 'rejected') box.append(el('p', 'Reapplication is currently unavailable.'));
   if (p.id === 'derm1m-review' && p.outcome === 'accepted') {
-    box.append(link('Review photos', reviewPath(), 'primary'));
+    box.append(link('Start Reviewing', reviewPath(), 'primary start-review'));
   }
   const overview = el('div', '', 'project-about');
   const meta = el('div', '', 'project-meta');
@@ -369,7 +369,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
       actions.append(link('Manage photo reviews', url, 'primary'), link('Browse photos', url + '#photos', 'text'));
       const personal = box.querySelector('a.primary');
       if (personal) {
-        personal.className = 'text';
+        personal.classList.replace('primary', 'text');
         actions.append(personal);
       }
       management.classList.add('screening-panel');

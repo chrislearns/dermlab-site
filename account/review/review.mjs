@@ -62,7 +62,25 @@ export function review(call, adjudicate, openTutorial = false) {
 
   const intro = get('onboard');
   const video = get('tutorialVideo');
-  let filmRequest, filmURL;
+  let filmRequest, filmURL, playWhenReady;
+  function introPage(rewards) {
+    get('rewardsIntro').hidden = !rewards;
+    get('introLesson').hidden = rewards;
+    const title = rewards ? 'rewardsTitle' : 'introTitle';
+    intro.setAttribute('aria-labelledby', title);
+    if (!intro.open) intro.showModal();
+    get(title).focus({ preventScroll: true });
+    intro.scrollTop = 0;
+  }
+  function playLesson() {
+    // Keep native play controls available if the browser requires a fresh tap.
+    if (!document.hidden && intro.open) video.play().catch(() => {});
+  }
+  get('watchLesson').onclick = () => {
+    introPage(false);
+    if (filmURL) playLesson();
+    else playWhenReady = !!filmRequest;
+  };
   const locked = () => (task?.requirements ? !task.requirements.ready : !!task?.tutorialAvailable);
   function paintTutorial(point, duration, verifying = false) {
     const completed = !locked();
@@ -80,6 +98,7 @@ export function review(call, adjudicate, openTutorial = false) {
   function stopTutorial() {
     filmRequest?.abort();
     filmRequest = null;
+    playWhenReady = false;
     video.onerror = null;
     video.pause();
     if (filmURL) {
@@ -145,6 +164,7 @@ export function review(call, adjudicate, openTutorial = false) {
       video.src = filmURL;
       video.hidden = false;
       get('tutorialNotice').hidden = true;
+      if (playWhenReady) playLesson();
     } catch {
       if (!request.signal.aborted && intro.open) tutorialFailed();
     }
@@ -310,10 +330,8 @@ export function review(call, adjudicate, openTutorial = false) {
         ? 'View review status'
         : task.acknowledged
           ? 'Continue reviewing'
-          : 'Start reviewing';
-    if (!intro.open) intro.showModal();
-    get('introTitle').focus({ preventScroll: true });
-    intro.scrollTop = 0;
+          : 'Start Reviewing';
+    introPage(!adjudicate && locked() && task.firstTutorial === true);
     if (available) showTutorial();
   }
   async function show(lease, feedbackDone, undoVote) {

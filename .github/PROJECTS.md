@@ -194,3 +194,11 @@ Private receipts use a digest of project, account, attempt and decision. A submi
 The admin contribution report defaults to the newest votes first. Admins can select oldest first. Both directions sort by the original server timestamp with the document ID as a tie-breaker. The cursor is a vote ID scoped to the current task. Date filters use the selected local days, including the start and excluding midnight after the end date.
 
 The Firestore collection-scope indexes for `votes` pair each of `active`, `uid`, `batch`, `outcome`, `sameTier` and `higherTier` ascending with separate `at` ascending and descending indexes. Firestore can merge the six indexes for each direction. Keep the implicit document ID in the same direction as the timestamp.
+
+## Browsing a member’s activity
+
+Open **Admin → All members**, choose a member and select **Activity history**. The site directory grant is required on every request, including page changes. Project member profiles do not expose this view. Only operator accounts with an explicit `canBrowseSiteMembers` grant can read history through the existing `/site-members` service. Direct browser reads of the underlying log stay blocked.
+
+Events appear newest first, 30 per page. The date filter covers midnight to midnight in the viewer’s time zone. Verified sign-ins are separate from restored sessions. Browser activity describes what the client reported. Review events record the action and whether the reviewer added a comment. The response omits comment text, selections, photos, credentials and contact data. Viewing history records an operator action. Any period before logging began has no entries.
+
+Use collection-scope indexes on `activityLog` for `uid ASC, at DESC` and `uid ASC, action ASC, at DESC`. The implicit descending document ID breaks ties. Filters apply before pagination. The cursor must belong to the same member and match the active filters.
