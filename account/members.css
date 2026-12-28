@@ -83,3 +83,31 @@
   .flow-lower button b{font-size:14px}
   .member-flow svg{height:84px}
 }
+
+.member-tabs{display:inline-flex;background:#0c0b0b99;border:1px solid var(--rule);padding:4px;border-radius:26px;margin:0 0 18px;max-width:100%}
+.member-tabs .text{border:0;min-height:38px;font-size:14px;letter-spacing:-.015em;font-weight:540;border-radius:24px;padding:5px 15px;color:#d1cbc6}
+.member-tabs .text[aria-pressed=true]{background:var(--ink);color:#151414}
+.member-tabs .text:hover:not([aria-pressed=true]){color:#ffb798}
+.history-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+#members-dialog .history-filters label{min-width:0;display:grid;gap:7px;align-content:start;font-size:13px;font-weight:500;letter-spacing:0;color:#d1c9c3}
+#members-dialog .history-filters :is(input,select){appearance:auto;margin:0;width:100%;box-sizing:border-box;min-width:0;max-width:100%;border:1px solid #ffffff36;border-radius:12px;height:44px;padding:0 10px;background:#131211;color:var(--ink);font:400 16px DM,Arial,sans-serif}
+.history-tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:6px;min-height:42px}
+.history-state{color:#c9c3bc;font-size:13px;line-height:1.4;margin-right:auto}
+.history-tools .text,.history-pages .text{color:#ffb798;font-size:14px;padding:7px 0}
+.history-pages{margin-top:12px}
+.history-pages .text:disabled,.history-tools .text:disabled{opacity:.45;cursor:default}
+.history-list{padding:0;margin:0;list-style:none}
+#members-dialog .history-list h3{font-size:14px;font-weight:550;letter-spacing:0;margin:14px 0 9px;color:#ffb798}
+.history-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:baseline;padding:13px 0;border-top:1px solid var(--rule)}
+.history-line strong{font-weight:500;font-size:16px;letter-spacing:-.015em;line-height:1.35}
+.history-line small,.history-line time{font-size:13px;color:#c9c3bc;letter-spacing:0;line-height:1.45}
+.history-line small{display:block;margin-top:4px}
+.history-line time{white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:480px){
+  .history-filters{grid-template-columns:1fr;gap:10px}
+  .history-line strong{font-size:15px}
+  .history-line{gap:8px}
+  .history-line time{font-size:12px}
+  .member-tabs .text{padding:5px 12px}
+  .history-tools{gap:5px 10px}
+}

@@ -1986,6 +1986,7 @@ test('all site members are sorted across pages and protected by a separate revoc
   await names.first().click();
   await expect(dialog).toContainText('York');
   await expect(dialog.getByRole('heading',{name:'Cara Anders'})).toBeVisible();
+  await expect(dialog.getByRole('button',{name:'Activity history'})).toBeVisible();
   expect(requests.at(-1)).toEqual({member:'first'});
   await update(page,{canBrowseSiteMembers:false});
   await page.evaluate(()=>window.refreshRole());
@@ -2113,6 +2114,7 @@ test('admins can filter the complete member roster by onboarding, reviews or a c
   await expect(rows).toHaveText(['Chen Example']);
   await dialog.getByRole('button',{name:'View profile for Chen Example'}).click();
   await expect(dialog.locator('#member-name')).toHaveText('Chen Example');
+  await expect(dialog.getByRole('button',{name:'Activity history'})).toHaveCount(0);
   await dialog.getByRole('button',{name:'← Members'}).click();
   await expect(trained).toHaveAttribute('aria-pressed','true');
   await expect(rows).toHaveText(['Chen Example']);
@@ -2175,4 +2177,106 @@ test('excluded viewers see their own unnumbered comparison without displacing th
   await expect(board.locator('.ranking-self .you-chip')).toBeVisible();
   await expect(board.locator('.ranking-self .rank-number')).toHaveCount(0);
   await checkLayout(page);
+});
+
+test('the site directory opens one member’s activity on demand, filters days and actions, and clears revoked history',async({page})=>{
+  const people=[
+    {id:'alex',firstName:'Alex',lastName:'Lee',country:'US',state:'MD',lastActive:1720000000000},
+    {id:'taylor',firstName:'Taylor',lastName:'Jones',country:'CA',lastActive:1710000000000},
+  ];
+  const queries=[];
+  const vote={at:Date.parse('2026-12-28T18:14:08Z'),source:'service',label:'Reviewed a photo',project:'derm1m-review',commented:true};
+  const login={at:Date.parse('2026-12-26T02:30:01Z'),source:'firebase',label:'Signed in'};
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/site-members',async route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const input=req.postDataJSON();
+    if(!input.activity)return route.fulfill({headers,json:input.member?people.find(p=>p.id===input.member):{members:people,next:null}});
+    queries.push(input);
+    const json=input.member==='taylor'||input.from ? {events:[],next:null} :
+      input.after||input.activity==='signins' ? {events:[login],next:null} : {events:[vote],next:'next-cursor'};
+    return route.fulfill({headers,json});
+  });
+  await signIn(page,{profile,admin:true,canBrowseSiteMembers:true,projects:[]});
+  await page.locator('#admin-view').click();
+  await page.locator('#site-members').click();
+  const dialog=page.getByRole('dialog',{name:'All site members'});
+  const button=name=>dialog.getByRole('button',{name,exact:true});
+  await button('View profile for Alex Lee').click();
+  await expect(button('Profile')).toHaveAttribute('aria-pressed','true');
+  expect(queries).toEqual([]);
+  await button('Activity history').click();
+  const panel=dialog.getByRole('region',{name:'Member activity history'});
+  await expect(panel).toContainText('Reviewed a photo');
+  await expect(panel).toContainText('Derm1M Review · With comment · Server');
+  await expect(panel.locator('time')).toHaveAttribute('datetime','2026-12-28T18:14:08.000Z');
+  expect(queries).toEqual([{member:'alex',activity:'all'}]);
+  await button('Older →').click();
+  await expect(panel).toContainText('Signed in');
+  await expect(panel).not.toContainText('Reviewed a photo');
+  expect(queries.at(-1)).toEqual({member:'alex',activity:'all',after:'next-cursor'});
+  await button('← Newer').click();
+  await expect(panel).toContainText('Reviewed a photo');
+  const select=panel.getByLabel('Activity type');
+  await select.selectOption('signins');
+  await expect(panel).toContainText('Verified sign-in');
+  expect(queries.at(-1)).toEqual({member:'alex',activity:'signins'});
+  await panel.getByLabel('Date',{exact:true}).fill('2026-12-20');
+  await expect(panel).toContainText('No matching activity.');
+  const bounds=await page.evaluate(()=>({from:new Date(2026,11,20).getTime(),until:new Date(2026,11,21).getTime()}));
+  expect(queries.at(-1)).toEqual({member:'alex',activity:'signins',...bounds});
+  expect(await dialog.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
+  await button('Clear filters').click();
+  await expect(panel).toContainText('Reviewed a photo');
+  await button('Profile').click();
+  await expect(panel).toBeHidden();
+  await expect(dialog.locator('.history-list')).toBeEmpty();
+  await button('← Members').click();
+  await button('View profile for Taylor Jones').click();
+  await button('Activity history').click();
+  await expect(panel).toContainText('No activity recorded yet.');
+  expect(queries.at(-1)).toEqual({member:'taylor',activity:'all'});
+  // Model a grant lost between pages before the role listener catches up.
+  await page.evaluate(()=>{
+    const fetch = window.fetch.bind(window);
+    window.fetch = (url,opts) => String(url).endsWith('/site-members') && JSON.parse(opts.body).activity
+      ? Promise.resolve(Response.json({error:'Access denied'},{status:403})) : fetch(url,opts);
+  });
+  await button('Refresh').click();
+  await expect(page.locator('#members-dialog')).toBeEmpty();
+  await checkLayout(page);
+});
+
+test('a late activity response cannot populate a different member’s profile', async({page})=>{
+  const people=[{id:'first',firstName:'Alex'},{id:'second',firstName:'Casey'}];
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  let requested=false;
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/site-members',async route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const input=req.postDataJSON();
+    if(!input.activity)return route.fulfill({headers,json:input.member?people.find(p=>p.id===input.member):{members:people,next:null}});
+    if(input.member==='first'){requested=true;await gate}
+    return route.fulfill({headers,json:{events:[{at:123456,source:'browser',label:input.member==='first'?'Old entry':'New entry'}],next:null}});
+  });
+  await signIn(page,{profile,admin:true,canBrowseSiteMembers:true,projects:[]});
+  await page.locator('#admin-view').click();
+  await page.locator('#site-members').click();
+  const dialog=page.getByRole('dialog',{name:'All site members'});
+  const click=name=>dialog.getByRole('button',{name,exact:true}).click();
+  await click('View profile for Alex');
+  await click('Activity history');
+  await expect.poll(()=>requested).toBe(true);
+  await click('← Members');
+  await click('View profile for Casey');
+  await click('Activity history');
+  await expect(dialog).toContainText('New entry');
+  release();
+  await expect(dialog).not.toContainText('Old entry');
+  await update(page,{canBrowseSiteMembers:false});
+  await page.evaluate(()=>window.refreshRole());
+  await expect(page.locator('#members-dialog')).toBeEmpty();
 });

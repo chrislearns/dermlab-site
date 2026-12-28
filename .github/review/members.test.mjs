@@ -205,3 +205,82 @@ test('approved member progress uses compatible tutorial receipts and independent
   await grant.delete();
   await assert.rejects(list({after:first.next}), error=>error.status===403);
 });
+
+test('activity history isolates members, paginates equal timestamps and applies action and day filters before limiting',async()=>{
+  const {user,member,grant,account,request}=await fixture();
+  const denied=(promise,status=403)=>assert.rejects(promise,e=>e.status===status);
+  const other=randomUUID();
+  const log=db.collection('activityLog');
+  const load=(input={},actor=user)=>siteMembers(db)(actor,{member,activity:'all',...input});
+  await denied(load());
+  await denied(request({member,activity:'all'}),400);
+  await grant.update({canBrowseSiteMembers:true});
+  await denied(load({}, {...user,email_verified:false}));
+  await denied(load({member:other}),404);
+  await denied(siteMembers(db)(user,{activity:'all'}),400);
+  for (const input of [{after:'../secrets'},{from:0},{until:8000},{from:-1,until:3000},
+    {from:0,until:999999999},{from:4000,until:3000},{activity:'constructor'},
+    {activity:['signins']},{activity:null},{uid:other},{limit:5000}]) await denied(load(input),400);
+  assert.deepEqual(await load(),{events:[],next:null});
+  const batch=db.batch();
+  const create=(id,fields)=>batch.create(log.doc(id),{uid:member,at:new Date(5000),source:'service',action:'vote',
+    project:'derm1m-review',userEmail:'hidden@example.test',photo:'secret',answer:'yes',comment:'private',...fields});
+  // 32 entries with a single timestamp straddle the page boundary.
+  for(let i=0;i<32;i++)create(member+'-'+String(i).padStart(2,'0'),{commented:i===31});
+  create(member+'-late',{at:new Date(4500),action:'lateVote'});
+  create(member+'-undo',{at:new Date(4000),action:'undo'});
+  create(member+'-signin',{at:new Date(3000),source:'firebase',action:'signIn',project:null});
+  create(member+'-browser',{at:new Date(2500),source:'browser',action:'session',project:null});
+  create(member+'-unknown',{at:new Date(2000),action:'private',project:'../secret'});
+  create(other,{uid:other,at:new Date(7000)});
+  await batch.commit();
+  const first=await load();
+  assert.equal(first.events.length,30);
+  assert.equal(first.next,member+'-02');
+  assert.deepEqual(first.events[0],{at:5000,source:'service',label:'Reviewed a photo',commented:true,project:'derm1m-review'});
+  await log.doc().set({uid:member,source:'browser',action:'home',at:new Date(5100)});
+  const second=await load({after:first.next});
+  assert.equal(second.next,null);
+  assert.deepEqual(second.events.map(x=>x.at),[5000,5000,4500,4000,3000,2500,2000]);
+  assert.equal(second.events.at(-1).label,'Other activity');
+  assert.doesNotMatch(JSON.stringify([first,second]),/hidden@example|secret|private|userEmail|answer|token/);
+  assert.deepEqual((await load({activity:'signins'})).events,[{at:3000,source:'firebase',label:'Signed in'}]);
+  assert.deepEqual((await load({activity:'account'})).events.map(x=>x.at),[5100,2500]);
+  assert.deepEqual((await load({activity:'reviews',from:4000,until:5000})).events.map(x=>x.at),[4500,4000]);
+  assert.deepEqual((await load({from:2000,until:4000})).events.map(x=>x.at),[3000,2500,2000]);
+  assert.equal((await load({activity:'admin'})).events.length,0);
+  await denied(load({after:other}),400);
+  await denied(load({after:randomUUID()}),400);
+  await denied(load({after:first.next,activity:'signins'}),400);
+  await denied(load({after:first.next,from:0,until:4800}),400);
+  await grant.update({canBrowseSiteMembers:false});
+  await denied(load({after:first.next}));
+  await grant.update({canBrowseSiteMembers:true});
+  await account.update({country:''});
+  await denied(load());
+});
+
+test('member history requires the site grant, logs the read and stays private over HTTP',async t=>{
+  const {user,member,grant}=await fixture();
+  const {activity}=await import('./activity.mjs');
+  const api=server(async()=>user,null,null,null,null,{siteMembers:siteMembers(db),activity:activity(db)});
+  await new Promise(resolve=>api.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(r=>api.close(r)));
+  const url='http://127.0.0.1:'+api.address().port+'/site-members';
+  const read=async(origin,auth,expected)=>{
+    const response=await fetch(url,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',
+      ...(auth?{Authorization:'Bearer test'}:{})},body:JSON.stringify({member,activity:'all'})});
+    assert.equal(response.status,expected);
+    assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+    if(expected===200)assert.deepEqual(await response.json(),{events:[],next:null});
+    else await response.body.cancel();
+  };
+  await read('https://dermlab.ai',false,401);
+  await read('https://dermlab.ai',true,403);
+  await grant.update({canBrowseSiteMembers:true});
+  await read('https://example.test',true,403);
+  await read('https://dermlab.ai',true,200);
+  const recorded=await db.collection('activityLog').where('uid','==',user.uid).get();
+  assert.deepEqual(recorded.docs.map(doc=>doc.get('action')),['siteMemberActivity']);
+  assert(!JSON.stringify(recorded.docs[0].data()).includes(member));
+});

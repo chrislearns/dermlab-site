@@ -1,4 +1,4 @@
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, FieldPath, Timestamp } from 'firebase-admin/firestore';
 import { hash } from './policy.mjs';
 import { requireThat } from './batches.mjs';
 
@@ -8,6 +8,7 @@ const clientActions = new Set([
   'session',
   'signOutRequested',
   'home',
+  'directory',
   'admin',
   'project',
   'adminProject',
@@ -56,6 +57,7 @@ const serverActions = new Set([
   'profilePhotoRemoved',
   'siteMemberList',
   'siteMemberProfile',
+  'siteMemberActivity',
   'memberList',
   'memberProfile',
 ]);
@@ -130,4 +132,88 @@ export function activity(db, now = Date.now) {
       await batch.commit();
     },
   };
+}
+
+// The event names come from the server's vocabulary. A log entry carries no
+// authority to add fields or custom prose to an operator's view.
+const groups = {
+  signins: { signIn: 'Signed in' },
+  reviews: {
+    reviewPage: 'Opened photo review', tutorialPage: 'Opened the tutorial page',
+    tutorial: 'Loaded the tutorial', acknowledge: 'Accepted review instructions',
+    vote: 'Reviewed a photo', lateVote: 'Reviewed a photo after the decision', undo: 'Undid a review',
+  },
+  account: {
+    session: 'Opened a signed-in session', signOutRequested: 'Requested sign-out',
+    home: 'Opened the account dashboard', edit: 'Opened profile settings',
+    complete: 'Opened account setup', problem: 'Saw an account issue',
+    profileSaved: 'Saved profile updates', accountCreated: 'Created an account',
+    emailChangeRequested: 'Requested an email change',
+    profilePhotoSaved: 'Updated profile photo', profilePhotoRemoved: 'Removed profile photo',
+  },
+  projects: {
+    directory: 'Opened the project directory', project: 'Opened a project',
+    propose: 'Opened the collaboration form', proposalSubmitted: 'Submitted a proposal',
+    applicationSubmitted: 'Applied to a project', friendLink: 'Requested an invite link',
+  },
+  admin: {
+    admin: 'Opened the admin dashboard', adminProject: 'Opened project administration',
+    adminReviewPage: 'Opened review management', applicationAccepted: 'Approved an application',
+    applicationRejected: 'Declined an application', membershipRevoked: 'Revoked membership',
+    projectCreated: 'Created a project', projectUpdated: 'Updated a project',
+    reviewerAssigned: 'Assigned a reviewer', reviewerRemoved: 'Removed a reviewer',
+    invitationCreated: 'Created an invitation', invitationCancelled: 'Cancelled an invitation',
+    proposalViewed: 'Viewed a proposal', referralReport: 'Opened the invite report',
+    saveCompetition: 'Saved a competition', setLeaderboardExclusion: 'Changed contest eligibility',
+    setLeaderboardDisplay: 'Updated leaderboard settings', browse: 'Browsed review photos',
+    comments: 'Viewed photo comments', adminComment: 'Saved an admin comment',
+    configure: 'Updated review settings', pause: 'Paused a batch', resume: 'Resumed a batch',
+    release: 'Requested a batch release', report: 'Viewed the review report',
+    history: 'Viewed review history', reconcile: 'Checked review totals',
+    memberList: 'Opened project members', memberProfile: 'Viewed a project member',
+  },
+  directory: {
+    siteMemberList: 'Opened the site directory', siteMemberProfile: 'Viewed a member profile',
+    siteMemberActivity: 'Viewed member activity',
+  },
+};
+const labels = new Map(Object.values(groups).flatMap(group => Object.entries(group)));
+const logFields = ['at','action','source','project','commented'];
+const pageSize = 30;
+
+// The caller checks the live site directory grant and the selected profile in
+// this same read-only transaction. Never enumerate a member's entire history.
+export async function activityPage(tx, log, { member, activity, after, from, until }) {
+  const valid = activity === 'all' || (typeof activity === 'string' && Object.hasOwn(groups,activity));
+  const dated = from !== undefined || until !== undefined;
+  requireThat(valid && (!dated || (Number.isSafeInteger(from) && Number.isSafeInteger(until) &&
+    from >= 0 && until <= 253402300799999 && until > from && until - from <= 26*3600000)),
+    400, 'Invalid activity filter');
+  let query = log.where('uid','==',member);
+  const actions = activity === 'all' ? null : Object.keys(groups[activity]);
+  if (actions) query = query.where('action','in',actions);
+  if (dated) query = query.where('at','>=',Timestamp.fromMillis(from)).where('at','<',Timestamp.fromMillis(until));
+  query = query.orderBy('at','desc').orderBy(FieldPath.documentId(),'desc');
+  if (after) {
+    const [cursor] = await tx.getAll(log.doc(after), {fieldMask:['uid','action','at']});
+    const at = cursor.get('at');
+    requireThat(cursor.get('uid') === member && at instanceof Timestamp &&
+      (!actions || actions.includes(cursor.get('action'))) &&
+      (!dated || (at.toMillis() >= from && at.toMillis() < until)),400,'Invalid activity page');
+    query = query.startAfter(at, cursor.id);
+  }
+  const {docs} = await tx.get(query.select(...logFields).limit(pageSize+1));
+  const rows = docs.slice(0,pageSize);
+  const events = rows.map(doc => {
+    const {action,source,at,project,commented} = doc.data();
+    const origin = ['browser','firebase','service'].includes(source) ? source : 'unknown';
+    const reviewed = origin === 'service' && (action === 'vote' || action === 'lateVote');
+    return {
+      at: at.toMillis(), source: origin,
+      label: labels.get(action) ?? 'Other activity',
+      ...(typeof project === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(project) ? {project} : {}),
+      ...(reviewed && commented === true ? {commented:true} : {}),
+    };
+  });
+  return {events,next:docs.length > pageSize ? rows.at(-1).id : null};
 }

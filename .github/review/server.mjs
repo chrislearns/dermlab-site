@@ -199,7 +199,7 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       const input = await parse(req, members || directory || record);
       if (directory) {
         const result = await extras.siteMembers(user, input);
-        await log(input.member ? 'siteMemberProfile' : 'siteMemberList');
+        await log(input.activity ? 'siteMemberActivity' : input.member ? 'siteMemberProfile' : 'siteMemberList');
         res.end(JSON.stringify(result));
         return;
       }
