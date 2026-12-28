@@ -1,0 +1,89 @@
+import { FieldPath } from 'firebase-admin/firestore';
+import { completeAccount, requireThat } from './batches.mjs';
+
+const size = 40;
+const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
+const text = value => typeof value === 'string' ? value : '';
+const active = application => application?.status === 'accepted' && !application.revokedAt;
+const thumbnail = doc => {
+  const image = doc.data()?.thumbnail;
+  return Buffer.isBuffer(image) ? image.toString('base64') : null;
+};
+
+function summary(id, profile, application) {
+  return {
+    id,
+    firstName: text(profile?.firstName) || text(application.firstName),
+    lastName: text(profile?.lastName) || text(application.lastName),
+    institution: text(profile?.institution) || text(application.institution),
+    role: text(profile?.qualification?.type) || text(application.qualification?.type),
+    other: text(profile?.qualification?.other),
+  };
+}
+
+// A restricted read model. Profile documents and full-size photos stay owner-only.
+export function projectMembers(db) {
+  return async (user, input) => {
+    requireThat(user?.email_verified === true && user.email && validId(user.uid));
+    const { project, member, after, portraits } = input;
+    requireThat(typeof project === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(project) &&
+      Object.keys(input).every(key => ['project', 'member', 'after', 'portraits'].includes(key)) &&
+      (portraits === undefined || (member === undefined && after === undefined && Array.isArray(portraits) &&
+        portraits.length > 0 && portraits.length <= 50 && portraits.every(validId) && new Set(portraits).size === portraits.length)) &&
+      (member === undefined || (validId(member) && after === undefined)) &&
+      (after === undefined || validId(after)), 400, 'Invalid member request');
+    const root = db.collection('projects').doc(project);
+    const profiles = db.collection('profiles');
+    const applications = root.collection('applications');
+    return db.runTransaction(async tx => {
+      const [admin, account, study] = await tx.getAll(
+        db.collection('projectAdmins').doc(user.uid), profiles.doc(user.uid), root,
+      );
+      requireThat(admin.exists && completeAccount(account.data()) && study.exists);
+      const avatar = id => profiles.doc(id).collection('media').doc('avatar');
+      async function pictures(ids) {
+        if (!ids.length) return [];
+        const docs = await tx.getAll(...ids.map(avatar), { fieldMask: ['thumbnail'] });
+        return docs.map((doc, i) => ({ id: ids[i], thumbnail: thumbnail(doc) }));
+      }
+      if (portraits) {
+        const records = await tx.getAll(...portraits.map(id => applications.doc(id)), { fieldMask: ['status', 'revokedAt'] });
+        return { portraits: await pictures(records.filter(doc => active(doc.data())).map(doc => doc.id)) };
+      }
+      if (member !== undefined) {
+        const application = (await tx.get(applications.doc(member))).data();
+        requireThat(active(application), 404, 'Member unavailable');
+        const ref = profiles.doc(member);
+        const [profile, picture] = await tx.getAll(ref, avatar(member));
+        const data = profile.data();
+        const role = data?.qualification;
+        return {
+          ...summary(member, data, application),
+          applicationEmail: text(application.email),
+          phone: text(data?.phone),
+          institutionalEmail: text(role?.email),
+          graduationMonth: Number.isInteger(role?.month) ? role.month : null,
+          graduationYear: Number.isInteger(role?.year) ? role.year : null,
+          approvedRole: text(application.qualification?.type),
+          approvedOther: text(application.qualification?.other),
+          joinedAt: application.decidedAt?.toMillis?.() || null,
+          thumbnail: thumbnail(picture),
+        };
+      }
+
+      let query = applications.where('status', '==', 'accepted').orderBy(FieldPath.documentId())
+        .select('firstName', 'lastName', 'institution', 'qualification.type', 'status', 'revokedAt');
+      if (after) query = query.startAfter(after);
+      const { docs } = await tx.get(query.limit(size + 1));
+      const page = docs.slice(0, size).filter(doc => active(doc.data()));
+      const current = page.length ? await tx.getAll(...page.map(doc => profiles.doc(doc.id)), {
+        fieldMask: ['firstName', 'lastName', 'institution', 'qualification.type', 'qualification.other'],
+      }) : [];
+      const avatars = await pictures(page.map(doc => doc.id));
+      return {
+        members: page.map((doc, i) => ({ ...summary(doc.id, current[i].data(), doc.data()), ...avatars[i] })),
+        next: docs.length > size ? docs[size - 1].id : null,
+      };
+    }, { readOnly: true });
+  };
+}

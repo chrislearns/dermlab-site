@@ -81,6 +81,11 @@ export function batchRef(ctx, id) {
   requireThat(Object.hasOwn(ctx.store.counts, id), 400, 'Unknown batch');
   return ctx.ref.collection('batches').doc(id);
 }
+export function completeAccount(data) {
+  return data?.agreement?.version === 2 && !!data.agreement.acceptedAt?.toMillis &&
+    typeof data.phone === 'string' && /^\+[1-9]\d{3,14}$/.test(data.phone);
+}
+
 export async function authorize(ctx, tx, admin = false) {
   const { db, user, root, ref } = ctx;
   const uid = user.uid;
@@ -95,8 +100,7 @@ export async function authorize(ctx, tx, admin = false) {
   );
   requireThat(
     project.data()?.status === 'active' &&
-      profile.data()?.agreement?.version === 2 &&
-      profile.data().agreement.acceptedAt?.toMillis &&
+      completeAccount(profile.data()) &&
       grant.exists &&
       current.exists,
   );

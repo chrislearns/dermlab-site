@@ -9,6 +9,7 @@ const { updateDoc, query, limit } = sdk;
 let service, admin;
 let env;
 const profile = () => ({
+  phone: '+12025550123',
   agreement:{version:2,acceptedAt:serverTimestamp()},
   firstName: 'Alex', lastName: 'Lee', institution: 'Lab', qualification: { type:'attending', email:'a@lab.edu' }, updatedAt: serverTimestamp(),
 });
@@ -52,6 +53,24 @@ test('anonymous, unverified and other users cannot read or write the profile', a
     await assertFails(getDoc(target));
     await assertFails(setDoc(target, profile()));
   }
+});
+
+test('phone is required on profile writes, private to the account, and excluded from applications', async () => {
+  const db = user('phone-user'), target = ref(db, 'phone-user');
+  const {phone, ...without} = profile();
+  await assertFails(setDoc(target, without));
+  for (const value of [null, 123, '12345678', '+00011234', '+44 2079460123', '+4420794601234567', '']) {
+    await assertFails(setDoc(target, {...profile(), phone:value}));
+  }
+  await assertSucceeds(setDoc(target,{...profile(),phone:'+442079460123'}));
+  await assertFails(getDoc(ref(user('admin'),'phone-user')));
+  await assertFails(setDoc(target,without));
+  await admin.create(projectData('phone-test'));
+  await admin.update('phone-test',open);
+  await service(db).apply('phone-test',identity('phone-user'));
+  const application=(await admin.getApplication('phone-test','phone-user')).data();
+  assert.equal(application.phone, undefined);
+  assert.ok(!JSON.stringify(application).includes('442079460123'));
 });
 
 test('reject invalid, oversized, missing and additional fields or a forged timestamp', async () => {

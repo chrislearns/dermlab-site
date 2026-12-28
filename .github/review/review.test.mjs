@@ -46,6 +46,7 @@ async function fixture(samplePercent = [0, 0], size = 1, bucket) {
   for (const name of ['a', 'b', 'c', 'd', 'e', 'resident', 'attending', 'admin']) {
     await profile(name).set({
       firstName: 'Test',
+      phone: '+12025550123',
       lastName: name,
       agreement: { version: 2, acceptedAt: new Date() },
     });
@@ -101,6 +102,9 @@ test('private pre-release, immutable definitions, batch pinning, permissions and
   await rejects(f.call('a', 'info', { admin: true }));
   await rejects(f.call('a', 'info', {}, { email_verified: false }));
   await rejects(f.call('stranger', 'info'));
+  await f.profile('a').update({ phone: '' });
+  await rejects(f.call('a', 'info'));
+  await f.profile('a').update({ phone: '+442079460123' });
   await rejects(f.admin('release', { batch: '00' }), 400);
   await rejects(f.call('a', 'release', { batch: '00', confirm: '00' }));
   await f.release();

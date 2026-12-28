@@ -43,6 +43,16 @@ Project admins opt into each application role. For Derm1M, only medical students
 attending physicians can apply. Editing a profile does not revise the approved application or
 grant any clinical permission.
 
+## Project members and phone numbers
+
+In the admin overview, expand a project and choose **View members**. The project landing page offers the same action. Search by name, role or institution and choose a member to open the current profile. The Accepted tab also offers thumbnails and **View profile** for admins. The application email and approved role come from the accepted record. Editing a profile does not change the approved role.
+
+The authenticated `/project-members` handler checks the calling account, admin grant and the selected project's accepted memberships on each read. It returns up to 40 summaries per page, or a batch of thumbnails for up to 50 accepted rows. Only the individual member response includes contact details. The owner keeps direct access to the profile and original image. Application reviewers do not inherit admin profile access.
+
+Profiles require a phone number in international format. The local country picker accepts a national number or a complete number with a country code. Existing members can add it to the prefilled account form without re-signing a current agreement. Validation checks number format and does not confirm possession by SMS. Keep phone numbers out of applications, proposals and public records.
+
+The browser bundle in account/libphonenumber.mjs uses libphonenumber-js 1.13.19 with full metadata and the adjacent license notices. The entry exports parsePhoneNumberFromString as parse, getCountries and getCountryCallingCode from libphonenumber-js/max. Build with esbuild 0.28.2 for browser ESM and target ES2021. Refresh the numbering metadata when maintaining the form.
+
 ## Applicant status
 
 Creating a profile does not create a project application. The applicant reviews their data and chooses **Submit application**. Show the receipt only after the write succeeds or a server read confirms a pending application with a complete qualification. Use the recorded submission time. People with an incomplete earlier attempt still see the update action.

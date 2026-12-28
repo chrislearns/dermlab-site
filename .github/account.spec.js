@@ -1,7 +1,7 @@
 const { firebasePage } = require('./firebase-page');
 const { test, expect, checkLayout } = require('./browser');
 
-const profile = { firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital', agreement:{version:2,acceptedAt:'server-time'}, qualification: {type:'attending',email:'alex@clinic.edu'} };
+const profile = { phone: '+12025550123', firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital', agreement:{version:2,acceptedAt:'server-time'}, qualification: {type:'attending',email:'alex@clinic.edu'} };
 const readState = page => page.evaluate(() => window.fakeFirebase);
 const update = (page, values) => page.evaluate(v => Object.assign(window.fakeFirebase, v), values);
 
@@ -402,6 +402,7 @@ test('creating an account is separate from submitting and the receipt stays abov
   await expect(page.locator('#intro')).toContainText('Then review and submit');
   await page.fill('#firstName', 'Alex');
   await page.fill('#lastName', 'Lee');
+  await page.fill('#phone', profile.phone);
   await page.selectOption('#userType', 'attending');
   await page.fill('#institution', profile.institution);
   await page.fill('#institutionalEmail', profile.qualification.email);
@@ -602,6 +603,7 @@ async function adminQueue(page, records, options = {}) {
 }
 
 test('admins can confirm an exact attempt, inspect history and finish closed intake', async ({ page }) => {
+  await mockDirectory(page);
   const path = 'projects/signed/applications/sam';
   await adminQueue(page, {
     [path]: { ...applicant, attempt: 2 },
@@ -628,7 +630,12 @@ test('admins can confirm an exact attempt, inspect history and finish closed int
     status: 'accepted', attempt: 2, decidedBy: 'sample', decidedAt: 'server-time',
   } }]);
   await choose(page, 'Accepted');
+  await expect(dialog.locator('summary .member-avatar img')).toHaveAttribute('src','data:image/webp;base64,'+tinyImage);
   await dialog.locator('summary').click();
+  await choose(page,'View profile');
+  await expect(page.locator('#member-name')).toHaveText('Sam Patel');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0);
   await choose(page, 'Close');
   await expect(dialog).toBeEmpty();
@@ -842,6 +849,7 @@ test('a pending legacy applicant updates their role while preserving the first a
   await page.locator('#institutionalEmail').fill('alex@clinic.edu');
   await page.locator('#graduationMonth').selectOption('5');
   await page.locator('#graduationYear').fill('2090');
+  await page.locator('#phone').fill(profile.phone);
   await page.locator('#agree').check();
   await page.locator('#save-profile').click();
   await page.locator('.project-link').first().click();
@@ -1044,6 +1052,7 @@ test('research and engineering profiles can join independently without clinical 
   }
   await page.locator('#independent').check();
   await expect(page.locator('#institution')).toBeHidden();
+  await page.locator('#phone').fill(profile.phone);
   await page.locator('#agree').check();
   await checkLayout(page);
   await page.locator('#save-profile').click();
@@ -1092,6 +1101,7 @@ test('the homepage proposal link survives authentication, onboarding and a faile
   await page.locator('#lastName').fill('Lee');
   await page.locator('#userType').selectOption('ai_engineer');
   await page.locator('#independent').check();
+  await page.locator('#phone').fill(profile.phone);
   await page.locator('#agree').check();
   await page.locator('#save-profile').click();
   await expect(page.locator('#proposal-form')).toBeVisible();
@@ -1232,6 +1242,7 @@ test('optional signup photo previews locally, waits for consent, and retries wit
   await page.locator('#save-profile').click();
   await expect(page.locator('#agree-error')).toBeVisible();
   expect(mock.requests).toHaveLength(0);
+  await page.locator('#phone').fill(profile.phone);
   await page.locator('#agree').check();
   mock.offline=true;
   await page.locator('#save-profile').click();
@@ -1288,4 +1299,112 @@ test('saved avatar supports original download, invalid file, undo, cancel, repla
   await expect(page.locator('#account-thumbnail')).toBeHidden();
   expect(mock.requests).toEqual([['GET','first-version'],['POST','first-version'],['DELETE','new-version']]);
   expect((await readState(page)).writes).toHaveLength(0);
+});
+
+async function mockDirectory(page) {
+  const calls=[];
+  const people=[
+    {id:'sam',firstName:'Sam',lastName:'Patel',institution:'Sample Hospital',role:'resident',thumbnail:tinyImage},
+    {id:'mel',firstName:'Mélanie',lastName:'Lee',institution:'Independent',role:'ai_engineer'},
+  ];
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/project-members',async route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'POST','Access-Control-Allow-Headers':'Authorization, Content-Type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    const input=req.postDataJSON();
+    calls.push(input);
+    expect(input.project).toBe('signed');
+    if(input.portraits)return route.fulfill({headers,json:{portraits:people.filter(p=>input.portraits.includes(p.id))}});
+    if(input.member) return route.fulfill({headers,json:{
+      ...people.find(p=>p.id===input.member),phone:'+442079460123',applicationEmail:'sam@example.test',
+      institutionalEmail:'sam@lab.edu',graduationMonth:7,graduationYear:2090,approvedRole:'medical',joinedAt:1711209600000,
+    }});
+    return route.fulfill({headers,json:input.after?{members:people.slice(1),next:null}:{members:[people[0]],next:'sam'}});
+  });
+  return calls;
+}
+
+test('admins can search approved members, open a private profile, return and lose access immediately',async({page})=>{
+  const calls=await mockDirectory(page);
+  const records=Object.fromEntries(['sam','mel'].map(id=>['projects/signed/applications/'+id,{...applicant,status:'accepted'}]));
+  await signIn(page,{profile,projects:[signedStudy],admin:true,records});
+  const members=page.getByRole('button',{name:'View members',exact:true});
+  await expect(members).toHaveCount(0);
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await members.click();
+  const dialog=page.locator('#members-dialog');
+  await expect(dialog.locator('.member-row img')).toHaveCount(1);
+  expect(calls).toEqual([{project:'signed'}]);
+  const filter=dialog.getByRole('searchbox');
+  await filter.fill('Melanie');
+  await expect(dialog.locator('.member-row')).toContainText('Mélanie Lee');
+  expect(calls[1]).toEqual({project:'signed',after:'sam'});
+  await expect(dialog.locator('.member-avatar')).toHaveText('ML');
+  await filter.fill('resident');
+  const sam=dialog.getByRole('button',{name:'View profile for Sam Patel'});
+  await sam.click();
+  await expect(dialog.locator('#member-name')).toHaveText('Sam Patel');
+  for (const value of ['+44 20 7946 0123','Sample Hospital','Resident physician','Medical student','July 2090','sam@lab.edu','sam@example.test']) {
+    await expect(dialog.locator('.member-details')).toContainText(value);
+  }
+  expect(await dialog.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
+  await dialog.getByRole('button',{name:'← Members'}).click();
+  await expect(filter).toHaveValue('resident');
+  await expect(sam).toBeFocused();
+  await expect(dialog).not.toContainText('sam@lab.edu');
+  await sam.click();
+  await expect(dialog.locator('#member-name')).toBeVisible();
+  await page.evaluate(()=>{
+    window.fakeFirebase.records['projects/signed/applications/sam'].status='revoked';
+    window.refreshAssignment();
+  });
+  await expect(dialog).toContainText('no longer available');
+  await expect(dialog).not.toContainText('sam@lab.edu');
+  await dialog.getByRole('button',{name:'Close'}).click();
+  await page.getByRole('link',{name:'View project'}).click();
+  await members.click();
+  await expect(dialog.locator('.member-row')).toHaveCount(1);
+  await page.evaluate(()=>{window.fakeFirebase.admin=false;window.refreshRole()});
+  await expect(dialog).toBeHidden();
+  await expect(dialog).toBeEmpty();
+  await expect(members).toHaveCount(0);
+  expect((await readState(page)).writes).toHaveLength(0);
+});
+
+test('missing phone requires repair, national and international entries save consistently without a new agreement',async({page})=>{
+  const {phone, ...legacy}=profile;
+  await signIn(page,{profile:legacy,projects:[webStudy]});
+  await expect(page).toHaveURL(/#update-profile$/);
+  const input=page.locator('#phone');
+  await expect(input).toHaveAttribute('required','');
+  await expect(page.locator('#agree')).toBeHidden();
+  await page.locator('#save-profile').click();
+  await expect(input).toBeFocused();
+  await expect(page.locator('#phone-error')).toContainText('Enter your phone number');
+  await page.selectOption('#phoneCountry','GB');
+  for(const value of ['123','+999123456789','020 7946 0123 ext. 5','call +44 20 7946 0123']){
+    await input.fill(value);
+    await page.locator('#save-profile').click();
+    await expect(page.locator('#phone-error')).toBeVisible();
+    expect((await readState(page)).writes).toEqual([]);
+  }
+  await input.fill('020 7946 0123');
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#heading')).toHaveText('My projects');
+  expect((await readState(page)).profile).toMatchObject({phone:'+442079460123',agreement:profile.agreement});
+  await openEditor(page);
+  await expect(page.locator('#phoneCountry')).toHaveValue('GB');
+  await expect(input).toHaveValue('020 7946 0123');
+  await expect(page.locator('#save-profile')).toBeDisabled();
+  await input.fill('+39 06 1234 5678');
+  await input.blur();
+  await expect(page.locator('#phoneCountry')).toHaveValue('IT');
+  await checkLayout(page);
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#message')).toHaveText('Profile saved.');
+  expect((await readState(page)).profile.phone).toBe('+390612345678');
+  await page.locator('#sign-out').click();
+  await expect(input).toHaveValue('');
 });

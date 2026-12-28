@@ -310,7 +310,7 @@ function application(box, p, account, api, current, watch) {
   };
 }
 
-async function landing(api, id, account, host, current, title, signIn, openReview, watch) {
+async function landing(api, id, account, host, current, title, signIn, openReview, watch, members) {
   const uid = account?.user.uid;
   const [snapshot, submission, invitation, review] = await Promise.all([
     api.get(id), uid && api.getApplication(id, uid), uid && api.invited(id, uid), uid && api.reviewing(id, uid),
@@ -368,7 +368,9 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
       management.classList.add('screening-panel');
       taskSummary(account.user, management, current, true);
     }
-    actions.append(button('Review applications', () => openReview(p), actions.childElementCount ? 'text' : 'primary'));
+    const roster = button('View members', () => members(p), actions.childElementCount ? 'text' : 'primary');
+    roster.setAttribute('aria-haspopup','dialog');
+    actions.append(roster, button('Review applications', () => openReview(p), 'text'));
     if (!p.reviewer && p.outcome !== 'accepted') details.append(box);
     host.replaceChildren(management, details);
   } else if (p.outcome === 'accepted' || p.reviewer) {
@@ -398,7 +400,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
 }
 
 // Account changes invalidate all outstanding reads and application callbacks.
-export function discovery(api, signIn, openReview) {
+export function discovery(api, signIn, openReview, members) {
   const host = document.getElementById('home');
   let key, generation = 0, pageTitle, searchState = {};
   let stopWatching;
@@ -435,7 +437,7 @@ export function discovery(api, signIn, openReview) {
     if (host.hidden) { searchState = {}; return; }
     host.append(el('p', id ? 'Loading project…' : 'Loading projects…'));
     try {
-      if (id) return await landing(api, id, account, host, current, title, signIn, openReview, watch);
+      if (id) return await landing(api, id, account, host, current, title, signIn, openReview, watch, members);
       const mine = account ? await activity(api, account.user.uid, current) : [];
       if (!current()) return;
       host.replaceChildren();

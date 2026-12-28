@@ -175,3 +175,7 @@ h1 em:empty:after{content:none}
 .field-error{color:#ffb39e;line-height:1.45;font-size:13px;font-weight:500}
 #consent:has(.field-error){display:grid;grid-template-columns:20px 1fr}
 #consent .field-error{grid-column:2}
+.phone-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:7px 15px;margin-top:17px;align-items:start}
+#phoneCountry{width:100%;height:50px;min-width:0;padding:0 10px;border:1px solid #ffffff36;border-radius:12px;background:#161514;color:white;font:400 16px DM,Arial,sans-serif;text-overflow:ellipsis}
+#phone-help{grid-column:1/-1;font-size:13px;line-height:1.45;color:var(--muted)}
+@media(max-width:530px){.phone-fields{grid-template-columns:1fr;gap:12px}}
