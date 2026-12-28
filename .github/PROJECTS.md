@@ -148,3 +148,7 @@ Signup and Edit profile share the same picker. A name-based monogram stays avail
 The authenticated `/profile-photo` handler accepts JPEG, PNG and WebP files up to 10 MiB and 50 megapixels. It validates the image, preserves the original in the dedicated profile bucket and produces a 256 × 256 WebP thumbnail without embedded camera metadata. The original can contain location or other metadata. The normal account UI reads the thumbnail from `profiles/{uid}/media/avatar`. The signed-in owner can explicitly download the original.
 
 The runtime needs object access restricted to `originals/v1/` in the separate profile bucket with public access prevention enabled. The service derives object names from the verified identity and a new version ID. Replacement and deletion check the previous version in a transaction. Failed storage cleanup is tracked under `profiles/{uid}/photoCleanup` and retried on subsequent photo changes. Keep photo content and references out of applications, proposals, project listings and clinical storage.
+
+## Permanent project links
+
+Share https://dermlab.ai/derm1m-review for the unlisted project. Keep this slug when changing the internal account route. Update the destination or slug mapping in `.github/project-links.mjs`, run `node .github/project-links.mjs`, and commit the generated directories. The release check compares the generated files and copies them into the hosting build. Only the configured destination is used. Opening a link never grants membership or changes the project directory.
