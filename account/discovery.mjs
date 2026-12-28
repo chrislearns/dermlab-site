@@ -1,5 +1,5 @@
 import { projectPath } from './project-routes.mjs?v=1';
-import { releaseAlerts } from './release-alerts.mjs?v=1';
+import { releaseAlerts } from './release-alerts.mjs?v=2';
 import { inviteCode, invitation, welcome } from './invites.mjs?v=3';
 import { showGuestLeaderboard, showLeaderboard } from './leaderboard.mjs?v=5';
 import { showContributions } from './contributions.mjs?v=1';
@@ -341,10 +341,10 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
     if (account && !eligibleType(p, account.profile.qualification)) {
       box.append(el('p', 'Your current user type is outside this project’s eligibility criteria.'));
     } else {
-      if (!legacy && !p.outcome) box.append(el('p', account ? 'You haven’t applied yet. Review your details and submit your application to join.' :
-        'Sign in or create an account, then submit your application.'));
-      box.append(account ? button(legacy ? 'Update application' : p.outcome ? 'Apply again' : 'Apply to join',
-        () => application(box, p, account, api, current, watch)) : button('Sign in to apply', signIn));
+      if (!legacy && !p.outcome) box.append(el('p', account ? 'You haven’t applied yet. Review your details and send them to the project team for approval.' :
+        'Sign in or create an account to apply. The project team reviews each request.'));
+      box.append(account ? button(legacy ? 'Update application' : p.outcome ? 'Apply again' : 'Join Project',
+        () => application(box, p, account, api, current, watch)) : button('Join Project', signIn));
     }
   } else if (p.outcome === 'rejected') box.append(el('p', 'Reapplication is currently unavailable.'));
   if (p.id === 'derm1m-review' && p.outcome === 'accepted') {

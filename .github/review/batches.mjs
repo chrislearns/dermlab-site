@@ -148,10 +148,21 @@ export async function contributions(ctx, tx) {
   return { count, yes, no, unsure, exclude };
 }
 
-export async function scope(ctx, tx, admin = false, onboarding = false) {
+// Older tasks have one current batch. New releases keep a task-local list
+// containing only batches still serving work, in release order.
+export function openBatches(task) {
+  return task.openBatches ?? (task.current ? [task.current] : []);
+}
+
+export async function scope(ctx, tx, admin = false, onboarding = false, selected) {
   const { task, role } = await authorize(ctx, tx, admin);
-  const ref = task.current && batchRef(ctx, task.current);
+  const id = selected ?? openBatches(task).at(-1) ?? task.current;
+  const ref = id && batchRef(ctx, id);
   const batch = ref && (await tx.get(ref)).data();
+  if (selected !== undefined) {
+    conflict(batch?.id === selected && !!batch.openedAt &&
+      (batch.status === 'complete' || selected === task.current || openBatches(task).includes(selected)));
+  }
   const version = batch?.version ?? task.activeVersion;
   const receipt = ctx.ref.collection('acknowledgements').doc(ctx.user.uid);
   const [pinned, ack] = await tx.getAll(versionRef(ctx.ref, version), receipt);
@@ -185,6 +196,7 @@ export async function complete(ctx, id) {
     const remaining = await tx.get(ref.collection('items').where('tier', '>', 0).limit(1));
     if (remaining.empty && batch.staged === batch.size) {
       tx.update(ref, { status: 'complete', completedAt: timestamp() });
+      tx.update(ctx.ref, { openBatches: FieldValue.arrayRemove(id) });
     }
   });
 }
@@ -197,15 +209,20 @@ const log = (ctx, tx, action, fields = {}) =>
     ...fields,
   });
 
-async function release(ctx, id, extraTiers) {
+async function release(ctx, id, extraTiers, alongside) {
   const ref = batchRef(ctx, id);
   const size = ctx.store.counts[id];
   const start = await ctx.db.runTransaction(async (tx) => {
     const { task } = await authorize(ctx, tx, true);
     const current = task.current && (await tx.get(batchRef(ctx, task.current))).data();
     const previous = (await tx.get(ref)).data();
-    if (task.current === id && previous?.status === 'open') return previous;
-    conflict(!current || current.status === 'complete');
+    if (previous?.status === 'open') return previous;
+    // A second admin must see the latest release before adding another.
+    // A partially staged inventory is safe to resume with its pinned settings.
+    if (!previous && current && (current.status !== 'complete' || task.openBatches?.length)) {
+      requireThat(alongside === task.current, 409, 'Refresh to confirm the next release.');
+    }
+    if (alongside !== undefined) conflict(alongside === task.current);
     conflict(!task.staging || task.staging === id);
     conflict(isDeepStrictEqual(extraTiers, (previous || task).extraTiers || []));
     if (previous) {
@@ -279,8 +296,12 @@ async function release(ctx, id, extraTiers) {
     conflict(
       task.staging === id && batch.status === 'staging' && batch.staged === size && batch.digest === digest,
     );
+    const ids = openBatches(task);
+    const live = ids.length ? await tx.getAll(...ids.map(key => batchRef(ctx, key))) : [];
+    const open = live.filter(doc => doc.get('status') === 'open');
+    conflict(open.every(doc => doc.get('version') === batch.version));
     tx.update(ref, { status: 'open', openedAt: timestamp() });
-    tx.update(ctx.ref, { current: id, staging: null });
+    tx.update(ctx.ref, { current: id, staging: null, openBatches: [...open.map(doc => doc.id), id] });
     log(ctx, tx, 'release', { batch: id });
   });
 }
@@ -290,7 +311,7 @@ export async function manage(ctx, input) {
   if (action === 'release') {
     requireThat(input.confirm === batch, 400, 'Confirm the batch');
     requireThat(!Object.hasOwn(input, 'preventRepeats'), 400, 'Refresh before confirming this batch.');
-    await release(ctx, batch, checkedCoverage(input.extraTiers ?? []));
+    await release(ctx, batch, checkedCoverage(input.extraTiers ?? []), input.alongside);
   } else {
     await ctx.db.runTransaction(async (tx) => {
       const { task } = await authorize(ctx, tx, true);
@@ -306,12 +327,14 @@ export async function manage(ctx, input) {
       const ref = batchRef(ctx, batch);
       const current = (await tx.get(ref)).data();
       const pause = action === 'pause';
-      conflict(task.current === batch && current?.status === (pause ? 'open' : 'paused'));
+      conflict(current?.openedAt && current.status === (pause ? 'open' : 'paused'));
+      if (!pause) conflict(current.version === task.activeVersion);
       tx.update(ref, { status: pause ? 'paused' : 'open' });
+      tx.update(ctx.ref, { openBatches: pause ? FieldValue.arrayRemove(batch) : FieldValue.arrayUnion(batch) });
       log(ctx, tx, action, { batch });
     });
   }
-  return dashboard(ctx);
+  return dashboard(ctx, ['pause', 'resume'].includes(action) ? batch : undefined);
 }
 
 // Count distinct photos in one consistent snapshot. Undo restores the original
@@ -335,16 +358,18 @@ export async function releaseProgress(tx,ref,batch) {
   return {resolved:resolved.data().count,reviewed,throughFirst,alerts};
 }
 
-export async function dashboard(ctx) {
+export async function dashboard(ctx, focus) {
   const { task, personal } = await ctx.db.runTransaction(async (tx) => {
     const { task } = await authorize(ctx, tx, true);
     return { task, personal: await contributions(ctx, tx) };
   });
   const queues = [0, 0, 0, 0, 0];
   let releaseStatus;
-  if (task.current) {
-    await complete(ctx, task.current);
-    const currentRef = batchRef(ctx, task.current);
+  const viewed = focus ?? task.current;
+  if (viewed) {
+    const currentRef = batchRef(ctx, viewed);
+    if (focus) requireThat((await currentRef.get()).get('openedAt'), 400, 'Choose a released batch.');
+    await complete(ctx, viewed);
     const items = currentRef.collection('items');
     releaseStatus = await ctx.db.runTransaction(async tx=>{
       const batch = (await tx.get(currentRef)).data();
@@ -376,5 +401,7 @@ export async function dashboard(ctx) {
     staging,
     extraTiers,
     browseEnabled: true,
+    parallelReleases: true,
+    viewed,
   };
 }

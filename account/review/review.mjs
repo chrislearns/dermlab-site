@@ -233,7 +233,7 @@ export function review(call, adjudicate, openTutorial = false) {
     }
   }
   const request = (action, fields = {}, signal) =>
-    call(action, { batch: task.batch, version: task.version, ...fields }, signal);
+    call(action, { batch: task.batch, version: task.version, acrossBatches: true, ...fields }, signal);
   const buffer = previewBuffer(request);
   const enabled = () => task.bufferSize === 5 && !!crypto.subtle;
   const ready = () => (enabled() ? { ready: buffer.ready() } : {});
@@ -318,6 +318,10 @@ export function review(call, adjudicate, openTutorial = false) {
   }
   async function show(lease, feedbackDone, undoVote) {
     if (paused) return;
+    if (lease.batch && lease.batch !== task.batch) {
+      buffer.stop(true);
+      task.batch = lease.batch;
+    }
     screen('workspace');
     if (document.hidden || lease.until <= Date.now()) return pause();
     get('position').textContent = adjudicate ? 'Batch ' + task.batch.toUpperCase() + ' · Adjudication' : 'Your reviews';
@@ -363,7 +367,7 @@ export function review(call, adjudicate, openTutorial = false) {
       cursor = result.cursor;
       result = null;
     } while (cursor);
-    const [updated] = await Promise.all([call('info'), feedbackDone]);
+    const [updated] = await Promise.all([call('info', { acrossBatches: true }), feedbackDone]);
     if (paused) return;
     const keep = !!updated.lastVote && updated.batch === task.batch && updated.version === task.version;
     task = updated;
@@ -374,7 +378,7 @@ export function review(call, adjudicate, openTutorial = false) {
   async function load() {
     buffer.stop();
     progress.textContent = 'Checking access…';
-    task = await call('info');
+    task = await call('info', { acrossBatches: true });
     controlsForTask();
     progress.textContent = '';
     if (openTutorial) {
@@ -401,10 +405,11 @@ export function review(call, adjudicate, openTutorial = false) {
       if (action === 'undo') {
         task.lastVote = null;
         task.totals.count = Math.max(0, (task.totals.count || 0) - 1);
-        return show(result, feedbackDone, fields.vote);
+        return show({ ...result, batch: fields.batch }, feedbackDone, fields.vote);
       }
       if (enabled()) buffer.remember(result.vote, assignment);
       task.lastVote = result.vote;
+      task.lastVoteBatch = task.batch;
       task.totals.count = (task.totals.count || 0) + 1;
       return next(result.next, feedbackDone);
     };
@@ -456,7 +461,7 @@ export function review(call, adjudicate, openTutorial = false) {
   }
   function undo() {
     if (!busy && !paused && !retry && !dialogOpen() && task?.lastVote && get('onboard').hidden) {
-      run(() => commit('undo', { vote: task.lastVote, token: buffer.token(task.lastVote) }));
+      run(() => commit('undo', { batch: task.lastVoteBatch || task.batch, vote: task.lastVote, token: buffer.token(task.lastVote) }));
     }
   }
   function pause() {
