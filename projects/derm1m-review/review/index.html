@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://dermlab-223b5.firebaseapp.com; style-src 'self'; img-src 'self' blob:; media-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Derm1M Review · DermLab</title>
+  <meta name="description" content="Help improve the Derm1M dataset by deciding which photos belong in a dermatology collection. Sign up and apply to join the project.">
+  <link rel="canonical" href="https://dermlab.ai/projects/derm1m-review/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DermLab">
+  <meta property="og:title" content="Derm1M Review">
+  <meta property="og:description" content="Help improve the Derm1M dataset by deciding which photos belong in a dermatology collection. Sign up and apply to join the project.">
+  <meta property="og:url" content="https://dermlab.ai/projects/derm1m-review/">
+  <meta property="og:image" content="https://dermlab.ai/assets/derm1m-review-v1.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Derm1M Review at DermLab">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Derm1M Review">
+  <meta name="twitter:description" content="Help improve the Derm1M dataset by deciding which photos belong in a dermatology collection. Sign up and apply to join the project.">
+  <meta name="twitter:image" content="https://dermlab.ai/assets/derm1m-review-v1.jpg">
+  <meta name="twitter:image:alt" content="Derm1M Review at DermLab">
+<link rel="icon" href="/assets/mark.svg">
+<link rel="stylesheet" href="/account/review/style.css?v=7">
+<link rel="stylesheet" href="/account/contributions.css?v=1">
+<script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
+<script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
+<script type="module" src="/account/review/main.mjs?v=13"></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="ic-x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="ic-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+<symbol id="ic-pause" viewBox="0 0 24 24"><path stroke-width="3.4" d="M8 5v14M16 5v14"/></symbol>
+<symbol id="ic-back" viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10a6.5 6.5 0 0 1 0 13" transform="translate(0,-2)"/></symbol>
+<symbol id="ic-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9.4 9a2.7 2.7 0 1 1 4.2 2.3c-1.2.8-1.6 1.1-1.6 2.2M12 17h.01"/></symbol>
+
+
+</defs></svg>
+<div id="viewport">
+<section id="gate" aria-labelledby="gateTitle" hidden>
+  <article class="card">
+    <div class="counter">Derm1M Review</div>
+    <h2 id="gateTitle">Sign in to review</h2>
+    <p id="gateNote"></p>
+    <a class="action" id="continue" href="/account/#signin">Sign in to DermLab</a>
+  </article>
+</section>
+<main id="review" class="review">
+<header>
+ <div class="brand"><a class="logo" href="/projects/derm1m-review/"><img src="/assets/mark.svg" alt="">DermLab</a><span class="brand-name" id="brandTask">Derm1M Review</span></div>
+ <div class="tools" hidden>
+  <button type="button" id="help" class="tool" aria-label="Controls and shortcuts" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#ic-help"/></svg><span>Controls</span></button>
+  <button type="button" id="pause" class="tool" aria-label="Pause review" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#ic-pause"/></svg><span>Pause</span></button>
+ </div>
+</header>
+<dialog id="onboard" aria-labelledby="introTitle" hidden>
+ <article class="card">
+  <div class="topline">
+   <div class="counter" id="introTask"></div>
+   <a class="close" id="exitIntro" href="/projects/derm1m-review/" aria-label="Return to project"><svg aria-hidden="true"><use href="#ic-x"/></svg></a>
+  </div>
+  <h2 id="introTitle" tabindex="-1">Before you <em>begin<span class="accent">.</span></em></h2>
+  <div id="tutorialPanel" hidden>
+   <div class="tutorial-frame">
+    <video id="tutorialVideo" controls playsinline disablepictureinpicture disableremoteplayback controlslist="nodownload noremoteplayback" aria-label="Photo review tutorial" hidden></video>
+    <div id="tutorialNotice" role="status"><span id="tutorialMessage"></span><button class="pill" id="retryTutorial" hidden>Retry video</button></div>
+   </div>
+   <div id="watchProgress" hidden>
+    <progress id="tutorialProgress" aria-label="Tutorial viewed" max="100" value="0"></progress>
+    <span id="watchStatus"></span>
+   </div>
+   <div class="tutorial-credit"><span>Includes surgical photos</span><span>Voice · elevenlabs.io</span></div>
+  </div>
+  <div class="intro-actions">
+   <button class="action" id="begin" disabled>Start reviewing</button>
+   <span id="introTotal"></span>
+  </div>
+  <details id="introNotes" open>
+   <summary>Review instructions</summary>
+   <p id="introBody"></p>
+   <dl id="introChoices"></dl>
+  </details>
+ </article>
+</dialog>
+<section hidden id="workspace" aria-labelledby="question">
+ <figure id="stage" class="stage" aria-label="Assigned photo" aria-description="Swipe right for Yes or left for No.">
+  <img id="photo" alt="Photo for review" draggable="false">
+  <span id="cue" hidden aria-hidden="true"></span>
+  <p id="photoMessage" role="status">Loading photo…</p>
+ </figure>
+ <div class="panel">
+   <div class="progress">
+    <div class="progress-label"><span class="counter" id="position"></span><span id="reviewed">0 reviewed</span></div>
+
+   </div>
+   <h1 id="question" tabindex="-1"></h1>
+   <div id="photoNotes" hidden>
+     <details id="earlierComments" hidden><summary></summary><div id="lowerNotes"></div></details>
+     <textarea id="reviewComment" aria-label="Optional photo comment" rows="1" maxlength="500" placeholder="Add a comment about this photo" autocomplete="off" spellcheck="false"></textarea>
+   </div>
+   <div class="choices" role="group" aria-label="Classify this photo">
+     </div>
+   <div class="status-row">
+    <button id="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled><svg aria-hidden="true"><use href="#ic-back"/></svg>Undo<kbd class="desktop undo-key">Ctrl Z</kbd></button>
+    <p class="feedback" id="feedback" aria-live="polite"><span class="mobile">Swipe left for No · right for Yes</span><span class="desktop">← for No · → for Yes</span></p>
+   </div>
+ </div>
+</section>
+<section id="finished" class="finish" hidden aria-labelledby="finishedTitle">
+ <div id="last-result"><div class="counter">My contributions</div></div>
+ <h2 id="finishedTitle" tabindex="-1">Loading…</h2>
+ <p id="doneMessage"></p>
+ <div class="totals">
+  <div class="total"><strong id="totalNo"></strong>Not dermatology</div>
+  <div class="total"><strong id="totalUnsure"></strong>Unsure</div>
+  <div class="total"><strong id="totalYes"></strong>Dermatology</div>
+ </div>
+ <div class="row">
+  <button id="undoFinal" aria-keyshortcuts="Control+Z Meta+Z"><svg aria-hidden="true"><use href="#ic-back"/></svg>Undo last<kbd class="desktop undo-key">Ctrl Z</kbd></button>
+  <button class="action" id="reset">Refresh</button>
+ </div>
+</section>
+<section id="admin" hidden aria-label="Manage photo reviews">
+  <div class="admin-head">
+    <h1>Review <em>activity<span class="accent">.</span></em></h1>
+    <div class="row"><button class="pill" id="copyReview">Copy review link</button>
+    <button class="pill" id="refresh">Refresh</button></div>
+  </div>
+  <div id="adminMessage" role="status"></div>
+  <label id="linkFallback" hidden>Review link<input readonly id="memberLink"></label>
+  <section class="personal-counts" id="adminContributions" hidden></section>
+  <section class="summary">
+    <div>
+      <div class="counter" id="currentBatch"></div>
+      <h2 id="batchTitle"></h2>
+      <p id="inventory"></p>
+    </div>
+    <div id="releaseAlerts" class="release-alerts" role="status" hidden></div>
+    <div class="row" id="batchActions"></div>
+    <progress id="resolvedProgress" aria-label="Batch completion" hidden></progress>
+    <div id="queues"></div>
+    <details id="coverage" hidden><summary>Active review tiers</summary><p id="activeTiers" hidden></p></details>
+  </section>
+  <section id="photoBrowser" hidden aria-label="Browse photos">
+    <div class="browse-tools">
+      <label>Photo batch<select id="photoBatch"></select></label>
+      <label>Status<select id="photoFilter">
+        <option value="all">All photos</option><option value="untouched">Not reviewed</option>
+        <option value="tier1">Tier 1</option><option value="tier2">Tier 2</option>
+        <option value="tier3">Tier 3</option><option value="admin">Needs admin</option>
+        <option value="resolved">Resolved</option><option value="yes">Resolved · Yes</option>
+        <option value="no">Resolved · No</option><option value="exclude">Unreviewable</option>
+        <option value="comments">With comments</option>
+      </select></label>
+      <button class="pill" id="closeBrowser">Close photos</button>
+    </div>
+    <p id="browseMessage" role="status"></p>
+    <div class="inspect-layout" id="inspection" hidden>
+      <div>
+        <div class="inspect-stage"><img id="inspected" alt="Selected review photo" draggable="false" hidden></div>
+        <div class="step-photos">
+          <button class="pill" id="priorPhoto">Previous</button>
+          <span id="photoNumber"></span>
+          <button class="pill" id="nextPhoto">Next</button>
+        </div>
+      </div>
+      <aside>
+        <div class="counter" id="photoState"></div>
+        <h3>Comments</h3>
+        <div id="photoComments"></div>
+        <button id="olderNotes" class="text" hidden>Older comments</button>
+        <form id="addAdminComment">
+          <textarea id="adminComment" aria-label="Admin comment" maxlength="500" autocomplete="off" spellcheck="false" placeholder="Leave an admin-only comment" rows="2" required></textarea>
+          <button class="pill">Save comment</button>
+        </form>
+      </aside>
+    </div>
+  </section>
+  <details id="tierPanel">
+    <summary>Review tiers <span>Future batches</span></summary>
+    <p>Each person can review a photo at only one tier. Higher tiers are checked first.</p>
+    <div class="tier-grid">
+      <fieldset><legend>Tier 1</legend><p>Medical students</p>
+        <label class="toggle"><input type="checkbox" value="resident/1" aria-label="Residents in Tier 1">Residents</label>
+        <label class="toggle"><input type="checkbox" value="attending/1" aria-label="Attendings in Tier 1">Attendings</label>
+      </fieldset>
+      <fieldset><legend>Tier 2</legend><p>Residents</p>
+        <label class="toggle"><input type="checkbox" value="attending/2" aria-label="Attendings in Tier 2">Attendings</label>
+      </fieldset>
+      <fieldset><legend>Tier 3</legend><p>Attendings</p>
+        <small>Unresolved photos go to an independent admin.</small>
+      </fieldset>
+    </div>
+    <div class="tier-save"><button class="pill" id="saveTiers" disabled>Save tiers</button><span id="tierStatus" role="status"></span></div>
+  </details>
+  <div class="options">
+    <label>Batch<select id="batch"></select></label>
+    <button id="release" type="button" class="action">Release batch</button>
+  </div>
+  <h2>Contributions</h2>
+  <form id="filters">
+    <label>Reviewer ID<input name="uid" placeholder="All reviewers" maxlength="128"></label>
+    <label>Batch<select name="batch" id="filterBatch"><option value="">All batches</option></select></label>
+    <label>Outcome<select name="outcome">
+      <option value="">All active votes</option><option value="overturned">All overturned</option>
+      <option value="sameTier">Same-tier overturn</option><option value="higherTier">Higher-tier overturn</option>
+      <option value="agreed">Agreed</option><option value="pending">Pending</option><option value="unsure">Unsure</option>
+      <option value="credit-only">Credit only</option><option value="excluded">Unreviewable</option>
+      <option value="reversed">Undone</option>
+    </select></label>
+    <label>From<input name="from" type="date"></label><label>Through<input name="to" type="date"></label>
+    <button class="pill">Filter</button>
+  </form>
+  <div id="personal"></div>
+  <div id="results" aria-live="polite"></div>
+  <button id="more" class="pill" hidden>Load more</button>
+</section>
+</main>
+</div>
+
+<footer><a href="/projects/derm1m-review/">← Return to project</a><span id="status" role="status">Checking access…</span></footer>
+<dialog id="guide" aria-labelledby="guideTitle">
+ <div class="topline"><h2 id="guideTitle">Controls</h2><button class="close" id="close" aria-label="Close controls" autofocus><svg aria-hidden="true"><use href="#ic-x"/></svg></button></div>
+ <p id="instructions"></p>
+ <dl id="answerHelp">
+  <div id="undoHelp" class="row"><dt>Undo &amp; go back</dt><dd><kbd>Ctrl Z</kbd> or <kbd>⌘ Z</kbd></dd></div>
+ </dl>
+ <p>Tap No or swipe left for No. Tap Yes or swipe right for Yes. Tap Unsure or press U when you can’t decide. You can undo your last answer until someone else reviews that photo.</p>
+ <button id="reopen" class="pill">View instructions</button>
+</dialog>
+<dialog id="paused" aria-labelledby="pauseTitle">
+ <div class="counter">Derm1M Review</div>
+ <h2 id="pauseTitle">Review <em>paused<span class="accent">.</span></em></h2>
+ <p id="pauseMessage">Your photo is hidden. Resume to check the assignment.</p>
+ <button class="action" id="resume" autofocus>Resume review</button>
+</dialog>
+<dialog id="confirmRelease" aria-labelledby="releaseTitle">
+  <h2 id="releaseTitle">Release batch</h2>
+  <p id="releaseDetails"></p>
+  <label>Type the batch ID to confirm<input id="confirmId" autocomplete="off" maxlength="2"></label>
+  <button id="confirm" class="action" disabled>Confirm release</button>
+  <button id="cancel" class="pill">Cancel</button>
+</dialog>
+<dialog id="history" aria-labelledby="historyTitle">
+ <div class="topline"><h2 id="historyTitle">Decision history</h2><button id="closeHistory" class="close" aria-label="Close history">×</button></div>
+ <div id="timeline"></div><button class="pill" id="moreActions" hidden>Earlier actions</button>
+</dialog>
+</body>
+</html>

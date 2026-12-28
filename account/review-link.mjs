@@ -1,3 +1,4 @@
+import { projectPath } from './project-routes.mjs?v=1';
 // A shared link identifies a task. Resolve membership, batch and assignment
 // on the server for the person opening the link. Never accept a return URL.
 export const screening = { project: 'derm1m-review', task: 'relevance' };
@@ -18,5 +19,9 @@ function parameters({ project, task, mode }) {
   if (mode) query.set('mode', mode);
   return query;
 }
-export const reviewPath = (target = screening) => '/account/review/?' + parameters(target);
+export function reviewPath({ project = screening.project, task = screening.task, mode } = screening) {
+  const query = new URLSearchParams({ task });
+  if (mode) query.set('mode', mode);
+  return projectPath(project) + 'review/?' + query;
+}
 export const signInPath = (target) => '/account/?review=1&' + parameters(target) + '#signin';

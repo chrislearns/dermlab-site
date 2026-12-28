@@ -1,4 +1,5 @@
-import { reviewPath, screening } from './review-link.mjs?v=1';
+import { projectPath } from './project-routes.mjs?v=1';
+import { reviewPath, screening } from './review-link.mjs?v=3';
 import { audience } from './qualification.mjs?v=16';
 import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=17';
 
@@ -71,7 +72,7 @@ export function overview(projects, review, members, badges) {
     summary.after(actions);
     if (project.status === 'active') {
       const page = document.createElement('a');
-      page.href = '#project/' + project.id;
+      page.href = projectPath(project.id, { admin: true });
       page.textContent = 'View project';
       page.className = 'text view-page';
       actions.append(page);

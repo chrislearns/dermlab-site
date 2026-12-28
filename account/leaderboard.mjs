@@ -1,5 +1,5 @@
 import { manageCompetitions } from './competitions.mjs?v=1';
-import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=2';
+import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=3';
 import { portrait } from './members.mjs?v=3';
 
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';

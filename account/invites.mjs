@@ -1,5 +1,6 @@
+import { inviteToken, projectPath, routeKey } from './project-routes.mjs?v=1';
 const origin = 'https://dermlab-review-11533392174.us-central1.run.app';
-export const inviteCode = () =>
+export const inviteCode = () => inviteToken(routeKey());
   /^#project\/[a-z0-9-]+\/invite\/([A-Za-z0-9_-]{32})$/.exec(location.hash)?.[1];
 
 function el(tag, text = '', style = '') {
@@ -75,7 +76,7 @@ export function inviteFriend(host, send, target) {
       const { code } = await send({ action: 'friendLink' });
       if (!dialog.open || !dialog.isConnected) return;
       if (!/^[A-Za-z0-9_-]{32}$/.test(code)) throw Error();
-      const url = 'https://dermlab.ai/account/#project/' + target.project + '/invite/' + code;
+      const url = 'https://dermlab.ai' + projectPath(target.project, { invite: code });
       const field = el('input');
       field.setAttribute('aria-label', 'Personal invite link');
       field.readOnly = true;

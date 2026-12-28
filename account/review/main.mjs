@@ -10,7 +10,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import { review } from './review.mjs?v=8';
 import { management } from './admin.mjs?v=6';
-import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=2';
+import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=3';
 
 const target = reviewTarget(location.search, true);
 const { project, task, mode } = target || {};
@@ -39,7 +39,7 @@ function lock(message, signIn = false) {
     ? 'Use your approved DermLab account to review photos.'
     : message;
   get('continue').textContent = signIn ? 'Sign in to DermLab' : 'Return to project';
-  get('continue').href = signIn ? signInPath(target) : '/account/#project/derm1m-review';
+  get('continue').href = signIn ? signInPath(target) : '/projects/derm1m-review/';
 }
 
 function start() {
@@ -47,8 +47,8 @@ function start() {
   const browse = mode === 'admin' && location.hash === '#photos';
   history.replaceState(null, '', reviewPath(target) + (browse ? '#photos' : ''));
   if (admin) {
-    for (const link of document.querySelectorAll('a[href="/account/#project/derm1m-review"]'))
-      link.href = '/account/?view=admin#project/derm1m-review';
+    for (const link of document.querySelectorAll('a[href="/projects/derm1m-review/"]'))
+      link.href = '/projects/derm1m-review/?view=admin';
   }
   const config = window.firebase?.app().options;
   if (window.self !== window.top || config?.projectId !== 'dermlab-223b5') throw Error();

@@ -1,18 +1,19 @@
+import { directoryPath, inAppPath, projectId, routeKey, routePath } from './project-routes.mjs?v=1';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { reviewTarget, reviewPath } from './review-link.mjs?v=2';
-import { approvalBadges } from './approval-badges.mjs?v=1';
+import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
+import { approvalBadges } from './approval-badges.mjs?v=2';
 import { projects } from './projects.mjs?v=20';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=1';
-import { discovery } from './discovery.mjs?v=21';
-import { overview } from './overview.mjs?v=19';
+import { discovery } from './discovery.mjs?v=22';
+import { overview } from './overview.mjs?v=20';
 import { applicationReview } from './reviews.mjs?v=20';
 import { memberDirectory } from './members.mjs?v=3';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
-const projectRoute = () => /^#project\/([a-z0-9][a-z0-9-]{0,79})(?:\/invite\/[A-Za-z0-9_-]{32})?$/.exec(location.hash)?.[1];
+const projectRoute = () => projectId(routeKey());
 import { agreementVersion, hasCurrentAgreement } from './agreement.mjs?v=12';
 import { typePicker, profileIssues } from './qualification.mjs?v=18';
 import { locationFields } from './location.mjs?v=1';
@@ -86,7 +87,7 @@ async function initialize() {
       isAdmin = granted;
       canApproveOwnApplications = ownApproval;
       if (!granted) adminView = false;
-      else if (projectRoute() && new URLSearchParams(location.search).get('view') === 'admin') adminView = true;
+      else if (new URLSearchParams(location.search).get('view') === 'admin') adminView = true;
       render();
     }
     // A cached role must never reveal the admin UI on a shared device.
@@ -101,9 +102,9 @@ async function initialize() {
   function switchView(useAdmin) {
     if (!savedProfile || !isAdmin || adminView === useAdmin) return;
     adminView = useAdmin;
-    if (projectRoute() || new URLSearchParams(location.search).has('view')) {
+    if (projectRoute() || location.pathname === directoryPath || new URLSearchParams(location.search).has('view')) {
       const url = new URL(location.href);
-      if (projectRoute() && adminView) url.searchParams.set('view', 'admin');
+      if (adminView) url.searchParams.set('view', 'admin');
       else url.searchParams.delete('view');
       history.replaceState(null, '', url);
     }
@@ -118,7 +119,7 @@ async function initialize() {
     const user = auth.currentUser;
     const signup = !user && location.hash === '#signup';
     const id = !loading && (!user || savedProfile) && projectRoute();
-    const directory = !loading && !user && location.hash === '#projects';
+    const directory = !loading && !user && routeKey() === '#projects';
     const proposing = location.hash === '#propose' && !returnReview;
     const home = !!savedProfile && !id && location.hash !== '#edit' && !proposing;
     const editing = !!savedProfile && location.hash === '#edit';
@@ -153,20 +154,21 @@ async function initialize() {
     get('views').hidden = !savedProfile || !isAdmin || proposing;
     get('personal-view').lastChild.textContent = id ? 'Member' : 'Personal';
     get('project-return').hidden = !id;
-    get('project-return').href = user ? '#home' : '#projects';
+    get('project-return').href = directoryPath + (user && adminView ? '?view=admin' : '');
     get('project-return').textContent = user ? (adminView ? '← Project overview' : '← My projects') : '← Explore projects';
     get('admin-view').setAttribute('aria-pressed', String(adminView));
     get('personal-view').setAttribute('aria-pressed', String(!adminView));
-    get('tabs').querySelector('[href="#home"]').textContent = isAdmin ? 'Home' : 'Account';
+    get('my-projects').textContent = isAdmin ? 'Home' : 'My projects';
     get('profile-label').textContent = isAdmin ? 'Profile' : 'Edit profile';
     for (const link of get('tabs').children) {
-      link.hidden = ['#home', '#edit'].includes(link.hash) !== !!savedProfile;
-      if (!id && !directory && !proposing && link.hash === current) link.setAttribute('aria-current', 'page');
+      const tab = link.id === 'my-projects' ? '#home' : link.hash;
+      link.hidden = ['#home', '#edit'].includes(tab) !== !!savedProfile;
+      if (!id && !directory && !proposing && tab === current) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
     const photo = signup || enrolling ? 1 : savedProfile || directory || id ? 2 : 0;
     document.querySelectorAll('.art img').forEach((image, i) => image.classList.toggle('on', i === photo));
-    document.title = (home && !adminHome ? 'Account' : (title + ' ' + accent).trim().replace(/\.$/, '')) + ' · DermLab';
+    document.title = (home && !adminHome ? 'My projects' : (title + ' ' + accent).trim().replace(/\.$/, '')) + ' · DermLab';
     signOutButton.hidden = !user;
     const authScreen = screen === 'signup' || screen === 'signin';
     get('auth-options').hidden = !authScreen;
@@ -268,27 +270,53 @@ async function initialize() {
     if (attempted || updating) validateProfile(attempted);
   };
 
-  function navigate(hash) {
-    const resume = ['#complete','#agreement','#update-profile'].includes(hash) && returnProject.includes('/invite/')
-      ? {invite:returnProject,uid:auth.currentUser?.uid} : null;
-    history.replaceState(resume, '', location.pathname + location.search + hash);
+  function navigate(route, push = false) {
+    const setup = ['#complete', '#agreement', '#update-profile'].includes(route);
+    const restoreAdmin = !!auth.currentUser && history.state?.uid === auth.currentUser.uid && history.state?.admin;
+    const requestedAdmin = adminView || wantsAdmin() || restoreAdmin;
+    const resume = setup && projectId(returnProject)
+      ? { project: returnProject, uid: auth.currentUser?.uid, admin: !!requestedAdmin } : null;
+    if (isAdmin && savedProfile && projectId(route) && requestedAdmin) adminView = true;
+    const path = routePath(route, {
+      signedIn: !!savedProfile,
+      admin: requestedAdmin,
+      reviewSearch: returnReview ? location.search : '',
+    });
+    if (push) history.pushState(resume, '', path);
+    else history.replaceState(resume, '', path);
     render();
     get('heading').focus();
   }
+  function wantsAdmin() {
+    return new URLSearchParams(location.search).get('view') === 'admin';
+  }
 
-  window.addEventListener('hashchange', () => {
+  // Keep the current session during navigation. Native links still work in new tabs.
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[href]');
+    if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey ||
+        event.altKey || event.shiftKey || link.target || link.hasAttribute('download') || loading) return;
+    const url = new URL(link.href);
+    if (!inAppPath(url) || (auth.currentUser && !savedProfile)) return;
+    event.preventDefault();
+    message.textContent = '';
+    navigate(routeKey(url), true);
+  });
+  function followHistory() {
     if (loading) return;
     if (auth.currentUser && !savedProfile) {
       if (!profile.hidden) {
         const route = returnProject === '#propose' ? '#propose' : updating ? '#update-profile' : previousReceipt ? '#agreement' : '#complete';
-        history.replaceState(null, '', location.pathname + location.search + route);
+        navigate(route);
       }
       return;
     }
+    if (isAdmin && location.pathname.startsWith(directoryPath) && !location.hash) adminView = wantsAdmin();
     message.textContent = '';
-    render();
-    get('heading').focus();
-  });
+    navigate(routeKey());
+  }
+  window.addEventListener('popstate', followHistory);
+  window.addEventListener('hashchange', followHistory);
   get('retry').onclick = () => location.reload();
   signIn.onclick = async () => {
     signIn.disabled = true;
@@ -333,7 +361,7 @@ async function initialize() {
     if (!user) {
       message.textContent = '';
       returnProject = '';
-      navigate(initial && (projectRoute() || ['#signup', '#projects', '#propose'].includes(location.hash)) ? location.hash : '');
+      navigate(initial && (projectRoute() || ['#signup', '#projects', '#propose'].includes(routeKey())) ? routeKey() : '');
       return;
     }
     if (!user.emailVerified || !user.email) {
@@ -365,9 +393,9 @@ async function initialize() {
       get('email').value = user.email;
       loading = false;
       message.textContent = '';
-      const resume = history.state?.uid===user.uid && /^#project\/[a-z0-9][a-z0-9-]{0,79}\/invite\/[A-Za-z0-9_-]{32}$/.test(history.state?.invite)
-        ? history.state.invite : '';
-      returnProject = projectRoute() || location.hash === '#propose' ? location.hash : resume;
+      const previous = history.state?.project || history.state?.invite;
+      const resume = history.state?.uid === user.uid && projectId(previous) ? previous : '';
+      returnProject = projectRoute() || location.hash === '#propose' ? routeKey() : resume;
       const setup = updating ? '#update-profile' : previousReceipt ? '#agreement' : '#complete';
       navigate(savedProfile ? (location.hash === '#edit' ? '#edit' : returnProject) :
         returnProject === '#propose' ? '#propose' : setup);

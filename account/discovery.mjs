@@ -1,8 +1,9 @@
+import { projectPath } from './project-routes.mjs?v=1';
 import { releaseAlerts } from './release-alerts.mjs?v=1';
-import { inviteCode, invitation, welcome } from './invites.mjs?v=2';
-import { showLeaderboard } from './leaderboard.mjs?v=2';
+import { inviteCode, invitation, welcome } from './invites.mjs?v=3';
+import { showLeaderboard } from './leaderboard.mjs?v=3';
 import { showContributions } from './contributions.mjs?v=1';
-import { reviewPath, screening } from './review-link.mjs?v=2';
+import { reviewPath, screening } from './review-link.mjs?v=3';
 import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=17';
 import { plainCopy } from './markdown.mjs?v=12';
 
@@ -34,7 +35,7 @@ function intake(p) {
     eligible(p) ? 'Applications open' : 'Invitation only';
 }
 function row(p) {
-  const item = p.unavailable ? el('div', '', 'project-link') : link('', '#project/' + p.id, 'project-link');
+  const item = p.unavailable ? el('div', '', 'project-link') : link('', projectPath(p.id), 'project-link');
   const badges = [p.reviewer && 'Reviewer', outcomes[p.outcome], p.invited && !p.outcome && 'Invited'].filter(Boolean);
   const top = el('div', '', 'card-top');
   const labels = badges.length ? badges : [intake(p)];
@@ -227,7 +228,7 @@ function browse(host, mine, signedIn, searchState, api, current) {
   tools.append(label, filter.parentElement, sort.parentElement);
   if (signedIn) host.append(head);
   host.append(tools, results, note, retry, more);
-  if (!signedIn) host.append(link('Sign in to see more projects', '#signin'));
+  if (!signedIn) host.append(link('Sign in to see more projects', '/account/#signin'));
   paint();
 }
 
@@ -241,7 +242,7 @@ function receipt(box, project, submittedAt, watch) {
   const status = el('div', '', 'receipt-status');
   status.append(el('span', 'Pending review', 'chip accent'), stamp);
   const description = el('p', 'You’ve applied to ' + project.name + '. Our team will review your application. No further action is needed.');
-  const home = link('View my projects', '/account/#home', 'primary');
+  const home = link('View my projects', '/projects/', 'primary');
   box.replaceChildren(heading, description, status, home);
   box.setAttribute('role', 'region');
   box.setAttribute('aria-label', 'Application submitted');

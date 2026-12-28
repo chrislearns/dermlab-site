@@ -95,7 +95,7 @@ The project page puts the receipt above the description. While the receipt is op
 
 ## Visibility and discovery
 
-The homepage introduces current research at #projects. Its directory link opens /account/#projects. Each active project has a stable page at /account/#project/{id}. The account home shows personal activity and accessible projects. Draft and archived records are excluded from discovery. The application method is independent of visibility.
+The homepage introduces current research at #projects. Its directory link opens /projects/. That same page shows personal activity and accessible projects for signed-in members. Draft and archived records are excluded from discovery. The application method is independent of visibility.
 
 | Editor label | Stored privacy | Audience for active projects |
 | --- | --- | --- |
@@ -165,4 +165,8 @@ The runtime needs object access restricted to `originals/v1/` in the separate pr
 
 ## Permanent project links
 
-Share https://dermlab.ai/derm1m-review for the unlisted project. Keep this slug when changing the internal account route. Update the destination or slug mapping in `.github/project-links.mjs`, run `node .github/project-links.mjs`, and commit the generated directories. The release check compares the generated files and copies them into the hosting build. Only the configured destination is used. Opening a link never grants membership or changes the project directory.
+Share https://dermlab.ai/derm1m-review for the unlisted project. It opens https://dermlab.ai/projects/derm1m-review/. The review link lives under that project at review/?task=relevance. Sign-in, agreement and profile settings remain under /account/. Old account bookmarks still resolve, including personal invitations. Invitations keep their code in the fragment so a link preview cannot create an open by fetching the page. An invitation never grants membership.
+
+Only register projects with approved public preview details in account/project-routes.mjs. A new project works immediately through /projects/?project={id} without publishing private metadata. The directory, registered project pages and review page are generated from the shared account and review templates so direct links and reloads work on static hosting. Run node .github/project-links.mjs whenever the templates or registry change. Commit the generated pages. Run node .github/project-links.mjs --check to verify them and assemble the deployment. Keep old aliases when changing destinations.
+
+The project card uses the public website artwork and typography. Render it locally with node .github/project-card.mjs after installing Playwright and Chromium. Keep participant information, invite codes and dataset photos out of metadata and share artwork.
