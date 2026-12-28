@@ -1257,7 +1257,7 @@ test('leaderboard backfills identical timestamps once, limits disclosure and rep
   add('unsure','a',{outcome:'unsure'});
   batch.update(f.profile('a'),{firstName:'Anna Marie',lastName:'Smith'});
   batch.set(f.profile('a').collection('media').doc('avatar'),{thumbnail:Buffer.from('sample'),version:'hidden'});
-  for(let i=0;i<12;i++){
+  for(let i=0;i<29;i++){
     const name='r'+i;
     batch.set(f.application(name),{status:'accepted',qualification:{type:'resident'},decidedAt:stamp});
     batch.set(f.profile(name),{firstName:'New'+i,lastName:'Reviewer'});
@@ -1267,10 +1267,10 @@ test('leaderboard backfills identical timestamps once, limits disclosure and rep
   const open=()=>f.call('a','leaderboard').then(r=>r.leaderboard.leaders);
   const list=await open();
   assert.deepEqual(await open(),list);
-  assert.equal(list.length,10);
+  assert.equal(list.length,25);
   assert.deepEqual(list[0],{firstName:'Anna',lastName:'S.',thumbnail:Buffer.from('sample').toString('base64'),
     score:369,rank:1,you:true});
-  assert.deepEqual(list.slice(1).map(r=>r.rank),Array(9).fill(2));
+  assert.deepEqual(list.slice(1).map(r=>r.rank),Array(24).fill(2));
   assert.doesNotMatch(JSON.stringify(list),/Smith|Marie|@|hidden|phone|institution|uid|answer|email/);
   const state=()=>db.runTransaction(tx=>memberContests(tx,root,f.uid('a'),Date.now(),f.schedule));
   const [p]=await state();
@@ -1282,7 +1282,7 @@ test('leaderboard backfills identical timestamps once, limits disclosure and rep
   await f.admin('setLeaderboardExclusion',request);
   assert.equal((await state())[0].excluded,true);
   const removed=await open();
-  assert.equal(removed.length,10);
+  assert.equal(removed.length,25);
   assert.equal(removed[0].score,1);
   assert.equal(removed.some(r=>r.you),false);
   await rejects(f.admin('setLeaderboardExclusion',request),409);
@@ -1513,6 +1513,7 @@ test('admin contributions start with the latest vote across pages, filters and e
 
 test('attending assignments and prefetch drain tier 3, then 2, then 1 before ending',async()=>{
  const f=await fixture([0,0],6);
+ f.store.caption=()=> 'Higher tier only';
  await overlap(f,['resident/1','attending/1','attending/2']);
  const directory=f.ref.collection('batches').doc('00').collection('queue').doc('0');
  const initial=(await directory.get()).data();
@@ -1534,6 +1535,7 @@ test('attending assignments and prefetch drain tier 3, then 2, then 1 before end
  for(const tier of [3,3,2,2,1,1]){
    const next=await f.lease('attending');
    assert.equal((await participantData(f,'attending')).review.current.tier,tier);
+   assert.equal(next.caption,tier>=2?'Higher tier only':undefined);
    await f.vote('attending','yes',next);
  }
  assert.equal((await f.lease('attending')).token,undefined);
@@ -1612,4 +1614,101 @@ test('a tutorial can clarify choices without modifying the released policy or le
   assert.deepEqual((await f.ref.collection('versions').doc('1').get()).data().onboarding,original);
   await f.ref.update({tutorialUrl:url.replace(hash('first'),hash('next'))});
   assert.deepEqual((await f.call('a','info')).onboarding,original);
+});
+
+test('only active higher-tier assignments carry source captions, including restores and corrections', async () => {
+  const f=await fixture();
+  await overlap(f,['resident/1','attending/1','attending/2']);
+  const calls=[];
+  f.store.caption=async (_,batch,id)=>{
+    calls.push({batch,id});
+    return 'Source caption for testing';
+  };
+  const first=await f.lease('a');
+  assert(!Object.hasOwn(first,'caption'));
+  const forged=await f.submit('a','next',{tier:3,caption:true,photo:hash('guessed')});
+  assert(!Object.hasOwn(forged,'caption'));
+  await f.vote('a','unsure',first);
+  await f.vote('b','unsure');
+  assert.equal(calls.length,0);
+  const r=await f.lease('resident');
+  assert.equal(r.caption,'Source caption for testing');
+  assert.equal((await f.submit('resident','next')).caption,r.caption);
+  assert(!JSON.stringify(await f.submit('resident','prefetch',r)).includes('caption'));
+  const result=await f.vote('resident','unsure',r);
+  const op=randomUUID();
+  const restored=await f.undo('resident',result.vote,op);
+  assert.equal(restored.caption,r.caption);
+  assert.deepEqual(await f.undo('resident',result.vote,op),restored);
+  await f.submit('resident','image',{token:restored.token});
+  await f.vote('resident','unsure',restored);
+  const high=await f.lease('attending');
+  assert.equal(high.caption,r.caption);
+  await f.vote('attending','unsure',high);
+  const end=await f.lease('admin');
+  assert.equal(end.caption,r.caption);
+  assert.ok(calls.every(item=>item.batch==='00'&&item.id===hash('00-0')));
+  for(const collection of ['requests','votes']) {
+    const log=await f.ref.collection(collection).get();
+    assert(!JSON.stringify(log.docs.map(d=>d.data())).includes(r.caption));
+  }
+});
+
+test('a revoked assignment cannot return a caption after a cold read', async()=>{
+  const f=await fixture();
+  await f.release();
+  await f.vote('a','unsure');
+  await f.vote('b','unsure');
+  f.store.caption=async()=>{
+    await f.application('resident').update({status:'revoked'});
+    return 'Confidential caption';
+  };
+  await rejects(f.lease('resident'));
+});
+
+test('standings show the first 25 and at most two eligible people either side of the viewer across pages', async () => {
+  const f=await fixture();
+  const board=f.ref.collection('leaderboards').doc(f.schedule[0].id);
+  const participant=name=>board.collection('participants').doc(f.uid(name));
+  const setup=db.batch();
+  for(let n=1;n<=54;n++){
+    const name='p'+n;
+    setup.set(f.application(name),{status:'accepted',decidedAt:new Date(),qualification:{type:'resident'}});
+    setup.set(f.profile(name),{firstName:'Name'+n,lastName:'Hidden'});
+    setup.set(participant(name),{score:1000-n*10});
+  }
+  setup.set(participant('a'),{score:585});
+  setup.set(participant('b'),{score:999,excluded:true});
+  setup.set(participant('c'),{score:998});
+  setup.update(f.application('c'),{revokedAt:new Date()});
+  await setup.commit();
+  const read=async(name='a')=>(await f.call(name,'leaderboard')).leaderboard;
+  const data=await read();
+  assert.equal(data.leaders.length,25);
+  assert.deepEqual(data.leaders.map(p=>p.rank),Array.from({length:25},(_,i)=>i+1));
+  assert.deepEqual(data.nearby.map(p=>p.rank),[40,41,42,43,44]);
+  assert.deepEqual(data.nearby.map(p=>p.you),[false,false,true,false,false]);
+  assert.doesNotMatch(JSON.stringify(data.nearby),/Hidden|member|Name36|pending|email/);
+  assert.equal((await read('b')).nearby,undefined);
+  assert.equal((await read('d')).nearby,undefined);
+  await participant('a').update({score:745});
+  const edge=await read();
+  assert.deepEqual(edge.nearby.map(p=>p.rank),[26,27,28]);
+  assert.equal(edge.nearby[0].you,true);
+  await participant('a').update({score:755});
+  const inside=await read();
+  assert.equal(inside.leaders[24].you,true);
+  assert.equal(inside.nearby,undefined);
+  await participant('a').update({score:1});
+  assert.deepEqual((await read()).nearby.map(p=>p.rank),[53,54,55]);
+  await participant('p53').update({score:480});
+  assert.deepEqual((await read()).nearby.map(p=>p.rank),[52,54,55]);
+  await participant('a').update({excluded:true});
+  assert.equal((await read()).nearby,undefined);
+  await f.ref.parent.parent.update({privacy:'unlisted'});
+  const guest=leaderboardPreview(db,{project:f.project,schedule:f.schedule});
+  const visible=(await guest({project:f.project,task:'relevance'})).leaderboard;
+  assert.equal(visible.leaders.length,25);
+  assert.equal(visible.nearby,undefined);
+  assert.doesNotMatch(JSON.stringify(visible),/firstName|lastName|Name1|pending|member|you/);
 });

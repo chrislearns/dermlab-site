@@ -360,3 +360,13 @@ input:focus,select:focus{outline:2px solid var(--accent)}
   .choice:is(#yes,#no){display:grid;grid-template-columns:max-content max-content;justify-content:center;align-content:center;gap:7px 9px;padding:10px 6px}
   .choice:is(#yes,#no) .shortcut-keys{grid-column:1/-1;justify-self:center;margin:0}
 }
+
+#photoCaption{margin:0 0 15px;border-left:2px solid #ff9770;padding-left:12px;min-width:0}
+#photoCaption strong{font:600 11px/1.4 DM,Arial,sans-serif;color:#ffb498;letter-spacing:.1em;text-transform:uppercase}
+#captionText{font:400 15px/1.4 DM,Arial,sans-serif;letter-spacing:0;color:#e7e3de;max-height:7em;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;overscroll-behavior:contain;margin:4px 0 0;padding-right:6px;user-select:text;scrollbar-color:#9e796b transparent}
+@container app (max-width:760px){
+  #photoCaption{margin:0 0 12px;padding-left:10px}
+  #captionText{font-size:14px;line-height:1.35;max-height:4.05em}
+  #workspace:has(#photoCaption:not([hidden])) .stage{height:clamp(150px,min(94cqw,calc(100svh - 572px)),490px)}
+  #workspace:has(#photoCaption:not([hidden])):has(#earlierComments:not([hidden])) .stage{height:clamp(145px,min(94cqw,calc(100svh - 614px)),490px)}
+}

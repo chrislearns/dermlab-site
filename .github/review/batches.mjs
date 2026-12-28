@@ -4,9 +4,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { FieldValue } from 'firebase-admin/firestore';
 import { defaults, task, initial, revision, hash, screeningQuestion } from './policy.mjs';
 import { counts, inventory, preview } from './images.mjs';
+import { caption } from './captions.mjs';
 
 export const catalog = { 'derm1m-review': [{ ...task, displayQuestion: screeningQuestion }] };
-export const archive = { counts, inventory, preview };
+export const archive = { counts, inventory, preview, caption };
 export class ReviewError extends Error {
   constructor(status, message) {
     super(message);

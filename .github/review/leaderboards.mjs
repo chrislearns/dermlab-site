@@ -282,12 +282,19 @@ async function advance(ctx, admin) {
   });
 }
 
-async function topRows(ctx, tx, board) {
-  const rows = [];
+const topCount = 25;
+const radius = 2;
+
+// Page through eligible scores in Firestore's stable score/document order.
+// Keep only the leaders and the viewer's neighbors. Ties are ranked before
+// trimming, including ties that began on a previous page or inside a gap.
+async function topRows(ctx, tx, board, viewer) {
+  const rows = [], nearby = [];
+  const pageSize = 40;
   const candidates = board.collection('participants').where('score', '>', 0).orderBy('score', 'desc');
-  let last;
+  let last, previousScore, rank, position = 0, ownPosition = 0;
   do {
-    const page = await tx.get((last ? candidates.startAfter(last) : candidates).limit(15));
+    const page = await tx.get((last ? candidates.startAfter(last) : candidates).limit(pageSize));
     const ranked = page.docs.filter((doc) => !doc.data().excluded);
     if (ranked.length) {
       const memberships = await tx.getAll(
@@ -295,13 +302,26 @@ async function topRows(ctx, tx, board) {
         { fieldMask: ['status', 'revokedAt', 'decidedAt'] },
       );
       for (const [i, doc] of ranked.entries()) {
-        if (accepted(memberships[i].data())) rows.push(doc);
-        if (rows.length === 10) break;
+        if (!accepted(memberships[i].data())) continue;
+        position++;
+        const score = doc.get('score');
+        if (score !== previousScore) rank = position;
+        previousScore = score;
+        if (doc.id === viewer) ownPosition = position;
+        if (position <= topCount) {
+          rows.push({ doc, rank });
+          if (position === topCount && (!viewer || ownPosition)) return rows;
+        } else {
+          nearby.push({ doc, rank });
+          if (!ownPosition && nearby.length > radius) nearby.shift();
+          if (ownPosition && position === ownPosition + radius) break;
+        }
       }
     }
-    last = page.size === 15 && page.docs.at(-1);
-  } while (last && rows.length < 10);
-  return rows;
+    if (ownPosition > topCount && position >= ownPosition + radius) break;
+    last = page.size === pageSize && page.docs.at(-1);
+  } while (last);
+  return ownPosition > topCount ? rows.concat(nearby) : rows;
 }
 
 async function standings(ctx, board, p, admin) {
@@ -317,26 +337,27 @@ async function standings(ctx, board, p, admin) {
       // Always store eligible photos as units. Apply the selected period's rate only at read time.
       // An edit therefore affects the entire period without rewriting votes, ranks or undo events.
       const { pointsPerPhoto } = p;
-      const rows = await topRows(ctx, tx, board);
+      const [own, waiting] = await tx.getAll(entry(board, ctx.user.uid), ...(!admin ? [pending(ctx, ctx.user.uid)] : []));
+      const ranked = own.get('score') > 0 && !own.get('excluded');
+      const rows = await topRows(ctx, tx, board, ranked ? ctx.user.uid : undefined);
       const leaders = [];
       if (rows.length) {
-        const profiles = rows.map((doc) => ctx.db.collection('profiles').doc(doc.id));
+        const profiles = rows.map(({doc}) => ctx.db.collection('profiles').doc(doc.id));
         const [people, photos] = await Promise.all([
           tx.getAll(...profiles, { fieldMask: ['firstName', 'lastName'] }),
           tx.getAll(...profiles.map((doc) => doc.collection('media').doc('avatar')), {
             fieldMask: ['thumbnail'],
           }),
         ]);
-        for (const [i, row] of rows.entries()) {
+        for (const [i, {doc:row, rank}] of rows.entries()) {
           const person = people[i].data();
           const first = person?.firstName?.trim().split(/\s+/)[0] || 'Reviewer';
           const initial = Array.from(person?.lastName?.trim() || '')[0];
           const photo = photos[i].get('thumbnail');
           const score = row.get('score') * pointsPerPhoto;
-          const previous = leaders.at(-1);
           leaders.push({
             ...(admin ? { member: row.id } : {}),
-            rank: previous?.score === score ? previous.rank : i + 1,
+            rank,
             firstName: first.includes('@') ? 'Reviewer' : first,
             lastName: initial ? initial.toUpperCase() + '.' : '',
             thumbnail: Buffer.isBuffer(photo) ? photo.toString('base64') : null,
@@ -348,7 +369,6 @@ async function standings(ctx, board, p, admin) {
       const { prize, winners, trophyRanks, appearanceRevision } = config(p, (await tx.get(board)).data());
       let personal;
       if (!admin) {
-        const [own, waiting] = await tx.getAll(entry(board, ctx.user.uid), pending(ctx, ctx.user.uid));
         personal = {
           score: (own.get('score') || 0) * pointsPerPhoto,
           pending: (waiting.get('score') || 0) * pointsPerPhoto,
@@ -361,7 +381,8 @@ async function standings(ctx, board, p, admin) {
         winners,
         prize,
         trophyRanks,
-        leaders,
+        leaders: leaders.slice(0, topCount),
+        ...(leaders.length > topCount ? { nearby:leaders.slice(topCount) } : {}),
         endsAt: p.until,
         ...(!admin ? { personal } : {}),
         ...(admin ? { id: p.id, appearanceRevision, ended: ctx.clock() >= p.until } : {}),
@@ -467,7 +488,7 @@ export function leaderboardPreview(
         const rows = await topRows(ctx, tx, board);
         // Do not fetch a name, profile, avatar version or profile photo URL.
         const images = rows.length
-          ? await tx.getAll(...rows.map((row) => db.doc('profiles/' + row.id + '/media/avatar')), {
+          ? await tx.getAll(...rows.map(({doc:row}) => db.doc('profiles/' + row.id + '/media/avatar')), {
               fieldMask: ['thumbnail'],
             })
           : [];
@@ -477,7 +498,7 @@ export function leaderboardPreview(
           prize,
           winners,
           trophyRanks,
-          rows: rows.map((row, i) => ({
+          rows: rows.map(({doc:row}, i) => ({
             score: row.get('score') * p.pointsPerPhoto,
             bytes: images[i].get('thumbnail'),
           })),
