@@ -184,3 +184,9 @@ The release workflow builds the separate `mail` container on every pull request.
 - After verification, activate with the server-only document `approvalMail/settings`, setting `enabled` to true and `since` to the server activation timestamp. Old decisions are excluded. Setting `enabled` to false suppresses new and waiting notices. Pause the queue and trigger first if waiting notices must be retained.
 
 Private receipts use a digest of project, account, attempt and decision. A submitted receipt means the provider accepted the request. Use its provider ID in the sender dashboard to check delivery or bounce. Check the dashboard before any manual intervention on a `check-receipt` outcome. After an ambiguous network failure the worker stops automatic retries before the provider's 24-hour deduplication window ends. Throttled messages wait for capacity within the configured task retention period.
+
+## Contributions order
+
+The admin contribution report orders all matching votes by their original server timestamp descending, breaking ties by document ID descending. The cursor is a vote ID scoped to the current task. Date filters use the selected local days, including the start and excluding midnight after the end date.
+
+The Firestore collection-scope indexes for `votes` pair each of `active`, `uid`, `batch`, `outcome`, `sameTier` and `higherTier` ascending with `at` descending. Firestore can merge those six indexes for combined filters. Keep the implicit document ID in the default descending direction.

@@ -1447,3 +1447,42 @@ test('near-release reminders count distinct photos, clear on undo and pause, and
   await f.release('01');
   assert.deepEqual((await progress()).alerts,[]);
 });
+
+test('admin contributions start with the latest vote across pages, filters and equal timestamps', async () => {
+  const f = await fixture();
+  await f.release();
+  const votes = f.ref.collection('votes');
+  const start = 1700000000000;
+  const rows = Array.from({ length: 114 }, (_, n) => ({
+    id: hash('review-' + n),
+    at: new Date(start + Math.floor(n / 4) * 1000),
+    uid: f.uid(n % 3 ? 'a' : 'b'),
+    batch: n % 2 ? '00' : '01',
+    outcome: 'agreed',
+    final: 'yes',
+    active: true,
+  }));
+  const write = db.batch();
+  for (const row of rows) write.create(votes.doc(row.id), row);
+  await write.commit();
+  rows.sort((a, b) => b.at - a.at || (b.id > a.id ? 1 : -1));
+  const first = await f.admin('report');
+  assert.equal(first.rows.length, 50);
+  assert.equal(first.cursor, rows[49].id);
+  const newer = { ...rows[0], id: hash('new approval'), at: new Date(start + 50000) };
+  await votes.doc(newer.id).create(newer);
+  const second = await f.admin('report', { cursor: first.cursor });
+  const last = await f.admin('report', { cursor: second.cursor });
+  assert.equal(last.cursor, null);
+  assert.deepEqual([...first.rows, ...second.rows, ...last.rows].map(r => r.id), rows.map(r => r.id));
+  assert.equal((await f.admin('report')).rows[0].id, newer.id);
+  const from = start + 1000, to = start + 7000;
+  const query = { uid: f.uid('a'), batch: '00', outcome: 'agreed', from, to };
+  const filtered = await f.admin('report', query);
+  assert.deepEqual(filtered.rows.map(r => r.id), rows.filter(r =>
+    r.uid === query.uid && r.batch === '00' && r.at >= from && r.at < to).map(r => r.id));
+  assert.equal(filtered.cursor, null);
+  await rejects(f.admin('report', { cursor: hash('missing') }), 400);
+  await rejects(f.admin('report', { from: 'invalid' }), 400);
+  await rejects(f.call('a', 'report', { cursor: first.cursor }));
+});
