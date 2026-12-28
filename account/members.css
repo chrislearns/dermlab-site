@@ -50,3 +50,36 @@
 #update-fields button{border:1px solid #ff956653;color:#ffc1a3;font-size:14px;border-radius:20px;padding:7px 12px}
 #update-fields button:hover{background:#ff95661c}
 @media(max-width:520px){#site-members{font-size:14px;padding:7px 13px;gap:7px}#site-members svg{display:none}}
+
+.member-flow{margin:0 0 18px;padding:17px 0;border-block:1px solid var(--rule);font-variant-numeric:tabular-nums}
+.flow-all{--tone:#f6efe6}
+.flow-done{--tone:#91bfff}
+.flow-started{--tone:#97eac3}
+.flow-pending{--tone:#ffc081}
+.flow-waiting{--tone:#b1a9ba}
+.flow-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center}
+.flow-steps button{color:#dcd7d0;display:flex;flex-direction:column;align-items:center;gap:3px;padding:4px 0;font-size:14px;line-height:1.25;letter-spacing:0;border-radius:8px}
+.flow-steps button:first-child{align-items:flex-start;justify-self:start}
+.flow-steps button:last-child{align-items:flex-end;justify-self:end}
+.flow-steps button b{font-size:26px;letter-spacing:-.03em;color:var(--tone);font-weight:540}
+.flow-steps button:hover:not(:disabled),.flow-filtered .flow-steps button[aria-pressed=true]{color:var(--tone);text-decoration:underline;text-underline-offset:3px}
+.flow-steps button:disabled{opacity:.7}
+.member-flow svg{stroke:none;width:100%;height:102px;display:block;overflow:visible}
+.member-flow svg rect{fill:var(--tone);cursor:pointer}
+.member-flow svg path{fill:var(--tone);fill-opacity:.35;stroke:#191818;stroke-width:1;cursor:pointer;transition:fill-opacity .18s}
+.member-flow svg path:is(:hover,:focus-visible,[aria-pressed=true]){fill-opacity:.72;outline:none;stroke:var(--tone);stroke-width:1.5}
+.flow-lower button{display:inline-flex;flex-direction:row;min-height:36px;gap:6px;font-size:14px}
+.flow-lower button b{font-size:16px}
+.flow-lower button:first-of-type,.flow-lower button:last-child{align-items:center}
+.flow-lower .flow-reset{display:none;justify-self:start;color:#ffb497}
+.flow-hint{font-size:13px;color:var(--muted)}
+.flow-filtered .flow-reset{display:inline-flex}
+.flow-filtered .flow-hint{display:none}
+.flow-selected:not(:empty){margin-top:9px;text-align:center;font-size:14px;color:#ffe1cf}
+@media(max-width:480px){
+  .flow-steps button{font-size:13px}
+  .flow-steps button b{font-size:23px}
+  .flow-lower button,.flow-hint{font-size:12px;gap:4px}
+  .flow-lower button b{font-size:14px}
+  .member-flow svg{height:84px}
+}

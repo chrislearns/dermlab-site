@@ -1,3 +1,4 @@
+import { memberFlow } from './member-flow.mjs?v=1';
 import { locationLabel, states, countries } from './location.mjs?v=1';
 import { types } from './qualification.mjs?v=18';
 import { displayPhone } from './phone.mjs?v=1';
@@ -187,7 +188,10 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
     const tools = el('div','','member-bar member-footer');
     tools.append(refresh, more);
     const directory = el('section');
-    directory.append(title,search);
+    const flow = el('section', '', 'member-flow');
+    flow.setAttribute('aria-label', 'Onboarding and reviews');
+    flow.hidden = true;
+    directory.append(title,flow,search);
     if(site) {
       const label=el('label','Sort by','member-order');
       label.append(sort);
@@ -204,6 +208,16 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
     dialog.showModal();
     let cursor, loading=false, failed=false, focusRow, scrollTop=0, searched=0;
     const entries = new Map();
+    let tracked = false;
+    let matchesStage = () => true;
+    function drawFlow() {
+      if (!tracked || cursor || failed) return;
+      matchesStage = () => true;
+      memberFlow(flow, [...entries.values()], test => {
+        matchesStage = test;
+        paint();
+      });
+    }
     function returnToList() {
       leaveProfile();
       profile.replaceChildren();
@@ -235,6 +249,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
         if (!current()) return;
         leaveProfile();
         entries.delete(id);
+        drawFlow();
         profile.replaceChildren(el('p','This member is no longer available.','member-state'));
       }
       if (!site) stop = api.watchApplication(project.id, id, data => {
@@ -263,7 +278,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
     }
     function paint() {
       const query = normalized(search.value.trim());
-      const rows = [...entries.values()].filter(item => item.match.includes(query))
+      const rows = [...entries.values()].filter(item => matchesStage(item) && item.match.includes(query))
         .sort((a,b) => {
           const byName=collator.compare(a.name,b.name);
           if (!site) return byName;
@@ -273,7 +288,8 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
           return byName;
         });
       list.replaceChildren(...rows.map(item=>item.row));
-      count.textContent = entries.size + (cursor ? '+' : '');
+      count.textContent = tracked && rows.length !== entries.size ? rows.length + ' of ' + entries.size :
+        entries.size + (cursor ? '+' : '');
       state.textContent = failed ? 'Could not load members. Try again.' : loading ? 'Loading members…' :
         rows.length ? '' : query ? (cursor ? 'No matches yet. Load more to keep searching.' : 'No matching members.') :
           site ? 'No members yet.' : 'No approved members yet.';
@@ -294,6 +310,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
       try {
         const result = await read({after:cursor}, signal);
         if (!active()) return;
+        tracked = !site && result.tracking === true;
         for (const person of result.members) {
           const name = fullName(person);
           const subtitle = [role(person.role,person.other),person.institution].filter(Boolean).join(' · ');
@@ -304,8 +321,11 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
           const location=site?locationLabel(person):'';
           const regionName=site?region(person):'';
           if(site) copy.append(el('small',location || 'Location not provided'), el('small',when(person),'member-seen'));
+          const { onboarded, reviewed } = person;
+          if (tracked) copy.append(el('small', (onboarded ? 'Onboarded' : 'Needs onboarding') +
+            (reviewed ? ' · Started reviewing' : ' · No reviews'), 'member-seen'));
           row.append(portrait(person),copy);
-          entries.set(person.id, {row, name, surname:person.lastName||'', region:regionName,
+          entries.set(person.id, {row, name, onboarded, reviewed, surname:person.lastName||'', region:regionName,
             active:person.lastActive||0,match:normalized([name,subtitle,location,regionName].join(' '))});
         }
         cursor = result.next || undefined;
@@ -316,9 +336,12 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
       } finally {
         loading = false;
         if (active()) {
-          // Keep the directory globally sorted, including matches after page one.
-          if(site && cursor && !failed) void load();
-          else paint();
+          // Never present a partial roster as a complete flow.
+          if ((site || tracked) && cursor && !failed) void load();
+          else {
+            drawFlow();
+            paint();
+          }
         }
       }
     }

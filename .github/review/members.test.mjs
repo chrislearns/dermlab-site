@@ -151,3 +151,57 @@ test('site membership needs an explicit current grant for both the list and each
  await grant.delete();
  await denied(list(user,{}));
 });
+
+test('approved member progress uses compatible tutorial receipts and independent submitted reviews across pages', async () => {
+  const { user, project, root, grant, member, entry } = await fixture();
+  const read = projectMembers(db, { [project]: [{id:'relevance'}] });
+  const list = (fields={}) => read(user, {project, ...fields});
+  const ref = root.collection('tasks').doc('relevance');
+  const media = 'a'.repeat(64);
+  const previous = 'b'.repeat(64);
+  const tutorialUrl = 'gs://dermlab-223b5-derm1m-archive/tutorials/' + project + '/relevance/' + media + '.mp4';
+  const receipt = id => ref.collection('acknowledgements').doc(id);
+  const count = id => ref.collection('totals').doc(id);
+  const completed = hash => ({ requirements:{watchTutorial:{
+    mediaHash:hash, revision:1, watchedMs:10000, durationMs:10000, completedAt:new Date(),
+  }}});
+  await ref.set({tutorialUrl, tutorialCompatibility:{tutorialUrl,completedMedia:[previous]}});
+  await receipt(member).set({version:1, revision:1});
+  await ref.collection('tutorialProgress').doc(member).collection('versions').doc(media).set({watchedMs:5000});
+  const status = async () => {
+    const {tracking,members} = await list();
+    assert.equal(tracking,true);
+    assert.doesNotMatch(JSON.stringify(members), /mediaHash|watchedMs|completedAt|requirements|count|private-id/);
+    return [members[0].onboarded,members[0].reviewed];
+  };
+  assert.deepEqual(await status(), [false,false]);
+  await count(member).set({count:2});
+  assert.deepEqual(await status(), [false,true]);
+  await receipt(member).set(completed(previous));
+  assert.deepEqual(await status(), [true,true]);
+  await ref.update({tutorialCompatibility:null});
+  assert.deepEqual(await status(), [false,true]);
+  await receipt(member).set(completed(media));
+  await count(member).set({count:0});
+  assert.deepEqual(await status(), [true,false]);
+  await receipt(member).update({'requirements.watchTutorial.watchedMs':400});
+  assert.deepEqual(await status(), [false,false]);
+  const batch = db.batch();
+  for (let i=0; i<42; i++) {
+    const id='person-'+String(i).padStart(2,'0');
+    batch.set(root.collection('applications').doc(id),{status:'accepted'});
+    batch.set(receipt(id),completed(media));
+    if (i%2) batch.set(count(id),{count:i});
+  }
+  batch.set(entry,{status:'accepted',revokedAt:new Date()});
+  await batch.commit();
+  const first = await list();
+  const second = await list({after:first.next});
+  const people = [...first.members,...second.members];
+  assert.equal(people.length,42);
+  assert.equal(people.filter(person=>person.onboarded).length,42);
+  assert.equal(people.filter(person=>person.reviewed).length,21);
+  assert(!people.some(person=>person.id===member));
+  await grant.delete();
+  await assert.rejects(list({after:first.next}), error=>error.status===403);
+});
