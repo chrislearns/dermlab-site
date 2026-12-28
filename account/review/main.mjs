@@ -1,5 +1,5 @@
 import { track } from '../activity.mjs?v=1';
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
+import { dermLabApp } from '../firebase-app.mjs?v=1';
 import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { profileIssues } from '../qualification.mjs?v=18';
 import { hasCurrentAgreement } from '../agreement.mjs?v=12';
@@ -51,9 +51,7 @@ function start() {
     for (const link of document.querySelectorAll('a[href="/projects/derm1m-review/"]'))
       link.href = '/projects/derm1m-review/?view=admin';
   }
-  const config = window.firebase?.app().options;
-  if (window.self !== window.top || config?.projectId !== 'dermlab-223b5') throw Error();
-  const app = initializeApp(config);
+  const app = dermLabApp();
   const auth = getAuth(app);
   const db = getFirestore(app);
   onAuthStateChanged(auth, async (user) => {

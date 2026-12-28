@@ -6,6 +6,7 @@ export function initializeApp(config) {
   if (config.projectId !== 'dermlab-223b5' || !config.authDomain || !config.apiKey || !config.appId) {
     throw new Error('Missing or incorrect Firebase app configuration');
   }
+  state.authDomain = config.authDomain;
   return {};
 }
 export const getAuth = () => auth;
