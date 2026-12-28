@@ -103,7 +103,56 @@ a.project-link:hover,a.project-link:focus-visible{border-color:#ff946c99;backgro
 #home .project-actions .primary{height:48px}
 #home .project-actions .text{font-size:15px;color:#ffb394}
 .batch-progress:not(:empty){margin-top:18px;padding-top:20px;border-top:1px solid var(--rule);font-variant-numeric:tabular-nums}
-.batch-progress progress{width:100%;display:block;accent-color:#a7e7c8;height:11px;margin:13px 0}
+.batch-progress section + section{margin-top:18px;padding-top:18px;border-top:1px solid var(--rule)}
+.progress-head .batch-count{font-size:14px;color:var(--muted);font-weight:400;white-space:nowrap}
+.batch-progress{container-type:inline-size}
+.stage-complete{--stage:#a7e7c8}
+.stage-first{--stage:#8eb6f6}
+.stage-second{--stage:#ffce77}
+.stage-third{--stage:#c2a2ff}
+.stage-admin{--stage:#ff896b}
+.stage-unreleased{--stage:#5c5857}
+.stage-bar{display:flex;height:36px;align-items:stretch}
+.stage-bar>*{min-width:0;flex-basis:0;position:relative}
+.stage-bar>*:before{content:"";position:absolute;inset:11px 0;background:var(--stage)}
+.stage-bar>:first-child:before{border-radius:10px 0 0 10px}
+.stage-bar>:last-child:before{border-radius:0 10px 10px 0}
+.stage-bar>:only-child:before{border-radius:10px}
+.stage-bar button:is(:hover,:focus-visible):before{inset-block:8px;filter:brightness(1.12)}
+.stage-bar button:focus-visible{outline-offset:1px}
+.stage-key{width:100%;margin-top:20px;border-collapse:collapse;text-align:right;font-size:14px;line-height:1.35}
+.stage-key :is(th,td){padding:6px 0 6px 9px;font-weight:400}
+.stage-key th:first-child{text-align:left;padding-left:0}
+.stage-key thead th{font-size:13px;color:var(--muted);padding-bottom:8px;border-bottom:1px solid var(--rule)}
+.stage-key tbody tr:first-child th,.stage-key tbody tr:first-child td{padding-top:10px}
+.stage-label{display:flex;align-items:center;justify-content:flex-start;gap:9px;text-align:left}
+button.stage-label{padding:7px 0;margin:-7px 0}
+button.stage-label:after{content:"";width:6px;height:6px;flex:none;border:solid var(--muted);border-width:1px 1px 0 0;transform:rotate(45deg)}
+button.stage-label:is(:hover,:focus-visible){color:var(--stage)}
+.stage-results{max-height:90svh;overflow:auto}
+.stage-results h2{font-size:clamp(26px,5vw,34px);letter-spacing:-.04em;line-height:1.1}
+.stage-results p{font-size:15px;margin:9px 0 0}
+.stage-results ul{list-style:none;padding:0;margin:25px 0 0;display:grid;gap:20px}
+.stage-results li{display:grid;gap:7px 14px;grid-template-columns:1fr auto minmax(72px,auto);align-items:baseline;font-size:16px;font-variant-numeric:tabular-nums}
+.stage-results li b{text-align:right;font-weight:550;color:var(--fill,#bbb)}
+.answer-yes{--fill:#9ce7c3}
+.answer-no{--fill:#ffa58b}
+.answer-unsure{--fill:#fed889}
+.result-track{grid-column:1/-1;border-radius:9px;background:#ffffff18;overflow:hidden;height:8px}
+.result-track span{display:block;background:var(--fill,#bbb);height:100%}
+.stage-results .result-note{font-size:14px;margin-top:23px}
+.stage-label:before{content:"";width:9px;height:9px;flex:none;border-radius:50%;background:var(--stage)}
+.stage-key tbody td:nth-child(2){color:var(--muted)}
+@container (max-width:430px){
+  .stage-key,.stage-key thead th{font-size:13px}
+  .stage-key :is(th,td){padding-left:10px}
+  .stage-label{gap:6px}
+  .stage-label:before{width:7px;height:7px}
+}
+@container (max-width:293px){
+  .stage-key,.stage-key thead th{font-size:12px}
+  .stage-key :is(th,td){padding-left:6px}
+}
 .project-info{margin-top:20px}
 .project-info summary{cursor:pointer;font-weight:520;padding:10px 0}
 .project-info[open] summary{margin-bottom:8px}
@@ -113,6 +162,9 @@ a.project-link:hover,a.project-link:focus-visible{border-color:#ff946c99;backgro
   .project-actions{gap:5px 14px}
   #home .project-actions .primary{width:100%}
   .progress-head{font-size:13px;gap:6px}
+  .progress-head:first-child{font-size:15px}
+  .progress-head strong{font-size:21px}
+  .progress-head .batch-count{font-size:13px}
 }
 
 [data-screen="project"] #views{display:flex;width:fit-content;margin-bottom:18px}

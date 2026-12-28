@@ -5,6 +5,7 @@ import {
   conflict,
   contributions,
   releaseProgress,
+  progressAlerts,
   guardInput,
   requireThat,
   timestamp,
@@ -43,18 +44,107 @@ export function lowerComments(item, tier) {
   return comments.length ? { comments } : {};
 }
 
-// Only aggregate data is loaded on the project page. This read never opens
-// the archive, allocates a review, or changes the batch.
-async function progress(ctx, focus) {
+const releasedBatches = (ctx, tx) => tx.get(ctx.ref.collection('batches')
+  .where('status', 'in', ['open', 'paused', 'complete'])
+  .select('size', 'status', 'initialStep'));
+
+async function eachBatch(docs, read) {
+  for (let i = 0; i < docs.length; i += 8) {
+    await Promise.all(docs.slice(i, i + 8).map(read));
+  }
+}
+
+// The two bars share one snapshot. Staged photos stay in the unreleased
+// portion of the inventory until the release transaction commits.
+async function projectProgress(ctx, tx, task) {
+  const releases = await releasedBatches(ctx, tx);
+  const sizes = Object.values(ctx.store.counts);
+  const all = { count: sizes.length, size: sizes.reduce((sum, size) => sum + size, 0) };
+  const released = { count: releases.size, size: 0 };
+  const queues = [0, 0, 0, 0, 0];
+  const live = { size: 0, reviewed: 0, throughFirst: 0 };
+  const unfinished = [];
+  for (const doc of releases.docs) {
+    const { size, status } = doc.data();
+    released.size += size;
+    if (status === 'complete') queues[0] += size;
+    else unfinished.push(doc);
+  }
+  await eachBatch(unfinished, async doc => {
+    const batch = doc.data();
+    const totals = await releaseProgress(tx, doc.ref, batch, true);
+    totals.queues.forEach((count, tier) => { queues[tier] += count; });
+    // Paused photos are still released but can't affect the live queue alert.
+    if (batch.status === 'paused') return;
+    live.size += batch.size;
+    live.reviewed += totals.reviewed;
+    live.throughFirst += totals.throughFirst;
+  });
+  live.alerts = released.size && !unfinished.length ? ['ready']
+    : progressAlerts(live.size, live.reviewed, live.throughFirst, 'open');
+  const canRelease = !task.staging && released.count < all.count;
+  conflict(released.size <= all.size);
+  return { released, all, queues, live, canRelease };
+}
+
+// Cache only aggregates for a completed batch at its exact Firestore version.
+// Undo atomically reopens the batch, so a correction invalidates this entry.
+const completedCounts = new WeakMap();
+async function stageCounts(ctx, tx, stage) {
+  requireThat([0, 2, 3, 4].includes(stage), 400, 'Choose a stage with results.');
+  const releases = await releasedBatches(ctx, tx);
+  const counts = { yes: 0, no: 0, unsure: 0, excluded: 0 };
+  if (!completedCounts.has(ctx.db)) completedCounts.set(ctx.db, new Map());
+  const cache = completedCounts.get(ctx.db);
+  await eachBatch(releases.docs, async doc => {
+    const complete = doc.get('status') === 'complete';
+    if (complete && stage !== 0) return;
+    const cached = complete && cache.get(doc.ref.path);
+    const items = doc.ref.collection('items');
+    const count = async query => (await tx.get(query.count())).data().count;
+    if (stage === 0) {
+      const totals = cached && doc.updateTime.isEqual(cached.time) ? cached.totals :
+        await Promise.all(['yes', 'no', 'exclude'].map(answer =>
+          count(items.where('state.final', '==', answer))));
+      if (complete) cache.set(doc.ref.path, { time: doc.updateTime, totals });
+      counts.yes += totals[0];
+      counts.no += totals[1];
+      counts.excluded += totals[2];
+      return;
+    }
+    // The previous tier supplies a target only for a sampled decision.
+    // Ties, conflicting decisions and unsure escalations have no target.
+    const queue = items.where('tier', '==', stage);
+    const [size, yes, no] = await Promise.all([
+      count(queue),
+      count(queue.where('state.target', '==', 'yes')),
+      count(queue.where('state.target', '==', 'no')),
+    ]);
+    counts.yes += yes;
+    counts.no += no;
+    counts.unsure += size - yes - no;
+  });
+  return { stage, counts };
+}
+
+async function progress(ctx, { focus, allReleased, stage }) {
   return ctx.db.runTransaction(async (tx) => {
     const { task } = await authorize(ctx, tx, true);
+    if (stage !== undefined) {
+      requireThat(allReleased === true && focus === undefined, 400, 'Choose overall progress.');
+      return stageCounts(ctx, tx, stage);
+    }
     const personal = await contributions(ctx, tx);
+    if (allReleased === true) {
+      requireThat(focus === undefined, 400, 'Select one progress view.');
+      return { personal, ...await projectProgress(ctx, tx, task) };
+    }
     if (!task.current) return { batch: null, personal };
     const ref = batchRef(ctx, focus ?? task.current);
     const batch = (await tx.get(ref)).data();
     conflict(batch && ['open', 'paused', 'complete'].includes(batch.status));
     return { batch: batch.id, status: batch.status, size: batch.size, ...await releaseProgress(tx,ref,batch), personal };
-  });
+  }, { readOnly: true });
 }
 
 const filters = {
@@ -173,7 +263,7 @@ export async function inspect(ctx, input) {
   requireThat(input.admin === true);
   switch (input.action) {
     case 'progress':
-      return progress(ctx, input.focus);
+      return progress(ctx, input);
     case 'browse':
       return browse(ctx, input);
     case 'browseImage':

@@ -3,11 +3,11 @@ import { directoryPath, inAppPath, projectId, routeKey, routePath } from './proj
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
-import { approvalBadges } from './approval-badges.mjs?v=2';
+import { approvalBadges } from './approval-badges.mjs?v=3';
 import { projects } from './projects.mjs?v=21';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=2';
-import { discovery } from './discovery.mjs?v=26';
+import { discovery } from './discovery.mjs?v=27';
 import { overview } from './overview.mjs?v=21';
 import { applicationReview } from './reviews.mjs?v=20';
 import { memberDirectory } from './members.mjs?v=4';

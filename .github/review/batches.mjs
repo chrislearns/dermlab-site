@@ -339,23 +339,31 @@ export async function manage(ctx, input) {
 
 // Count distinct photos in one consistent snapshot. Undo restores the original
 // step, so neither a reverted vote nor an extra credit inflates these totals.
-export async function releaseProgress(tx,ref,batch) {
-  const items=ref.collection('items');
-  const [untouched,first,resolved]=await Promise.all([
-    tx.get(items.where('state.step','==',batch.initialStep||'start').count()),
-    tx.get(items.where('tier','==',1).count()),
-    tx.get(items.where('tier','==',0).count()),
+export async function releaseProgress(tx, ref, batch, includeQueues = false) {
+  const items = ref.collection('items');
+  const count = async (field, value) => (await tx.get(items.where(field, '==', value).count())).data().count;
+  // Index 0 is complete, 1–3 are reviewer tiers, and 4 is admin review.
+  const tiers = includeQueues ? [0, 1, 2, 3, 4] : [0, 1];
+  const [untouched, ...queues] = await Promise.all([
+    count('state.step', batch.initialStep || 'start'),
+    ...tiers.map(tier => count('tier', tier)),
   ]);
-  const reviewed=batch.size-untouched.data().count;
-  const throughFirst=batch.size-first.data().count;
-  const threshold=Math.ceil(batch.size*0.90);
-  const alerts=[];
-  if (batch.size && ['open','complete'].includes(batch.status)) {
-    if (reviewed>=threshold) alerts.push('firstReview');
-    if (throughFirst>=threshold) alerts.push('firstStage');
-    if (batch.status==='complete') alerts.push('ready');
+  if (includeQueues) conflict(queues.reduce((sum, n) => sum + n, 0) === batch.size);
+  const reviewed = batch.size - untouched;
+  const throughFirst = batch.size - queues[1];
+  const alerts = progressAlerts(batch.size, reviewed, throughFirst, batch.status);
+  return { resolved: queues[0], reviewed, throughFirst, alerts, ...(includeQueues ? { queues } : {}) };
+}
+
+export function progressAlerts(size, reviewed, throughFirst, status) {
+  const threshold = Math.ceil(size * 0.90);
+  const alerts = [];
+  if (size && ['open', 'complete'].includes(status)) {
+    if (reviewed >= threshold) alerts.push('firstReview');
+    if (throughFirst >= threshold) alerts.push('firstStage');
+    if (status === 'complete') alerts.push('ready');
   }
-  return {resolved:resolved.data().count,reviewed,throughFirst,alerts};
+  return alerts;
 }
 
 export async function dashboard(ctx, focus) {
@@ -363,23 +371,17 @@ export async function dashboard(ctx, focus) {
     const { task } = await authorize(ctx, tx, true);
     return { task, personal: await contributions(ctx, tx) };
   });
-  const queues = [0, 0, 0, 0, 0];
+  let queues = [0, 0, 0, 0, 0];
   let releaseStatus;
   const viewed = focus ?? task.current;
   if (viewed) {
     const currentRef = batchRef(ctx, viewed);
     if (focus) requireThat((await currentRef.get()).get('openedAt'), 400, 'Choose a released batch.');
     await complete(ctx, viewed);
-    const items = currentRef.collection('items');
-    releaseStatus = await ctx.db.runTransaction(async tx=>{
+    ({ queues, ...releaseStatus } = await ctx.db.runTransaction(async tx => {
       const batch = (await tx.get(currentRef)).data();
-      return releaseProgress(tx,currentRef,batch);
-    },{readOnly:true});
-    await Promise.all(
-      queues.map(async (_, tier) => {
-        queues[tier] = (await items.where('tier', '==', tier).count().get()).data().count;
-      }),
-    );
+      return releaseProgress(tx, currentRef, batch, true);
+    }, { readOnly: true }));
   }
   const docs = await ctx.ref
     .collection('batches')

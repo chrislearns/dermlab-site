@@ -1819,3 +1819,166 @@ test('a higher eligible tier in another batch outranks a warm first-tier preview
   assert(!Object.hasOwn(next,'caption'));
   assert.equal((await f.call('resident','info')).status,'open');
 });
+
+test('admin project meters count all releases and the full manifest separately without exposing photos', async () => {
+  const f = await fixture([0,0], 2);
+  const input = { allReleased:true };
+  const summary = () => f.admin('progress', input);
+  const empty = await summary();
+  assert.deepEqual(empty.released, { count:0, size:0 });
+  assert.deepEqual(empty.all, { count:2, size:3 });
+  assert.deepEqual(empty.queues, [0, 0, 0, 0, 0]);
+  await rejects(f.call('a', 'progress', input));
+  await rejects(f.call('a', 'progress', { ...input, admin:true }));
+  await rejects(f.admin('progress', { ...input, focus:'00' }), 400);
+  await f.release();
+  await f.vote('a', 'yes');
+  await f.vote('a', 'yes');
+  await f.vote('b', 'yes');
+  const first = await summary();
+  assert.deepEqual(first.released, { count:1, size:2 });
+  assert.deepEqual(first.all, empty.all);
+  assert.deepEqual(first.queues, [1, 1, 0, 0, 0]);
+  assert.deepEqual(first.live.alerts, ['firstReview']);
+  assert(first.canRelease);
+
+  const inventory = f.store.inventory;
+  f.store.inventory = async () => { throw Error('interrupted'); };
+  const options = { batch:'01', confirm:'01', alongside:'00' };
+  await assert.rejects(f.admin('release', options), /interrupted/);
+  const preparing = await summary();
+  assert.deepEqual(preparing.released, first.released);
+  assert.deepEqual(preparing.all, empty.all);
+  assert.deepEqual(preparing.queues, [1, 1, 0, 0, 0]);
+  assert.equal(preparing.canRelease, false);
+  f.store.inventory = inventory;
+  await f.admin('release', options);
+  const both = await summary();
+  assert.deepEqual(both.released, empty.all);
+  assert.deepEqual(both.queues, [1, 2, 0, 0, 0]);
+  assert.deepEqual(both.live, { size:3, reviewed:2, throughFirst:1, alerts:[] });
+  assert.equal(both.canRelease, false);
+  assert.equal((await f.admin('progress')).resolved, 0);
+  assert.equal((await f.admin('progress', { focus:'00' })).resolved, 1);
+  await f.admin('pause', { batch:'00' });
+  const paused = await summary();
+  assert.deepEqual(paused.released, both.released);
+  assert.deepEqual(paused.queues, [1, 2, 0, 0, 0]);
+  assert.deepEqual(paused.live, { size:1, reviewed:0, throughFirst:0, alerts:[] });
+  assert.deepEqual(Object.keys(paused).sort(), ['all','canRelease','live','personal','queues','released']);
+  assert.deepEqual(paused.personal, { count:0, yes:0, no:0, unsure:0, exclude:0 });
+  assert.equal(await participantData(f, 'admin'), undefined);
+});
+
+test('completed releases count toward both meters, reopening on undo subtracts exactly one photo', async () => {
+  const f = await fixture();
+  const summary = () => f.admin('progress', { allReleased:true });
+  await f.release();
+  await f.vote('a','yes');
+  const decision = await f.vote('b','yes');
+  const done = await summary();
+  assert.deepEqual(done.released, { count:1, size:1 });
+  assert.deepEqual(done.all, { count:2, size:2 });
+  assert.deepEqual(done.queues, [1, 0, 0, 0, 0]);
+  assert.deepEqual(done.live.alerts, ['ready']);
+  await f.release('01');
+  const more = await summary();
+  assert.deepEqual(more.released, done.all);
+  assert.deepEqual(more.queues, [1, 1, 0, 0, 0]);
+  assert.deepEqual(more.live, { size:1, reviewed:0, throughFirst:0, alerts:[] });
+  await f.undo('b', decision.vote);
+  const undone = await summary();
+  assert.deepEqual(undone.queues, [0, 2, 0, 0, 0]);
+  assert.deepEqual(undone.released, more.released);
+  assert.deepEqual(undone.live, { size:2, reviewed:1, throughFirst:0, alerts:[] });
+});
+
+test('the project breakdown counts each photo once through all tiers, admin review and completion', async () => {
+  const f = await fixture([100, 100]);
+  await f.release();
+  await f.admin('release', { batch:'01', confirm:'01', alongside:'00' });
+  const check = async index => {
+    const { queues, released } = await f.admin('progress', { allReleased:true });
+    const expected = [0, 1, 0, 0, 0]; // The second batch remains untouched.
+    expected[index]++;
+    assert.deepEqual(queues, expected);
+    assert.equal(queues.reduce((a, b) => a + b), released.size);
+  };
+  await f.vote('a', 'yes');
+  await check(1);
+  await f.vote('b', 'yes');
+  await check(2);
+  await f.vote('resident', 'no');
+  await check(3);
+  await f.vote('attending', 'unsure');
+  await check(4);
+  await f.admin('pause', { batch:'00' });
+  await check(4);
+  await f.admin('resume', { batch:'00' });
+  await f.vote('admin', 'no');
+  await check(0);
+});
+
+test('stage details count prior-tier decisions once, including ties, conflicts, escalation and undo', async () => {
+  const f = await fixture([100, 100]);
+  const input = { allReleased:true, stage:2 };
+  const check = async (stage, yes = 0, no = 0, unsure = 0, excluded = 0) => {
+    const actual = await f.admin('progress', { allReleased:true, stage });
+    assert.deepEqual(actual, { stage, counts:{ yes, no, unsure, excluded } });
+  };
+  await rejects(f.call('a','progress', { ...input, admin:true }));
+  await rejects(f.call('a','progress', input));
+  for (const stage of [1, 5, '2', null]) await rejects(f.admin('progress', { ...input, stage }), 400);
+  await rejects(f.admin('progress', { ...input, focus:'00' }), 400);
+  await rejects(f.admin('progress', { stage:2 }), 400);
+  await check(2);
+  await f.release();
+  await f.vote('a','no');
+  await f.vote('b','no');
+  await check(2,0,1);
+  await f.admin('pause', { batch:'00' });
+  await check(2,0,1);
+  await f.admin('resume', { batch:'00' });
+  await f.vote('resident','yes');
+  await check(2);
+  await check(3,0,0,1);
+  await f.vote('attending','unsure');
+  await check(4,0,0,1);
+  const vote = await f.vote('admin','exclude');
+  await check(4);
+  await check(0,0,0,0,1);
+  await check(0,0,0,0,1);
+  await f.undo('admin', vote.vote);
+  await check(0);
+  await check(4,0,0,1);
+  await f.vote('admin','yes');
+  await check(0,1);
+
+  const tie = await fixture();
+  await tie.release();
+  for (const [user, answer] of [['a','yes'],['b','no'],['c','yes'],['d','no']]) await tie.vote(user, answer);
+  const result = await tie.admin('progress', input);
+  assert.deepEqual(result.counts, { yes:0, no:0, unsure:1, excluded:0 });
+});
+
+test('stage breakdown follows the immediately preceding tier across parallel releases', async () => {
+  const f = await fixture([100,100]);
+  await f.release();
+  await f.vote('a','yes');
+  await f.vote('b','yes');
+  await f.admin('release', { batch:'01', confirm:'01', alongside:'00' });
+  for (const user of ['c','d']) {
+    await f.ack(user);
+    const {token} = await f.submit(user,'next',{batch:'01'});
+    await f.submit(user,'image',{batch:'01',token});
+    await f.submit(user,'vote',{batch:'01',token,answer:'no',requestId:randomUUID()});
+  }
+  const results = async stage => (await f.admin('progress', { allReleased:true, stage })).counts;
+  assert.deepEqual(await results(2), { yes:1, no:1, unsure:0, excluded:0 });
+  await f.vote('resident','yes');
+  assert.deepEqual(await results(3), { yes:1, no:0, unsure:0, excluded:0 });
+  assert.deepEqual(await results(2), { yes:0, no:1, unsure:0, excluded:0 });
+  await f.vote('attending','no');
+  assert.deepEqual(await results(3), { yes:0, no:0, unsure:0, excluded:0 });
+  assert.deepEqual(await results(4), { yes:0, no:0, unsure:1, excluded:0 });
+});

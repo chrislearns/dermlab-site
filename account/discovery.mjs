@@ -479,6 +479,154 @@ export function discovery(api, signIn, openReview, members, badges) {
   };
 }
 
+// Allocate whole display units by largest remainder. Keep enough decimal
+// places to show even a single photo in the full inventory.
+function stageShares(counts, size) {
+  if (!size) return counts.map(() => '—');
+  const smallest = Math.min(...counts.filter(Boolean));
+  let units = 10000;
+  while (smallest * units < size) units *= 10;
+  const parts = counts.map(n => Math.floor(n * units / size));
+  const remaining = units - parts.reduce((a, b) => a + b, 0);
+  const order = counts.map((n, i) => ({ i, remainder: (n * units) % size }))
+    .sort((a, b) => b.remainder - a.remainder);
+  for (const { i } of order.slice(0, remaining)) parts[i]++;
+  return parts.map(value => value / (units / 100) + '%');
+}
+
+function stageButton(stage, text, style, description) {
+  if (!stage.open) return el('span', text, style);
+  const control = button(text, stage.open, style);
+  control.setAttribute('aria-label', description);
+  control.setAttribute('aria-haspopup', 'dialog');
+  return control;
+}
+
+function showResults(host, stage, title, read) {
+  const dialog = el('dialog', '', 'stage-results');
+  dialog.setAttribute('aria-label', title);
+  const content = el('div');
+  content.setAttribute('role', 'status');
+  dialog.append(button('Close', () => dialog.close(), 'contest-close'), el('h2', title), content);
+  dialog.onclose = () => dialog.remove();
+  dialog.onclick = event => {
+    if (event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+  };
+  host.append(dialog);
+  dialog.showModal();
+  async function load() {
+    content.replaceChildren(el('p', 'Loading results…'));
+    try {
+      const data = await read(stage);
+      if (!dialog.open || !dialog.isConnected) return;
+      if (data.stage !== stage || !data.counts) throw Error();
+      const { yes, no, unsure, excluded } = data.counts;
+      const answers = [['Yes', yes], ['No', no], ['Unsure', unsure]];
+      if (excluded) answers.push(['Excluded', excluded]);
+      const counts = answers.map(([, n]) => n);
+      const total = counts.reduce((a, b) => a + b, 0);
+      const shares = stageShares(counts, total);
+      const source = stage === 0 ? 'Final decisions' : 'Tier ' + (stage - 1) + ' results';
+      const quantity = total.toLocaleString() + (total === 1 ? ' photo' : ' photos');
+      content.replaceChildren(el('p', source + ' · ' + quantity));
+      if (!total) return;
+      const results = el('ul');
+      answers.forEach(([label, n], index) => {
+        const line = el('li', '', 'answer-' + label.toLowerCase());
+        const track = el('span', '', 'result-track');
+        track.setAttribute('aria-hidden', 'true');
+        const fill = el('span');
+        fill.style.width = (100 * n / total) + '%';
+        track.append(fill);
+        line.append(el('span', label), el('span', n.toLocaleString()), el('b', shares[index]), track);
+        results.append(line);
+      });
+      content.append(results);
+      if (stage) content.append(el('p', 'Ties and disagreements count as Unsure.', 'result-note'));
+    } catch {
+      if (dialog.open && dialog.isConnected) content.replaceChildren(
+        el('p', 'Couldn’t load these results.'), button('Try again', load, 'text'));
+    }
+  }
+  load();
+}
+
+function progressRow({ title, size, count, shares }, stages) {
+  const row = el('section');
+  row.setAttribute('aria-label', title);
+  const header = el('div', '', 'progress-head');
+  const name = el('span', title);
+  name.append(el('span', ' · ' + count.toLocaleString(), 'batch-count'));
+  header.append(name);
+  row.append(header);
+  if (!size) {
+    row.append(el('div', 'No photos released yet', 'progress-head'));
+    return row;
+  }
+  const resolved = stages[0].photos;
+  header.append(el('strong', shares[0]));
+  const meter = el('div', '', 'stage-bar');
+  meter.setAttribute('role', 'group');
+  meter.setAttribute('aria-label', 'Photo stages across ' + title.toLowerCase());
+  shares.forEach((share, i) => {
+    const stage = stages[i];
+    if (!stage.photos) return;
+    const description = stage.label + ' · ' + stage.photos.toLocaleString() + ' (' + share + ')';
+    const segment = stageButton(stage, '', 'stage-' + stage.key, description);
+    segment.style.flexGrow = stage.photos;
+    segment.title = description;
+    meter.append(segment);
+  });
+  const caption = el('div', '', 'progress-head');
+  caption.append(el('span', resolved.toLocaleString() + ' of ' + size.toLocaleString() + ' resolved'),
+    el('span', (size - resolved).toLocaleString() + ' left'));
+  row.append(meter, caption);
+  return row;
+}
+
+function projectProgress({ released, all, queues }, open) {
+  const stages = [
+    { key: 'complete', label: 'Complete', photos: queues[0] },
+    { key: 'first', label: 'Tier 1', photos: queues[1] },
+    { key: 'second', label: 'Tier 2', photos: queues[2] },
+    { key: 'third', label: 'Tier 3', photos: queues[3] },
+    { key: 'admin', label: 'Admin / specialized review', photos: queues[4] },
+    { key: 'unreleased', label: 'Unreleased', photos: all.size - released.size },
+  ];
+  // The queue index is the workflow tier. Tier 1 and unreleased photos
+  // have no prior decision. The legend doubles as a larger tap target.
+  for (const index of [0, 2, 3, 4]) {
+    const stage = stages[index];
+    if (stage.photos) stage.open = () => open(index, stage.label);
+  }
+  const groups = [
+    { ...released, title: 'Released batches', shares: stageShares(queues, released.size) },
+    { ...all, title: 'All batches', shares: stageShares(stages.map(stage => stage.photos), all.size) },
+  ];
+  // The photo counts are shared. Only the denominators differ.
+  const table = el('table', '', 'stage-key');
+  table.setAttribute('aria-label', 'Photos by review stage');
+  const head = table.createTHead().insertRow();
+  for (const title of ['Stage', 'Photos', 'Released', 'All']) {
+    const th = el('th', title);
+    th.scope = 'col';
+    head.append(th);
+  }
+  const body = table.createTBody();
+  stages.forEach(({ key, label, photos }, i) => {
+    const row = body.insertRow();
+    const stage = el('th', '', 'stage-' + key);
+    stage.scope = 'row';
+    stage.append(stageButton(stages[i], label, 'stage-label', label + ' results'));
+    row.append(stage, el('td', photos.toLocaleString()));
+    for (const group of groups) row.append(el('td', group.shares[i] ?? '—'));
+  });
+  return [...groups.map(group => progressRow(group, stages)), table];
+}
+
 // Counts come from authenticated task reads. Never put them in the public project.
 function taskSummary(user, panel, current, admin, tutorial) {
   const personal = el('section', '', 'personal-counts');
@@ -494,41 +642,35 @@ function taskSummary(user, panel, current, admin, tutorial) {
     panel.querySelector('.project-actions').after(reminder);
     panel.append(progress);
   }
+  async function read(stage) {
+    const token = await user.getIdToken();
+    if (!current() || !token) throw Error();
+    const query = admin ? { action: 'progress', allReleased: true, stage } : { action: 'contributions' };
+    const response = await fetch('https://dermlab-review-11533392174.us-central1.run.app/review', {
+      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(12000),
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...screening, admin, ...query }),
+    });
+    if (!response.ok || !current()) throw Error();
+    return response.json();
+  }
   async function load() {
     if ((admin && document.hidden) || !current()) return;
-    if(personal.hidden)status.textContent = 'Loading your reviews…';
+    if (personal.hidden) status.textContent = 'Loading your reviews…';
     try {
-      const token = await user.getIdToken();
-      if (!current() || !token) return;
-      const response = await fetch('https://dermlab-review-11533392174.us-central1.run.app/review', {
-        method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(12000),
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...screening, admin, action: admin ? 'progress' : 'contributions' }),
-      });
-      if (!response.ok) throw Error();
-      const data = await response.json();
+      const data = await read();
       if (!current()) return;
       status.replaceChildren();
       showContributions(personal, data.personal);
       if (tutorial) tutorial.hidden = !data.tutorialAvailable;
       if (!admin) return;
-      releaseAlerts(reminder,data);
-      const { batch, status: state, resolved, size } = data;
-      if (!batch) {
-        progress.textContent = 'No batch released';
+      releaseAlerts(reminder, data.live, data.canRelease);
+      if (!data.released || !data.all || !data.queues) {
+        // An older service may still return only the latest release during rollout.
+        progress.textContent = 'Updating overall progress…';
         return;
       }
-      const header = el('div', '', 'progress-head');
-      const percent = resolved === size ? 100 : Math.floor(100 * resolved / size);
-      header.append(el('span', 'Batch ' + batch.toUpperCase() + ' · ' + state), el('strong', percent + '%'));
-      const meter = el('progress');
-      meter.max = size;
-      meter.value = resolved;
-      meter.setAttribute('aria-label', 'Resolved photos');
-      const caption = el('div', '', 'progress-head');
-      caption.append(el('span', resolved.toLocaleString() + ' of ' + size.toLocaleString() + ' resolved'),
-        el('span', (size - resolved).toLocaleString() + ' left'));
-      progress.replaceChildren(header, meter, caption);
+      progress.replaceChildren(...projectProgress(data, (stage, label) => showResults(panel, stage, label, read)));
     } catch {
       if (current() && admin) releaseAlerts(reminder,null);
       if (current()) status.replaceChildren(button('Retry progress', load, 'text'));
