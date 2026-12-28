@@ -1,3 +1,4 @@
+import { leaderboardPreview } from './leaderboards.mjs';
 import { resolveInvite } from './invites.mjs';
 import { profilePhotos } from './profile-photos.mjs';
 import { projectMembers } from './members.mjs';
@@ -147,8 +148,13 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       const photo = req.url === '/profile-photo' && !!photoHandler;
       const members = req.url === '/project-members' && !!memberHandler;
       const invite = req.url === '/project-invite' && !!inviteHandler;
+      const preview = req.url === '/leaderboard-preview' && !!extras.leaderboardPreview;
       const record = req.url === '/activity' && !!extras.activity;
-      requireThat(record || invite || photo || members || req.url === '/review', 404, 'Unknown endpoint');
+      requireThat(
+        preview || record || invite || photo || members || req.url === '/review',
+        404,
+        'Unknown endpoint',
+      );
       if (req.method === 'OPTIONS') {
         res.setHeader('Access-Control-Allow-Methods', photo ? 'GET, POST, DELETE' : 'POST');
         res.setHeader(
@@ -164,10 +170,11 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
         405,
         'Unsupported method.',
       );
-      if (invite) {
+      if (invite || preview) {
         requireThat(origin && origins.has(origin) && !req.headers.authorization);
         const input = await parse(req, true);
-        res.end(JSON.stringify(await inviteHandler(input)));
+        const handle = preview ? extras.leaderboardPreview : inviteHandler;
+        res.end(JSON.stringify(await handle(input)));
         return;
       }
       const token = /^Bearer (\S+)$/.exec(req.headers.authorization)?.[1];
@@ -238,6 +245,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       projectMembers(db),
       resolveInvite(db),
       {
+        leaderboardPreview: leaderboardPreview(db),
         activity: activity(db),
         mailEvents: mailEvents(db, webhookSecret(applicationDefault())),
       },

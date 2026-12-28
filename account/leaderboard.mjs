@@ -22,6 +22,23 @@ function trophy(rank) {
   return cup;
 }
 
+function crown() {
+  const icon = el('span', 'leader-crown');
+  icon.setAttribute('role', 'img');
+  icon.setAttribute('aria-label', 'First place');
+  icon.innerHTML =
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><path fill="#ef9b22" stroke="none" d="M1.8 7.3 8 11l4-7 4 7 6.2-3.7L19 18H5Z"/><path fill="#ffdc72" stroke="none" d="m1.8 7 6 4.1L12 4l4.2 7.1 6-4.1-2.8 9H4.6Z"/><path fill="#fff0bd" stroke="none" d="M12 4v12H5l-3-9 5.8 4.1Z"/><path d="M5.5 20h13" stroke="#ffc94a" stroke-width="2.4" stroke-linecap="round"/><g fill="#ffda68" stroke="none"><circle cx="2" cy="7" r="1.7"/><circle cx="12" cy="3.6" r="1.8"/><circle cx="22" cy="7" r="1.7"/></g></svg>';
+  return icon;
+}
+
+function gift() {
+  const icon = el('span', 'ranking-gift');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.innerHTML =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="none"><path d="M12 8C1 8 5-3 10 5l2 3c7-14 12 0 0 0Z" stroke="#ffd27a" stroke-width="2.1" stroke-linejoin="round"/><rect x="3" y="10" width="18" height="12" rx="2" fill="#ed6040"/><path d="M3 11h18v3H3Z" fill="#ac3924"/><rect x="1.4" y="7.6" width="21.2" height="5.4" rx="1.4" fill="#ff9061"/><path d="M10 7.6h4V22h-4Z" fill="#ffda82"/></svg>';
+  return icon;
+}
+
 function prizeNotice() {
   const dialog = el('dialog', 'prize-dialog');
   dialog.setAttribute('aria-label', 'Prize disclaimer');
@@ -97,7 +114,20 @@ function pendingScore(personal, help) {
   return wrap;
 }
 
-function ranking(board, openMember, help, expanded = false) {
+function publicPortrait(blurred) {
+  const face = el('span', 'member-avatar guest-portrait');
+  face.setAttribute('aria-hidden', 'true');
+  if (blurred) {
+    const image = new Image();
+    image.alt = '';
+    image.onerror = () => image.remove();
+    image.src = 'data:image/webp;base64,' + blurred;
+    face.append(image);
+  }
+  return face;
+}
+
+function ranking(board, openMember, help, expanded = false, guest = false) {
   const { leaders, trophyRanks = [1, 2] } = board;
 
   const box = el('div', 'ranking');
@@ -107,13 +137,20 @@ function ranking(board, openMember, help, expanded = false) {
   const list = el('ol', 'ranking-list');
   list.setAttribute('aria-label', 'Validated points');
   for (const person of leaders.slice(0, 10)) {
-    const name = [person.firstName, person.lastName].filter(Boolean).join(' ');
+    const name = guest ? '' : [person.firstName, person.lastName].filter(Boolean).join(' ');
     const row = el('li', 'ranking-row');
     row.dataset.rank = person.rank;
     row.value = person.rank;
     const label = el('div', 'ranking-name');
-    label.append(el('span', '', name));
-    if (trophyRanks.includes(person.rank)) label.append(trophy(person.rank));
+    if (guest) {
+      const placeholder = el('span', 'guest-name');
+      placeholder.setAttribute('aria-hidden', 'true');
+      label.append(placeholder);
+    } else label.append(el('span', '', name));
+    if (person.rank === 1) label.append(crown());
+    const place = el('span', 'ranking-position');
+    if (trophyRanks.includes(person.rank)) place.append(trophy(person.rank));
+    place.append(el('span', 'rank-number', person.rank));
     if (openMember && person.member) {
       const open = el('button', 'open-ranked-member', '');
       open.type = 'button';
@@ -127,9 +164,10 @@ function ranking(board, openMember, help, expanded = false) {
     }
     const score = el('strong', 'ranking-score', person.score.toLocaleString());
     const group = el('div', 'score-pair');
+    if (person.rank >= 1 && person.rank <= 3) group.append(gift());
     group.append(score);
     if (person.you && board.personal && !openMember) group.append(pendingScore(board.personal, help));
-    row.append(el('span', 'ranking-position', person.rank), portrait(person), label, group);
+    row.append(place, guest ? publicPortrait(person.blurred) : portrait(person), label, group);
     list.append(row);
   }
   if (leaders.length) box.append(labels, list);
@@ -357,5 +395,117 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
   return () => {
     stopWatch?.();
     stop();
+  };
+}
+
+// Public standings have their own unauthenticated, fixed-purpose endpoint.
+// No profile or private leaderboard request is made from this view.
+export function showGuestLeaderboard(box, target, current, signIn) {
+  const card = el('aside', 'contest guest-board');
+  card.setAttribute('aria-label', 'Leaderboard preview');
+  card.hidden = true;
+  box.after(card);
+  const panel = el('div', 'contest-content');
+  const modal = el('dialog', 'contest-modal');
+  modal.setAttribute('aria-label', 'Leaderboard');
+  const closer = el('button', 'contest-close', 'Close');
+  closer.type = 'button';
+  closer.onclick = () => modal.close();
+  const body = el('div', 'contest-content');
+  modal.append(closer, body);
+  modal.onclose = () => body.replaceChildren();
+  const notice = prizeNotice();
+  const login = el('button', 'text guest-signin', 'Sign in to view reviewer names');
+  login.type = 'button';
+  login.onclick = signIn;
+  const help = el('p', 'guest-note', 'Reviewer names are visible to approved members.');
+  card.append(panel, help, login, modal, notice);
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer,
+    waiting = false,
+    board;
+  const expand = el('button', 'contest-expand', 'View leaderboard');
+  expand.type = 'button';
+  expand.setAttribute('aria-haspopup', 'dialog');
+  function render(container, full = false) {
+    container.replaceChildren(heading(board, notice), ranking(board, null, null, full, true));
+  }
+  expand.onclick = () => {
+    if (!board || modal.open || !current()) return;
+    render(body, true);
+    modal.showModal();
+    modal.scrollTop = 0;
+  };
+  function clear() {
+    if (modal.open) modal.close();
+    if (notice.open) notice.close();
+    panel.replaceChildren();
+    body.replaceChildren();
+    board = null;
+    card.hidden = true;
+  }
+  async function load() {
+    if (waiting || !current() || signal.aborted || document.hidden) return;
+    waiting = true;
+    clearTimeout(timer);
+    let delay = 60000;
+    try {
+      const response = await fetch(
+        'https://dermlab-review-11533392174.us-central1.run.app/leaderboard-preview',
+        {
+          method: 'POST',
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          cache: 'no-store',
+          redirect: 'error',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project: target.project, task: target.task }),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        },
+      );
+      if (!response.ok) throw Error();
+      const { leaderboard } = await response.json();
+      if (!current() || signal.aborted) return;
+      if (!leaderboard || leaderboard.endsAt <= Date.now()) return clear();
+      board = leaderboard;
+      render(panel);
+      card.hidden = false;
+      const more = board.leaders.length > 3;
+      if (more) {
+        expand.textContent = board.leaders.length === 10 ? 'View top 10' : 'View leaderboard';
+        panel.append(expand);
+      }
+      card.classList.toggle('expandable', more);
+      if (modal.open) render(body, true);
+      delay = Math.max(1000, Math.min(delay, board.endsAt - Date.now() + 50));
+    } catch {
+      clear();
+    } finally {
+      waiting = false;
+      if (current() && !signal.aborted) timer = setTimeout(load, delay);
+    }
+  }
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (!document.hidden) load();
+    },
+    { signal },
+  );
+  window.addEventListener('pagehide', clear, { signal });
+  window.addEventListener(
+    'pageshow',
+    (e) => {
+      if (e.persisted) load();
+    },
+    { signal },
+  );
+  load();
+  return () => {
+    clearTimeout(timer);
+    controller.abort();
+    clear();
+    card.remove();
   };
 }

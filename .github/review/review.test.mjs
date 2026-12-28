@@ -1,4 +1,5 @@
-import { periods, contests, memberContests } from './leaderboards.mjs';
+import sharp from 'sharp';
+import { periods, contests, memberContests, leaderboardPreview } from './leaderboards.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -1528,4 +1529,51 @@ test('attending assignments and prefetch drain tier 3, then 2, then 1 before end
    assert.equal(event.data().source,'service');
    assert.ok(!Object.hasOwn(event.data(),'photo')&&!Object.hasOwn(event.data(),'answer'));
  }
+});
+test('guest standings contain only current ranks, real validated scores and irreversibly reduced WebPs', async()=>{
+ const f=await fixture();
+ const root=f.ref.parent.parent;
+ await root.update({privacy:'unlisted'});
+ const project=root.id,task=f.ref.id,fields={project,task};
+ const p={...f.schedule[0],pointsPerPhoto:10};
+ let now=Date.now();
+ const guest=leaderboardPreview(db,{...fields,schedule:[p],clock:()=>now});
+ const image=await sharp({create:{width:256,height:256,channels:3,background:'#c0643f'}})
+   .composite([{input:Buffer.from('<svg width="256" height="256"><circle cx="120" cy="94" r="45" fill="white"/></svg>')}])
+   .withMetadata().webp().toBuffer();
+ await f.profile('a').update({firstName:'HiddenName',lastName:'PrivateLastName'});
+ await f.profile('a').collection('media').doc('avatar').set({version:'private-version',thumbnail:image});
+ await f.profile('b').collection('media').doc('avatar').set({thumbnail:Buffer.from('invalid')});
+ const board=f.ref.collection('leaderboards').doc(p.id);
+ await board.set({trophyRanks:[1,3],prize:'Test prize',winners:3});
+ const add=(name,score,excluded=false)=>board.collection('participants').doc(f.uid(name)).set({score,excluded});
+ await Promise.all([add('a',10),add('b',10),add('c',2),add('admin',1100),add('d',50,true),add('e',200)]);
+ await f.application('e').update({revokedAt:new Date()});
+ for(const more of [{admin:true},{member:'a'},{period:p.id},{project:'other'},{task:'other'},{includePhotos:true}])
+   await rejects(guest({...fields,...more}),400);
+ const {leaderboard:data}=await guest(fields);
+ assert.deepEqual(Object.keys(data).sort(),['endDate','endsAt','leaders','prize','trophyRanks','winners']);
+ assert.deepEqual(data.leaders.map(r=>[r.rank,r.score]),[[1,100],[1,100],[3,20]]);
+ for(const row of data.leaders)assert.deepEqual(Object.keys(row).sort(),['blurred','rank','score']);
+ assert.equal(data.prize,'Test prize');
+ assert.equal(data.winners,3);
+ assert.deepEqual(data.trophyRanks,[1,3]);
+ assert.doesNotMatch(JSON.stringify(data),/HiddenName|PrivateLastName|private-version|member|thumbnail|pending|email|uid/);
+ assert.ok(!JSON.stringify(data).includes(f.uid('a')));
+ assert.equal(data.leaders.filter(r=>!!r.blurred).length,1);
+ const bytes=Buffer.from(data.leaders.find(r=>r.blurred).blurred,'base64');
+ assert.notDeepEqual(bytes,image);
+ const info=await sharp(bytes).metadata();
+ assert.deepEqual([info.format,info.width,info.height,info.exif,info.icc,info.xmp],['webp',36,36,undefined,undefined,undefined]);
+ await add('b',500,true);
+ now+=11000;
+ assert.deepEqual((await guest(fields)).leaderboard.leaders.map(r=>r.score),[100,20]);
+ for(const privacy of ['private','public']){
+  await root.update({privacy});now+=11000;
+  assert.equal((await guest(fields)).leaderboard,null);
+ }
+ await root.update({privacy:'unlisted',status:'archived'});now+=11000;
+ assert.equal((await guest(fields)).leaderboard,null);
+ await root.update({status:'active'});now=p.until;
+ assert.equal((await guest(fields)).leaderboard,null);
 });

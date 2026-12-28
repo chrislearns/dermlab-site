@@ -139,3 +139,38 @@ test('verified login is counted once across restored sessions and browsers canno
   assert.equal((await actions()).filter((x) => x.action === 'signIn').length, 2);
   assert.doesNotMatch(JSON.stringify(await actions()), /private@example/);
 });
+test('guest previews only accept website origins without credentials and never call the private handler', async (t) => {
+  let requests = 0;
+  const http = server(
+    async () => assert.fail(),
+    async () => assert.fail(),
+    null,
+    null,
+    null,
+    {
+      leaderboardPreview: async () => {
+        requests++;
+        return { leaderboard: null };
+      },
+    },
+  );
+  await new Promise((resolve) => http.listen(0, '127.0.0.1', resolve));
+  t.after(() => http.close());
+  const url = 'http://127.0.0.1:' + http.address().port + '/leaderboard-preview';
+  const Origin = 'https://dermlab.ai';
+  for (const [headers, status] of [
+    [{}, 403],
+    [{ Origin: 'https://example.org' }, 403],
+    [{ Origin, Authorization: 'Bearer fake' }, 403],
+    [{ Origin }, 200],
+  ]) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: '{}',
+    });
+    assert.equal(res.status, status);
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+  }
+  assert.equal(requests, 1);
+});
