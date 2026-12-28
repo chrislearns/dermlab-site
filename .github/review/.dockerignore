@@ -15,3 +15,5 @@
 !leaderboards.mjs
 !competitions.mjs
 !invites.mjs
+!approval-mail.mjs
+!mail-worker.mjs

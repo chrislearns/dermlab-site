@@ -792,3 +792,14 @@ test('pending badges use a bounded server count and preserve application permiss
   await admin.decide(id,'badge-applicant',identity('admin'),'accepted',1);
   assert.equal(await admin.pendingCount(id,'admin'),'');
 });
+
+test('approval sender settings, quotas and private receipts are inaccessible even to site admins', async () => {
+  for (const db of [env.unauthenticatedContext().firestore(), user('reader'), user('admin')]) {
+    for (const name of ['settings','quota','a'.repeat(64)]) {
+      const target = doc(db,'approvalMail',name);
+      await assertFails(getDoc(target));
+      await assertFails(setDoc(target,{enabled:true,status:'queued'}));
+    }
+    await assertFails(getDocs(query(collection(db,'approvalMail'),limit(5))));
+  }
+});
