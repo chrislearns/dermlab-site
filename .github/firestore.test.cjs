@@ -520,6 +520,8 @@ test('task assignments, decisions, counters and archives are server-only, includ
   for (const db of [env.unauthenticatedContext().firestore(), user('legacy'), user('admin')]) {
     for (const path of ['', '/versions/1', '/votes/test', '/batches/00/items/photo', '/batches/00/queue/0',
       '/batches/00/participants/legacy', '/totals/legacy', '/exclusions/photo',
+      '/leaderboards/winter', '/leaderboards/winter/participants/legacy',
+      '/leaderboardIndex/finalized-v1/pending/legacy', '/leaderboards/winter/changes/log', '/leaderboards/winter/uncredited/receipt',
       '/acknowledgements/legacy', '/tutorialProgress/legacy/versions/demo']) {
       const target = doc(db, 'projects/derm1m-review/tasks/relevance' + path);
       await assertFails(getDoc(target));
@@ -720,4 +722,43 @@ test('profile thumbnail is owner-readable after consent and service-writable onl
     await assertFails(deleteDoc(photo(client)));
     await assertFails(setDoc(doc(client,'profiles',id,'photoCleanup','sample'),{after:0}));
   }
+});
+
+test('a referral is private and can be attributed only once with a brand new application',async()=>{
+  const id='friends-only';
+  await admin.create(projectData(id));
+  await admin.update(id,{...open,privacy:'unlisted'});
+  const invitee=await applicant('invited-contributor');
+  const code='a'.repeat(32);
+  const by=await applicant('friend-creator');
+  await by.api.apply(id,by.who);
+  await admin.decide(id,by.who.uid,identity('admin'),'accepted',1);
+  const link='projects/'+id+'/referralLinks/'+code;
+  const receipt='projects/'+id+'/referrals/'+invitee.who.uid;
+  await env.withSecurityRulesDisabled(async ctx=>{
+    await setDoc(doc(ctx.firestore(),link),{uid:by.who.uid});
+  });
+  const data={code,at:serverTimestamp()};
+  await assertFails(setDoc(doc(invitee.db,receipt),data));
+  await assertFails(setDoc(doc(by.db,link),{uid:by.who.uid}));
+  const invalid=sdk.writeBatch(invitee.db);
+  invalid.set(doc(invitee.db,receipt),{code:'x'.repeat(32),at:serverTimestamp()});
+  await assertFails(invalid.commit());
+  await invitee.api.apply(id,invitee.who,[],[],undefined,code);
+  await env.withSecurityRulesDisabled(async ctx=>{
+    const read=await getDoc(doc(ctx.firestore(),receipt));
+    assert.equal(read.data().code,code);
+  });
+  for(const db of [by.db,invitee.db,user('admin'),env.unauthenticatedContext().firestore()]){
+    await assertFails(getDoc(doc(db,receipt)));
+    await assertFails(getDoc(doc(db,link)));
+    await assertFails(setDoc(doc(db,receipt),data));
+  }
+  assert.equal((await invitee.api.getApplication(id,invitee.who.uid)).data().status,'pending');
+  await admin.revoke(id,by.who.uid,identity('admin'));
+  const another=await applicant('revoked-referral');
+  await another.api.apply(id,another.who,[],[],undefined,code);
+  await env.withSecurityRulesDisabled(async ctx=>{
+    assert.equal((await getDoc(doc(ctx.firestore(),'projects/'+id+'/referrals/'+another.who.uid))).exists(),false);
+  });
 });

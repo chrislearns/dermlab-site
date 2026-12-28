@@ -1,3 +1,5 @@
+import { friendLink, referralReport } from './invites.mjs';
+import { contests, leaderboard, setExclusion, setPresentation } from './leaderboards.mjs';
 import { tutorialKey, movieDuration, issuePlayback, recordPlayback } from './requirements.mjs';
 import { createHash, randomUUID, randomInt, randomBytes, createCipheriv } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -728,7 +730,7 @@ async function retryClosed(run) {
   }
 }
 
-export function createService({ db, bucket, store = archive, projects = catalog, clock = Date.now }) {
+export function createService({ db, bucket, store = archive, projects = catalog, clock = Date.now, schedule = contests }) {
   // Stagger requests from multiple tabs on the same worker. Never share a
   // response. Each request still rechecks access and the database transaction
   // remains authoritative across workers.
@@ -757,8 +759,19 @@ export function createService({ db, bucket, store = archive, projects = catalog,
     );
     const root = db.collection('projects').doc(project);
     const tasks = projects[project].map(({ id, name }) => ({ id, name }));
-    const ctx = { user, db, bucket, root, ref: root.collection('tasks').doc(task), store, clock, tasks };
+    const ctx = { user, db, bucket, root, ref: root.collection('tasks').doc(task), store, clock, tasks, contests: schedule };
     switch (action) {
+      case 'friendLink':
+        requireThat(!input.admin);
+        return friendLink(ctx);
+      case 'referralReport':
+        return referralReport(ctx,input);
+      case 'leaderboard':
+        return leaderboard(ctx, input);
+      case 'setLeaderboardDisplay':
+        return setPresentation(ctx, input);
+      case 'setLeaderboardExclusion':
+        return setExclusion(ctx, input);
       case 'contributions':
         requireThat(!input.admin);
         return memberOverview(ctx);

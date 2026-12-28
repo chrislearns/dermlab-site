@@ -1,0 +1,372 @@
+import { isDeepStrictEqual } from 'node:util';
+import { FieldPath, FieldValue } from 'firebase-admin/firestore';
+import { authorize, requireThat, timestamp } from './batches.mjs';
+
+// These schedules are server-owned and independent of a batch's pinned policy.
+// Use midnight at the start and midnight *after* the last day, including UTC offsets.
+export const schedules = [
+  {
+    project: 'derm1m-review',
+    task: 'relevance',
+    startsAt: '2026-12-01T00:00:00-05:00',
+    endsBefore: '2027-02-01T00:00:00-05:00',
+    prize: 'Dermatology Surprise Gift Box',
+    trophyRanks: [1, 2],
+  },
+];
+
+export function periods(entries) {
+  const result = [];
+  for (const item of entries) {
+    const from = Date.parse(item.startsAt);
+    const until = Date.parse(item.endsBefore);
+    const same = (p) => item.project === p.project && item.task === p.task;
+    if (!(from < until) || !item.prize || result.some((p) => same(p) && from < p.until && p.from < until))
+      throw Error('Invalid or overlapping leaderboard periods');
+    const dayAfter = Date.parse(item.endsBefore.slice(0, 10) + 'T00:00:00Z');
+    result.push({
+      ...item,
+      from,
+      until,
+      id: from + '-' + until,
+      endDate: new Date(dayAfter - 86400000).toISOString().slice(0, 10),
+    });
+  }
+  return result;
+}
+
+export const contests = periods(schedules);
+const active = (period, project, now) => period.project === project && period.from <= now && now < period.until;
+const boardRef = (ref, period) => ref.collection('leaderboards').doc(period.id);
+const entry = (ref, uid) => ref.collection('participants').doc(uid);
+
+export async function memberContests(tx, root, uid, now = Date.now(), schedule = contests) {
+  const open = schedule.filter((p) => active(p, root.id, now));
+  return Promise.all(
+    open.map(async (p) => {
+      const ref = boardRef(root.collection('tasks').doc(p.task), p);
+      const [display, eligibility] = await tx.getAll(ref, entry(ref, uid));
+      const record = eligibility.data();
+      return {
+        task: p.task,
+        id: p.id,
+        endDate: p.endDate,
+        prize: config(p, display.data()).prize,
+        excluded: record?.excluded === true,
+        revision: record?.revision || 0,
+      };
+    }),
+  );
+}
+
+const config = (p, state) => ({
+  prize: state?.prize ?? p.prize,
+  trophyRanks: state?.trophyRanks ?? p.trophyRanks ?? [1, 2],
+  appearanceRevision: state?.appearanceRevision || 0,
+});
+
+export function setPresentation(ctx, input) {
+  const { period, prize, trophyRanks, appearanceRevision } = input;
+  requireThat(
+    input.admin === true &&
+      typeof prize === 'string' &&
+      prize.trim() === prize &&
+      prize.length > 0 &&
+      prize.length <= 68 &&
+      !/[\x00-\x1f\x7f]/u.test(prize) &&
+      Number.isSafeInteger(appearanceRevision) &&
+      appearanceRevision >= 0 &&
+      Array.isArray(trophyRanks) &&
+      trophyRanks.length <= 10 &&
+      trophyRanks.every((rank) => Number.isInteger(rank) && rank >= 1 && rank <= 10) &&
+      new Set(trophyRanks).size === trophyRanks.length,
+    400,
+    'Invalid contest settings',
+  );
+  return ctx.db.runTransaction(async (tx) => {
+    await authorize(ctx, tx, true);
+    const current = currentPeriod(ctx);
+    requireThat(current && current.id === period, 409, 'This contest has changed.');
+    const ref = boardRef(ctx.ref, current);
+    const state = (await tx.get(ref)).data();
+    requireThat((state?.appearanceRevision || 0) === appearanceRevision, 409, 'Contest settings changed.');
+    const settings = {
+      prize,
+      trophyRanks: [...trophyRanks].sort((a, b) => a - b),
+      appearanceRevision: appearanceRevision + 1,
+    };
+    tx.set(ref, settings, { merge: true });
+    tx.create(ref.collection('changes').doc(), {
+      ...settings,
+      action: 'appearance',
+      changedAt: timestamp(),
+      changedBy: ctx.user.uid,
+    });
+    return settings;
+  });
+}
+
+const accepted = (grant) => grant?.status === 'accepted' && !grant.revokedAt && !!grant.decidedAt;
+
+// Never accept an arbitrary range, a client score, or a change to project access.
+export function setExclusion(ctx, input) {
+  const { member, period, excluded, revision } = input;
+  requireThat(
+    input.admin === true &&
+      typeof member === 'string' &&
+      /^[a-zA-Z0-9_-]{1,128}$/.test(member) &&
+      typeof excluded === 'boolean' &&
+      Number.isSafeInteger(revision) &&
+      revision >= 0,
+    400,
+    'Invalid contest change',
+  );
+  return ctx.db.runTransaction(async (tx) => {
+    await authorize(ctx, tx, true);
+    const current = currentPeriod(ctx);
+    requireThat(current && current.id === period, 409, 'This contest has changed.');
+    const ref = boardRef(ctx.ref, current);
+    const target = entry(ref, member);
+    const [membership, state] = await tx.getAll(ctx.root.collection('applications').doc(member), target);
+    requireThat(accepted(membership.data()), 404, 'Member unavailable');
+    const previous = state.data();
+    requireThat(
+      revision === (previous?.revision || 0) && (previous?.excluded === true) !== excluded,
+      409,
+      'Refresh this profile to see the latest eligibility.',
+    );
+    const change = { excluded, revision: revision + 1, changedAt: timestamp(), changedBy: ctx.user.uid };
+    tx.set(target, change, { merge: true });
+    tx.create(ref.collection('changes').doc(), { ...change, member });
+    return { excluded, revision: change.revision };
+  });
+}
+
+function currentPeriod(ctx) {
+  const now = ctx.clock();
+  return ctx.contests.find((p) => p.task === ctx.ref.id && active(p, ctx.root.id, now));
+}
+
+// Read the two existing append-only timestamps. A new decision, a late
+// receipt and a reversal are all visible without slowing down the voting path.
+const projection = (ctx) => ctx.ref.collection('leaderboardIndex').doc('finalized-v1');
+const pending = (ctx, uid) => projection(ctx).collection('pending').doc(uid);
+const photoKey = (data) => data.batch + '-' + data.photo;
+const counts = (vote) =>
+  vote.active === true && !vote.sameTier && !vote.overturns?.some((reason) => reason.kind === 'same-tier');
+
+function stream(tx, votes, field, cursor, limit) {
+  let query = votes.orderBy(field).orderBy(FieldPath.documentId()).select('batch', 'photo', field);
+  if (cursor) query = query.startAfter(cursor.time, cursor.id);
+  return tx.get(query.limit(limit));
+}
+
+// Reconstruct one photo from the same receipts as the audit report. Only the
+// deciding action supplies the competition timestamp. A late receipt is never
+// the deciding action, even if it arrived in a different period.
+function outcome(ctx, docs) {
+  const closing = docs.find((doc) => {
+    const vote = doc.data();
+    return vote.active && vote.final && vote.decisionActions?.at(-1) === doc.id;
+  });
+  const at = closing?.get('at')?.toMillis();
+  const period = closing && ctx.contests.find((p) => p.task === ctx.ref.id && active(p, ctx.root.id, at));
+  const credits = docs
+    .filter((doc) => counts(doc.data()))
+    .map((doc) => doc.get('uid'))
+    .sort();
+  return {
+    bucket: closing ? period?.id || 'outside' : 'pending',
+    action: closing?.id || null,
+    credits,
+  };
+}
+
+async function advance(ctx, admin) {
+  const votes = ctx.ref.collection('votes');
+  const checkpoint = projection(ctx);
+  return ctx.db.runTransaction(async (tx) => {
+    await authorize(ctx, tx, admin);
+    const prior = (await tx.get(checkpoint)).data() || {};
+    const [created, undone] = await Promise.all([
+      stream(tx, votes, 'at', prior.created, 120),
+      stream(tx, votes, 'undoneAt', prior.undone, 20),
+    ]);
+    if (!created.size && !undone.size) return false;
+    const events = [...created.docs, ...undone.docs];
+    const groups = new Map(events.map((doc) => [photoKey(doc.data()), []]));
+    const ids = [...new Set(events.map((doc) => doc.get('photo')))];
+    const queries = [];
+    for (let i = 0; i < ids.length; i += 30)
+      queries.push(
+        tx.get(
+          votes
+            .where('photo', 'in', ids.slice(i, i + 30))
+            .select(
+              'uid',
+              'at',
+              'active',
+              'batch',
+              'photo',
+              'final',
+              'decisionActions',
+              'sameTier',
+              'overturns',
+            ),
+        ),
+      );
+    const refs = [...groups.keys()].map((key) => checkpoint.collection('photos').doc(key));
+    const [before, ...pages] = await Promise.all([tx.getAll(...refs), ...queries]);
+    for (const page of pages) for (const doc of page.docs) groups.get(photoKey(doc.data()))?.push(doc);
+    const deltas = new Map();
+    function change(result, sign) {
+      if (!result || result.bucket === 'outside') return;
+      for (const uid of result.credits) {
+        const ref =
+          result.bucket === 'pending'
+            ? pending(ctx, uid)
+            : entry(ctx.ref.collection('leaderboards').doc(result.bucket), uid);
+        const previous = deltas.get(ref.path);
+        deltas.set(ref.path, { ref, delta: (previous?.delta || 0) + sign });
+      }
+    }
+    const done = new Set();
+    for (const [i, doc] of before.entries()) {
+      const result = outcome(ctx, groups.get(doc.id));
+      const old = doc.data();
+      if (!isDeepStrictEqual(old, result)) {
+        change(old, -1);
+        change(result, 1);
+        tx.set(refs[i], result);
+      }
+      done.add(doc.id);
+      // Keep the transaction bounded when many different reviewers are active.
+      if (deltas.size + done.size >= 400) break;
+    }
+    for (const { ref, delta } of deltas.values()) {
+      if (delta) tx.set(ref, { score: FieldValue.increment(delta) }, { merge: true });
+    }
+    // Never advance over an unprocessed photo. The same photo can have several
+    // receipts in either page. Applying its before/after delta is idempotent.
+    const next = {};
+    for (const [name, page, field] of [
+      ['created', created, 'at'],
+      ['undone', undone, 'undoneAt'],
+    ]) {
+      for (const doc of page.docs) {
+        if (!done.has(photoKey(doc.data()))) break;
+        next[name] = { time: doc.get(field), id: doc.id };
+      }
+    }
+    tx.set(checkpoint, next, { merge: true });
+    return done.size < groups.size || created.size === 120 || undone.size === 20;
+  });
+}
+
+async function standings(ctx, board, p, admin) {
+  return ctx.db.runTransaction(
+    async (tx) => {
+      await authorize(ctx, tx, admin);
+      const rows = [];
+      const candidates = board.collection('participants').where('score', '>', 0).orderBy('score', 'desc');
+      let last;
+      do {
+        const page = await tx.get((last ? candidates.startAfter(last) : candidates).limit(15));
+        const ranked = page.docs.filter((doc) => !doc.data().excluded);
+        if (ranked.length) {
+          const memberships = await tx.getAll(
+            ...ranked.map((doc) => ctx.root.collection('applications').doc(doc.id)),
+            { fieldMask: ['status', 'revokedAt', 'decidedAt'] },
+          );
+          for (const [i, doc] of ranked.entries()) {
+            if (accepted(memberships[i].data())) rows.push(doc);
+            if (rows.length === 10) break;
+          }
+        }
+        last = page.size === 15 && page.docs.at(-1);
+      } while (last && rows.length < 10);
+      const leaders = [];
+      if (rows.length) {
+        const profiles = rows.map((doc) => ctx.db.collection('profiles').doc(doc.id));
+        const [people, photos] = await Promise.all([
+          tx.getAll(...profiles, { fieldMask: ['firstName', 'lastName'] }),
+          tx.getAll(...profiles.map((doc) => doc.collection('media').doc('avatar')), {
+            fieldMask: ['thumbnail'],
+          }),
+        ]);
+        for (const [i, row] of rows.entries()) {
+          const person = people[i].data();
+          const first = person?.firstName?.trim().split(/\s+/)[0] || 'Reviewer';
+          const initial = Array.from(person?.lastName?.trim() || '')[0];
+          const photo = photos[i].get('thumbnail');
+          const score = row.get('score');
+          const previous = leaders.at(-1);
+          leaders.push({
+            ...(admin ? { member: row.id } : {}),
+            rank: previous?.score === score ? previous.rank : i + 1,
+            firstName: first.includes('@') ? 'Reviewer' : first,
+            lastName: initial ? initial.toUpperCase() + '.' : '',
+            thumbnail: Buffer.isBuffer(photo) ? photo.toString('base64') : null,
+            score,
+            you: row.id === ctx.user.uid,
+          });
+        }
+      }
+      const { prize, trophyRanks, appearanceRevision } = config(p, (await tx.get(board)).data());
+      let personal;
+      if (!admin) {
+        const [own, waiting] = await tx.getAll(entry(board, ctx.user.uid), pending(ctx, ctx.user.uid));
+        personal = {
+          score: own.get('score') || 0,
+          pending: waiting.get('score') || 0,
+          excluded: !!own.get('excluded'),
+        };
+      }
+      return {
+        endDate: p.endDate,
+        prize,
+        trophyRanks,
+        leaders,
+        endsAt: p.until,
+        ...(!admin ? { personal } : {}),
+        ...(admin ? { id: p.id, appearanceRevision, ended: ctx.clock() >= p.until } : {}),
+      };
+    },
+    { readOnly: true },
+  );
+}
+
+export async function leaderboard(ctx, input) {
+  const admin = input.admin === true;
+  requireThat(
+    Object.keys(input).every(
+      (k) => ['project', 'task', 'action', 'admin'].includes(k) || (admin && k === 'period'),
+    ),
+    400,
+    'Invalid leaderboard request',
+  );
+  const available = admin
+    ? ctx.contests
+        .filter((p) => p.task === ctx.ref.id && p.project === ctx.root.id && ctx.clock() >= p.from)
+        .sort((a, b) => b.from - a.from)
+    : [];
+  const p = admin
+    ? input.period
+      ? available.find((p) => p.id === input.period)
+      : available[0]
+    : currentPeriod(ctx);
+  if (!p) {
+    await ctx.db.runTransaction((tx) => authorize(ctx, tx, admin), { readOnly: true });
+    return { leaderboard: null };
+  }
+  const ref = boardRef(ctx.ref, p);
+  // Bound the work of a single request. Never announce a partial ranking.
+  for (let page = 0; page < 12; page++) {
+    if (!(await advance(ctx, admin))) {
+      const result = await standings(ctx, ref, p, admin);
+      if (admin) result.periods = available.map(({ id, endDate }) => ({ id, endDate }));
+      return { leaderboard: admin || currentPeriod(ctx) === p ? result : null };
+    }
+  }
+  return { updating: true };
+}

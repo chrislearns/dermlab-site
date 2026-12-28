@@ -53,6 +53,26 @@ Profiles require a phone number in international format. The local country picke
 
 The browser bundle in account/libphonenumber.mjs uses libphonenumber-js 1.13.19 with full metadata and the adjacent license notices. The entry exports parsePhoneNumberFromString as parse, getCountries and getCountryCallingCode from libphonenumber-js/max. Build with esbuild 0.28.2 for browser ESM and target ES2021. Refresh the numbering metadata when maintaining the form.
 
+## Review leaderboards
+
+An approved reviewer sees the active contest on the project page. Desktop shows up to ten people. On a phone, tap the first three to see the rest. The heading gives the inclusive end date. The first Derm1M contest runs from December 1, 2026 through January 31, 2027 in Eastern time. Members see first names, last initials, thumbnails or initials, scores and shared ranks. They cannot use the board to open other members' profiles.
+
+In the admin project view, choose **Leaderboard settings** to edit the prize and select trophy ranks. A trophy is a visual award. Open a ranked profile or use **View members** to exclude a member from both the leaderboard and prize, or to restore eligibility. Both operations preserve project access and review counts. Admin changes use revision checks and record the actor, time and change in that period's private history. Admins can access previous periods when the member view moves on.
+
+### Scoring and scheduling
+
+The timestamp of the decision that finalized the photo determines the competition period. An open photo adds to the reviewer's private pending count. All active credits including Unsure and late credits qualify when the photo reaches a final decision. If a decision is undone, points return to pending until a new final decision. A decision outside a scheduled contest adds no contest points. Undo removes credit. A same-tier overturn removes one point, even if the vote also has a higher-tier overturn. A higher-tier change alone preserves credit. A correction can restore it. Personal totals and adjudication records are independent. Equal scores share a rank. The system does not select a prize recipient in a tie.
+
+Before a new contest starts, add nonoverlapping periods to the server schedule in `.github/review/leaderboards.mjs` and publish through the normal release process. Specify the project, task, first midnight, exclusive midnight after the last day, prize and trophy ranks. Include the applicable UTC offset at each boundary. Keep previous ranges for admin lookup. Each period has its own scores, settings, audit events and exclusions. Authorized reads advance two transactional cursors through new reviews and undo events. They recalculate only the affected photos from the authoritative ledger. An admin can still see corrected results for photos finalized during a closed contest. No client has direct access to the underlying ledger or counters.
+
+A member's + count covers their own pending credits across contests. Only the validated score is shared. The pending count follows open photos into the next period and is never added to a closed period simply because of the vote date.
+
+### Personal invite links
+
+Choose **Invite a friend** on the project page or in the pending points dialog. One shareable link per member and project opens the application page, showing the inviter's first name and last initial. It grants no access. Only active public or unlisted projects taking applications can resolve links from approved members. The project must still pass its normal eligibility checks.
+
+**View invites** in the admin project view lists link opens, referred applications and their current approval status. Each page load counts once, including repeat visits. The referral is saved with the first application. Opening a link alone doesn't identify the visitor in the report. No email is sent.
+
 ## Applicant status
 
 Creating a profile does not create a project application. The applicant reviews their data and chooses **Submit application**. Show the receipt only after the write succeeds or a server read confirms a pending application with a complete qualification. Use the recorded submission time. People with an incomplete earlier attempt still see the update action.

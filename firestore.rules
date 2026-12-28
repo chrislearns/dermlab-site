@@ -250,6 +250,27 @@ service cloud.firestore {
         allow list: if admin() && page();
       }
 
+      // A referral can only accompany a first application in the same commit.
+      // It cannot confer an invitation, membership or a right to read any data.
+      match /referrals/{uid} {
+        function firstApplication() {
+          let path = /databases/$(database)/documents/projects/$(projectId)/applications/$(uid);
+          let submission = getAfter(path).data;
+          return !exists(path) && submission.status == 'pending' &&
+            submission.attempt == 1 && submission.submittedAt == request.time;
+        }
+        function validReferrer(code) {
+          let by = get(/databases/$(database)/documents/projects/$(projectId)/referralLinks/$(code)).data.uid;
+          let member = get(/databases/$(database)/documents/projects/$(projectId)/applications/$(by)).data;
+          return by != uid && member.status == 'accepted' && !('revokedAt' in member) &&
+            get(root()).data.privacy in ['anyone','unlisted'] && get(root()).data.applicationMethod == 'apply';
+        }
+        allow create: if verified() && request.auth.uid == uid &&
+          request.resource.data.keys().hasOnly(['code','at']) && request.resource.data.at == request.time &&
+          request.resource.data.code is string && request.resource.data.code.matches('^[A-Za-z0-9_-]{32}$') &&
+          firstApplication() && validReferrer(request.resource.data.code);
+      }
+
       match /applications/{uid} {
         function acceptingApplications() {
           let p = get(root()).data;

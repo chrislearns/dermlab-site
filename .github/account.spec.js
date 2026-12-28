@@ -985,9 +985,16 @@ test('member details open below actions and counts while admin details stay coll
     if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
     expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
     const personal = {count:146,yes:104,no:35,unsure:7,exclude:0};
+    if (req.postDataJSON().action === 'leaderboard') {
+      return route.fulfill({headers,json:{leaderboard:null}});
+    }
     if (req.postDataJSON().action === 'contributions') {
       expect(req.postDataJSON()).toEqual({admin:false,action:'contributions',project:study.id,task:'relevance'});
       return route.fulfill({headers,json:{personal,tutorialAvailable:true}});
+    }
+    if(req.postDataJSON().action==='referralReport'){
+      expect(req.postDataJSON().admin).toBe(true);
+      return route.fulfill({headers,json:{rows:[{name:'Amina Hassan',opens:4,applicants:[{name:'Alex Lee',status:'accepted'}]}]}});
     }
     expect(req.postDataJSON()).toEqual({admin:true,action:'progress',project:study.id,task:'relevance'});
     requests++;
@@ -1016,6 +1023,12 @@ test('member details open below actions and counts while admin details stay coll
   await admin.click();
   await expect(page).toHaveURL('/account/?view=admin#project/derm1m-review');
   await expect(page.locator('.batch-progress')).toContainText('400 of 1,626 resolved');
+  await page.getByRole('button',{name:'View invites'}).click();
+  const report=page.locator('dialog.invite-report');
+  await expect(report.locator('summary')).toContainText('4 opens · 1 applied · 1 approved');
+  await report.locator('summary').click();
+  await expect(report.locator('li')).toContainText('Alex Lee');
+  await report.getByRole('button',{name:'Close'}).click();
   await expect(page.locator('.project-management .personal-counts strong')).toHaveText(['146','104','35','7']);
   await expect(page.locator('.watch-tutorial')).toHaveCount(0);
   await expect(page.getByRole('link',{name:'Browse photos'})).toHaveAttribute('href','/account/review/?project=derm1m-review&task=relevance&mode=admin#photos');
@@ -1226,7 +1239,7 @@ test('optional signup photo previews locally, waits for consent, and retries wit
   await signIn(page);
   await expect(page.locator('.photo-title')).toHaveText('Add a profile photo');
   await expect(page.locator('#photo-file')).not.toHaveAttribute('required');
-  await expect(page.locator('#photo-help')).toHaveText('JPG, PNG or WebP · Up to 10 MB');
+  await expect(page.locator('#photo-help')).toHaveText('JPG, PNG or WebP · Up to 10 MB Project admins can see your thumbnail. It also appears beside your name on member leaderboards.');
   await page.locator('#firstName').fill('Alex');
   await page.locator('#lastName').fill('Lee');
   await expect(page.locator('#initials')).toHaveText('AL');
@@ -1407,4 +1420,141 @@ test('missing phone requires repair, national and international entries save con
   expect((await readState(page)).profile.phone).toBe('+390612345678');
   await page.locator('#sign-out').click();
   await expect(input).toHaveValue('');
+});
+
+test('the private leaderboard shows ten on desktop or three with an expandable phone dialog and clears on revocation',async({page,isMobile})=>{
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
+  const path='projects/'+study.id+'/applications/sample';
+  await page.addInitScript(({profile,study,path})=>Object.assign(window.fakeFirebase,{
+    signedIn:true,initialSession:true,profile,projects:[study],records:{[path]:{status:'accepted',qualification:profile.qualification}},
+  }),{profile,study,path});
+  const leaders=Array.from({length:10},(_,i)=>({rank:i+1,firstName:i===2?'MaximilianusLongFirstname':'Reviewer'+i,
+    lastName:'J.',you:i===2,score:325-i,thumbnail:i===1?tinyImage:null}));
+  const leaderboard={leaders,personal:{score:323,pending:77,excluded:false},endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box'};
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if (req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    if(req.postDataJSON().action==='contributions')return route.fulfill({headers,json:{personal:{count:456},tutorialAvailable:true}});
+    if(req.postDataJSON().action==='friendLink')return route.fulfill({headers,json:{code:'X'.repeat(32)}});
+    expect(req.postDataJSON()).toEqual({action:'leaderboard',project:study.id,task:'relevance'});
+    return route.fulfill({headers,json:{leaderboard}});
+  });
+  await page.goto('/account/#project/derm1m-review');
+  const card=page.locator('.contest>.contest-content');
+  await expect(card.locator('h2')).toHaveText('Ends on January 31, 2027');
+  await expect(card.locator('.contest-prize')).toContainText('Dermatology Surprise Gift Box');
+  await expect(card.locator('.ranking-row:visible')).toHaveCount(isMobile?3:10);
+  await expect(card.locator('.ranking-cup')).toHaveCount(2);
+  await expect(card.locator('.ranking-self small')).toHaveText('You');
+  await expect(card.locator('.ranking-score').first()).toHaveText('325');
+  await expect(card.locator('.member-avatar img')).toHaveCount(1);
+  await expect(page.locator('.personal-counts strong').first()).toHaveText('456');
+  const chip=card.locator('.pending-chip');
+  await expect(chip).toHaveCount(1);
+  await expect(chip).toContainText('+77');
+  if(!isMobile){
+    await chip.hover();
+    await expect(card.getByRole('tooltip')).toContainText('How do I get these');
+  }
+  await chip.click();
+  const help=page.locator('dialog.point-help');
+  await expect(help).toContainText('Unsure and late votes');
+  await help.getByRole('button',{name:'Invite a friend'}).click();
+  await expect(page.getByLabel('Personal invite link')).toHaveValue('https://dermlab.ai/account/#project/derm1m-review/invite/'+'X'.repeat(32));
+  await page.locator('.invite-dialog[open]').getByRole('button',{name:'Close'}).click();
+  const left=await page.locator('.screening-panel').boundingBox(),right=await card.boundingBox();
+  if(isMobile){
+    expect(right.y).toBeGreaterThan(left.y+left.height);
+    const expand=card.getByRole('button',{name:'View top 10'});
+    await expand.tap();
+    const modal=page.getByRole('dialog',{name:'Top 10 reviewers'});
+    await expect(modal.locator('.ranking-row:visible')).toHaveCount(10);
+    await modal.getByRole('button',{name:'Close'}).tap();
+    await expect(modal).toBeHidden();
+    const prize=card.locator('.contest-prize');
+    await prize.scrollIntoViewIfNeeded();
+    const tap=await prize.boundingBox();
+    await page.touchscreen.tap(tap.x+40,tap.y+tap.height/2);
+    await expect(modal).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+    await expand.tap();
+  }else{
+    expect(right.x).toBeGreaterThan(left.x+left.width);
+    await expect(card.locator('.contest-expand')).toBeHidden();
+  }
+  await checkLayout(page);
+  await page.evaluate(key=>{window.fakeFirebase.records[key].status='revoked';window.refreshAssignment()},path);
+  await expect(page.locator('.contest')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('Reviewer0');
+});
+
+test('an admin can hide and restore a person for a single contest with explicit confirmation',async({page})=>{
+  const records={'projects/signed/applications/sam':{...applicant,status:'accepted'}};
+  const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+  const person={firstName:'Sam',lastName:'Patel',id:'sam',role:'medical'};
+  const contest={task:'relevance',id:'period-1',excluded:false,revision:0,endDate:'2027-01-31',prize:'Example gift'};
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/project-members',route=>{
+    if (route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+    return route.fulfill({headers,json:route.request().postDataJSON().member?{...person,contests:[contest]}:{members:[person]}});
+  });
+  const changes=[];
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
+    const req=route.request();
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    const input=req.postDataJSON();
+    expect(input).toEqual({action:'setLeaderboardExclusion',project:'signed',task:'relevance',admin:true,
+      period:'period-1',member:'sam',excluded:changes.length===0,revision:changes.length});
+    changes.push(input.excluded);
+    return route.fulfill({headers,json:{excluded:input.excluded,revision:changes.length}});
+  });
+  await signIn(page,{profile,admin:true,projects:[signedStudy],records});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await click('View members');
+  await click('View profile for Sam Patel');
+  await click('Exclude from contest');
+  await click('Cancel');
+  expect(changes).toEqual([]);
+  await click('Exclude from contest');
+  await click('Confirm exclusion');
+  await expect(page.locator('.contest-access')).toContainText('Hidden from the leaderboard');
+  await click('Restore eligibility');
+  await click('Confirm restore');
+  await expect(page.locator('.contest-access')).toContainText('Eligible for the leaderboard');
+  expect(changes).toEqual([true,false]);
+  await checkLayout(page);
+});
+
+test('a friend invite opens the project and records the referral only when the attendee applies',async({page})=>{
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review',privacy:'unlisted',
+    eligibleUserTypes:['attending'],applicationMethod:'apply',questions:[]};
+  await page.addInitScript(({study,profile})=>Object.assign(window.fakeFirebase,{projects:[study],profile,admin:false}),{study,profile});
+  const code='X'.repeat(32);
+  let opens=0;
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/project-invite',route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(req.postDataJSON()).toEqual({project:study.id,code});
+    expect(req.headers().authorization).toBeUndefined();
+    opens++;
+    return route.fulfill({headers,json:{inviter:'Amina H.'}});
+  });
+  await page.goto('/account/#project/derm1m-review/invite/'+code);
+  await expect(page.locator('.invite-welcome')).toContainText('Amina H. invited you');
+  await page.getByRole('button',{name:'Sign in to apply'}).click();
+  await page.getByRole('button',{name:'Apply to join'}).click();
+  await expect(page.locator('.referral-note')).toContainText('Amina H.');
+  await page.getByRole('button',{name:'Submit application'}).click();
+  await expect(page.locator('.application-receipt')).toContainText('Application received!');
+  expect(opens).toBe(1);
+  const {records}=await readState(page);
+  expect(records['projects/derm1m-review/referrals/sample'].code).toBe(code);
+  expect(records['projects/derm1m-review/applications/sample'].status).toBe('pending');
+  await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
 });
