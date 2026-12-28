@@ -7,7 +7,7 @@
   <title>Account · DermLab</title>
   <meta name="theme-color" content="#080808">
   <link rel="icon" href="/assets/mark.svg">
-  <link rel="stylesheet" href="./account.css?v=12">
+  <link rel="stylesheet" href="./account.css?v=16">
   <link rel="stylesheet" href="./discovery.css?v=14">
   <link rel="stylesheet" href="./contributions.css?v=1">
   <link rel="stylesheet" href="./markdown.css?v=12">
@@ -15,7 +15,7 @@
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="./account.js?v=15"></script>
+  <script type="module" src="./account.js?v=16"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -77,8 +77,9 @@
           <label>First name<input id="firstName" required maxlength="80" autocomplete="given-name"></label>
           <label>Last name<input id="lastName" required maxlength="80" autocomplete="family-name"></label>
         </div>
-        <label>Institution<input id="institution" placeholder="University, hospital or lab" required maxlength="160" autocomplete="organization"></label>
         <label>User type<select id="userType" required><option value="">Select your role</option></select></label>
+        <label id="independent-option" hidden><input type="checkbox" id="independent">I’m contributing independently</label>
+        <label>Institution or organization<input id="institution" placeholder="University, hospital, lab or company" required maxlength="160" autocomplete="organization"></label>
         <label hidden>Institutional email<input id="institutionalEmail" type="email" maxlength="254" autocomplete="off" placeholder="name@hospital.org"></label>
         <div class="row" id="graduation" hidden>
           <label>Graduation month<select id="graduationMonth"><option value="">Month</option></select></label>

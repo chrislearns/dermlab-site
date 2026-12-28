@@ -33,9 +33,19 @@ Use the synopsis for one sentence of up to 180 characters. Cards fall back to th
 
 The renderer uses the lexer from marked 18.4.4, vendored from the npm package's lib/marked.esm.js as account/marked.mjs with its license. Keep the rendering allowlist in account/markdown.mjs when updating the dependency.
 
+## Profile roles and project eligibility
+
+Research and engineering roles use a verified account email. These contributors and people who
+choose Other may select Independent as their affiliation. Medical and student roles retain their
+institutional email requirements and trainees still provide their graduation month and year.
+
+Project admins opt into each application role. For Derm1M, only medical students, residents and
+attending physicians can apply. Editing a profile does not revise the approved application or
+grant any clinical permission.
+
 ## Visibility and discovery
 
-The Projects link opens /account/#projects. Each active project has a stable page at /account/#project/{id}. The account home shows personal activity and accessible projects. Draft and archived records are excluded from discovery. The application method is independent of visibility.
+The homepage introduces current research at #projects. Its directory link opens /account/#projects. Each active project has a stable page at /account/#project/{id}. The account home shows personal activity and accessible projects. Draft and archived records are excluded from discovery. The application method is independent of visibility.
 
 | Editor label | Stored privacy | Audience for active projects |
 | --- | --- | --- |

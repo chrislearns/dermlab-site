@@ -1,4 +1,4 @@
-import { types } from './qualification.mjs?v=12';
+import { types } from './qualification.mjs?v=16';
 import { markdown } from './markdown.mjs?v=12';
 
 export const audiences = { private: 'Private', public: 'Signed-in users', anyone: 'Anyone' };
@@ -87,7 +87,7 @@ export function projectEditor(projects) {
       for (const key of ['privacy', 'status', 'applicationMethod']) setting(key).value = project[key];
     }
     for (const check of options) {
-      check.disabled = project?.id === 'derm1m-review' && ['other', 'undergraduate'].includes(check.value);
+      check.disabled = project?.id === 'derm1m-review' && !['medical', 'resident', 'attending'].includes(check.value);
       check.checked = !check.disabled && !!project?.eligibleUserTypes?.includes(check.value);
     }
     toggleTypes();

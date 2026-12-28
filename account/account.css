@@ -66,6 +66,8 @@ input::placeholder{color:#938d89}
 input:hover{border-color:#ffffff80}
 input:focus{outline:none;border-color:var(--accent);background:#1c1512}
 form>label{margin-top:17px}
+#independent-option{display:flex;align-items:center;gap:10px;cursor:pointer}
+#independent{width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
 .actions{display:flex;gap:24px;align-items:center;margin-top:28px;flex-wrap:wrap}
 .details .intro{margin:16px 0 0;font-size:17px;max-width:420px}
 .art{pointer-events:none;position:absolute;inset:0 0 0 auto;width:68%;z-index:0;overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 47%)}

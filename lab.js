@@ -1,43 +1,36 @@
 'use strict';
-const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
-const models=[
- {name:'DermLab Embed',task:'Image embeddings',question:'Which images share visual features?',input:'One RGB image',output:'A vector of image features',use:'Compare images by the distance between their vectors. A retrieval study could test whether similar textures stay close across different cameras.',test:'Hold out entire patients and devices. Compare the nearest matches with and without borders, rulers and lighting changes.'},
- {name:'DermLab Trace',task:'Segmentation',question:'Where does a region begin and end?',input:'One image with an optional point prompt',output:'A pixel mask aligned with the input',use:'Outline a region of interest for review by an annotator. Compare its boundary with outlines drawn independently by several readers.',test:'Measure boundary error separately for faint edges, hair occlusion and low contrast. Keep disagreements between readers visible.'},
- {name:'DermLab Align',task:'Image–text retrieval',question:'Can a phrase retrieve a visual pattern?',input:'A text description and a collection of images',output:'A ranked list of images with similarity scores',use:'Search an image archive using descriptions such as “fine parallel lines.” Compare the results for several ways of describing the same pattern.',test:'Test synonyms and negation. Check whether the rankings change across image sources, skin tones and acquisition conditions.'}
-];
-const arrow='<svg aria-hidden="true"><use href="#out"/></svg>';
-const drawer=$('#drawer'), menu=$('nav');
-const show=(html)=>{
- $('#detail').innerHTML=html;
- if(!drawer.open)drawer.showModal();
- drawer.scrollTop=0;
- $('#drawer .close').focus({preventScroll:true});
-};
-models.forEach((m,i)=>{
- const row=document.createElement('button');
- row.className='row';
- row.innerHTML='<img src="assets/'+i+'.webp" alt=""><strong>'+m.name+'</strong><small>'+m.task+'</small><span class="micro">Preview</span><span class="circle">'+arrow+'</span>';
- row.onclick=()=>card(i);
- $('#index').append(row);
-});
-function card(i){
- const m=models[i];
- const entries=[['Research question',m.question],['Input',m.input],['Output',m.output],['Example study',m.use],['Evaluation plan',m.test]];
- const notice='Illustrative model card. No weights or performance results have been released. Research only.';
- show('<div class="micro">Preview / '+m.task+'</div><h2 id="detailTitle">'+m.name+'</h2><img src="assets/'+i+'.webp" alt=""><p>'+notice+'</p>'+entries.map(([k,v])=>'<h3>'+k+'</h3><p>'+v+'</p>').join('')+'<a class="primary" id="save">Download card (.md) ↓</a>');
- const file=['# '+m.name+' — '+m.task,notice,...entries.map(([k,v])=>'## '+k+'\n'+v)].join('\n\n');
- $('#save').href='data:text/markdown;charset=utf-8,'+encodeURIComponent(file);
- $('#save').download=m.name.replace(' ','-')+'-preview.md';
+const drawer = document.getElementById('drawer');
+const detail = document.getElementById('detail');
+const closePanel = drawer.querySelector('.close');
+
+for (const button of document.querySelectorAll('[data-panel]')) {
+  button.setAttribute('aria-haspopup', 'dialog');
+  button.addEventListener('click', () => {
+    const panel = document.getElementById(button.dataset.panel);
+    detail.replaceChildren(panel.content.cloneNode(true));
+    detail.querySelector('h2').id = 'detailTitle';
+    drawer.showModal();
+    drawer.scrollTop = 0;
+    closePanel.focus({ preventScroll: true });
+  });
 }
-all('.guide').forEach(btn=>btn.onclick=()=>{
- show('<div class="micro">Research resources</div><h2 id="detailTitle">Release <em>guide</em></h2><p>We are preparing our first public release. Until then, the index shows examples of the research questions and documentation you can expect.</p><h3>01 &nbsp; Choose a task</h3><p>Start with the output your study needs. Embeddings let you compare images, masks describe regions, and retrieval models rank matches to a query.</p><h3>02 &nbsp; Review the model card</h3><p>Compare your images with the training and evaluation settings. Look for differences in devices, lighting and representation across skin tones.</p><h3>03 &nbsp; Check the license</h3><p>Before using a checkpoint, confirm the terms for research, fine-tuning, redistribution and commercial applications.</p><h3>04 &nbsp; Reproduce a baseline</h3><p>Record the release version and file checksum. Run the supplied example first, then evaluate on independent, appropriately authorized data.</p><a class="primary" href="#models">Browse preview cards ↓</a>');
- $('#detail a').onclick=()=>drawer.close();
+closePanel.onclick = () => drawer.close();
+drawer.onclick = event => {
+  if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left) drawer.close();
+};
+const menu = document.getElementById('menu');
+const hamburger = document.getElementById('hamburger');
+function nav(open) {
+  menu.classList.toggle('open', open);
+  hamburger.setAttribute('aria-expanded', String(open));
+}
+hamburger.onclick = () => nav(!menu.classList.contains('open'));
+document.addEventListener('click', event => {
+  if (!hamburger.contains(event.target)) nav(false);
 });
-drawer.querySelector('.close').onclick=()=>drawer.close();
-drawer.onclick=e=>{if(e.target===drawer && e.clientX<drawer.getBoundingClientRect().left)drawer.close()};
-function nav(open){menu.classList.toggle('open',open);$('#hamburger').setAttribute('aria-expanded',open)}
-$('#hamburger').onclick=()=>nav(!menu.classList.contains('open'));
-document.addEventListener('click',e=>{if(!e.target.closest('#hamburger'))nav(false)});
-document.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&menu.classList.contains('open')){nav(false);$('#hamburger').focus()}
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && menu.classList.contains('open')) {
+    nav(false);
+    hamburger.focus();
+  }
 });

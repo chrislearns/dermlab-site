@@ -949,3 +949,56 @@ test('admins switch views directly on the project page and members get a compact
   await expect(page.locator('.project-management')).toHaveCount(0);
   await expect(page.locator('.joined-project')).toBeVisible();
 });
+
+test('research and engineering profiles can join independently without clinical details', async ({ page }) => {
+  await signIn(page, {projects: [webStudy]});
+  await page.locator('#firstName').fill('Alex');
+  await page.locator('#lastName').fill('Lee');
+  const role = page.locator('#userType');
+  await role.selectOption('resident');
+  await page.locator('#institutionalEmail').fill('alex@hospital.org');
+  for (const label of ['Researcher', 'Data Scientist', 'Software Engineer', 'AI Engineer', 'AI Researcher']) {
+    await role.selectOption({label});
+    await expect(page.locator('#institutionalEmail')).toBeHidden();
+    await expect(page.locator('#graduation')).toBeHidden();
+    await expect(page.locator('#otherType')).toBeHidden();
+  }
+  await page.locator('#independent').check();
+  await expect(page.locator('#institution')).toBeHidden();
+  await page.locator('#agree').check();
+  await checkLayout(page);
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#heading')).toHaveText('My projects');
+  expect((await readState(page)).profile).toMatchObject({ institution:'Independent', agreement:profile.agreement });
+  expect((await readState(page)).profile.qualification).toEqual({type:'ai_researcher'});
+  await page.locator('.project-link').first().click();
+  await expect(page.locator('.application-box')).toContainText('outside');
+  await page.locator('#project-return').click();
+  await openEditor(page);
+  await expect(page.locator('#independent')).toBeChecked();
+  await expect(page.locator('#save-profile')).toBeDisabled();
+  await role.selectOption('medical');
+  await expect(page.locator('#independent')).toBeHidden();
+  await expect(page.locator('#institution')).toHaveValue('');
+  await expect(page.locator('#graduationMonth')).toBeVisible();
+  await expect(page.locator('#institutionalEmail')).toBeVisible();
+  await role.selectOption('ai_engineer');
+  await page.locator('#institution').fill('Sample Research Group');
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#heading')).toHaveText('My projects');
+  expect((await readState(page)).profile.qualification).toEqual({type:'ai_engineer'});
+  expect((await readState(page)).profile.institution).toBe('Sample Research Group');
+});
+
+test('Derm1M only offers clinical eligibility even as the role list grows', async ({ page }) => {
+  const project = {...webStudy, id:'derm1m-review', eligibleUserTypes:['attending','resident','medical']};
+  await signIn(page, {profile,admin:true,projects:[project]});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'Edit project'}).click();
+  await expect(page.locator('#project-types input:enabled')).toHaveCount(3);
+  await expect(page.locator('#project-types input:checked')).toHaveCount(3);
+  for (const value of ['ai_researcher', 'ai_engineer', 'other', 'undergraduate'])
+    await expect(page.locator('#project-types [value=' + value + ']')).toBeDisabled();
+  await checkLayout(page);
+});

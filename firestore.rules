@@ -8,6 +8,9 @@ service cloud.firestore {
 
     function validQualification(q) {
       return q is map && (
+        // These roles use the account's verified email. They carry no clinical credentials.
+        (q.type in ['ai_researcher', 'ai_engineer', 'researcher', 'data_scientist', 'software_engineer'] &&
+          q.keys().hasOnly(['type'])) ||
         (q.type == 'other' && q.keys().hasOnly(['type', 'other']) && providedText(q.other, 25)) ||
         (q.type in ['medical', 'resident', 'undergraduate', 'attending'] &&
           q.email is string && q.email.size() <= 254 &&
@@ -139,8 +142,9 @@ service cloud.firestore {
       }
       function eligibleTypes(d) {
         let types = d.get('eligibleUserTypes', []);
-        return types is list && types.size() <= 5 && types.size() == types.toSet().size() &&
-          types.hasOnly(['attending','resident','medical','undergraduate','other']) &&
+        return types is list && types.size() == types.toSet().size() &&
+          types.hasOnly(['attending', 'resident', 'medical', 'undergraduate', 'other',
+            'ai_researcher', 'ai_engineer', 'researcher', 'data_scientist', 'software_engineer']) &&
           (projectId != 'derm1m-review' || types.hasOnly(['medical', 'resident', 'attending'])) &&
           (d.applicationMethod == 'closed' || types.size() > 0);
       }
