@@ -4,7 +4,7 @@ import { inviteCode, invitation, welcome } from './invites.mjs?v=3';
 import { showLeaderboard } from './leaderboard.mjs?v=3';
 import { showContributions } from './contributions.mjs?v=1';
 import { reviewPath, screening } from './review-link.mjs?v=3';
-import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=17';
+import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=18';
 import { plainCopy } from './markdown.mjs?v=12';
 
 import { audience, describe, eligibleType, completeQualification } from './qualification.mjs?v=16';
@@ -316,6 +316,24 @@ function application(box, p, account, api, current, watch) {
   };
 }
 
+// Signed-out artwork has no relationship to the member list. No leaderboard
+// endpoint, portrait, initials, score, count or member ID is needed.
+function guestBoard(signIn) {
+  const panel = el('aside', '', 'contest guest-board');
+  panel.setAttribute('aria-label', 'Leaderboard preview');
+  const heading = el('h2', 'Reviewer leaderboard');
+  const rows = el('div', '', 'guest-rows');
+  rows.setAttribute('aria-hidden', 'true');
+  for (let i=1; i<=10; i++) {
+    const row = el('div', '', 'guest-row');
+    row.append(el('span', String(i), 'ranking-position'), el('i'), el('b'), el('s'));
+    rows.append(row);
+  }
+  const unlock = button('Sign in to view', signIn, 'text');
+  panel.append(heading, rows, el('p','Rankings are visible to approved project members.'), unlock);
+  return panel;
+}
+
 async function landing(api, id, account, host, current, title, signIn, openReview, watch, members, badges) {
   const uid = account?.user.uid;
   const [snapshot, submission, directInvitation, review, referral] = await Promise.all([
@@ -415,7 +433,8 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
     }
   } else {
     host.replaceChildren(box, overview);
-    if (!p.outcome && p.referral) host.prepend(welcome(p.referral));
+    if (!account && p.id === screening.project) box.after(guestBoard(signIn));
+    if (!p.outcome && p.referral) box.before(welcome(p.referral));
     else if (!p.outcome && inviteCode())
       host.prepend(el('p', 'We couldn’t verify this invite. You can still view the project below.', 'invite-welcome'));
   }

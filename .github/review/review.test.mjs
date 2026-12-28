@@ -1494,3 +1494,38 @@ test('admin contributions start with the latest vote across pages, filters and e
   await rejects(f.admin('report', { from: 'invalid' }), 400);
   await rejects(f.call('a', 'report', { cursor: first.cursor }));
 });
+
+test('attending assignments and prefetch drain tier 3, then 2, then 1 before ending',async()=>{
+ const f=await fixture([0,0],6);
+ await overlap(f,['resident/1','attending/1','attending/2']);
+ const directory=f.ref.collection('batches').doc('00').collection('queue').doc('0');
+ const initial=(await directory.get()).data();
+ for (let i=0;i<4;i++){
+   const key='p'+i;
+   const rest=Object.fromEntries(Object.keys(initial).filter(k=>k!==key).map(k=>[k,null]));
+   const saved=(await directory.get()).data();
+   await directory.update(rest);
+   await f.vote('a','unsure');
+   await f.vote('b','unsure');
+   if(i<2) await f.vote('resident','unsure');
+   delete saved[key];
+   await directory.update(saved);
+ }
+ const first=await f.lease('attending');
+ await f.submit('attending','prefetch',first);
+ const staged=await participantData(f,'attending');
+ assert.deepEqual(staged.reviewBuffer.map(x=>x.tier),[3,2,2,1,1]);
+ for(const tier of [3,3,2,2,1,1]){
+   const next=await f.lease('attending');
+   assert.equal((await participantData(f,'attending')).review.current.tier,tier);
+   await f.vote('attending','yes',next);
+ }
+ assert.equal((await f.lease('attending')).token,undefined);
+ const actions=await db.collection('activityLog').where('uid','==',f.uid('attending')).get();
+ assert.equal(actions.size,6);
+ for(const event of actions.docs){
+   assert.equal(event.data().action,'vote');
+   assert.equal(event.data().source,'service');
+   assert.ok(!Object.hasOwn(event.data(),'photo')&&!Object.hasOwn(event.data(),'answer'));
+ }
+});

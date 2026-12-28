@@ -69,6 +69,7 @@ export function projectEditor(projects) {
   function close() {
     session = null;
     preview.open = false;
+    get('approval').open = false;
     rendered.replaceChildren();
     dialog.close();
     form.reset();
@@ -80,6 +81,10 @@ export function projectEditor(projects) {
     get('action').textContent = project ? 'Edit' : 'New';
     save.textContent = project ? 'Save changes' : 'Create draft';
     get('name').value = project?.name ?? '';
+    get('name').oninput = () => { get('email-title').textContent = get('name').value.trim() || 'your project'; };
+    get('name').oninput();
+    get('welcome').value = project?.approvalEmail?.welcome ?? '';
+    get('instructions').value = project?.approvalEmail?.instructions ?? '';
     get('synopsis').value = project?.synopsis ?? '';
     get('description').value = project?.description ?? '';
     get('access').hidden = !project;
@@ -123,6 +128,16 @@ export function projectEditor(projects) {
       if (!selected.length) { error.textContent = 'Choose at least one eligible user type.'; return; }
       details.eligibleUserTypes = selected;
     }
+    const welcome = get('welcome').value.trim();
+    const instructions = get('instructions').value.trim();
+    if ([welcome,instructions].some(text => /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|https?:|www\.|\b[\w-]+\.[a-z]{2,}\b|@/i.test(text))) {
+      get('approval').open = true;
+      error.textContent = 'Use plain text without links or email addresses in the approval email.';
+      return;
+    }
+    const previous = active.project?.approvalEmail;
+    if (welcome !== (previous?.welcome ?? '') || instructions !== (previous?.instructions ?? ''))
+      details.approvalEmail = {templateId: 1, welcome, instructions};
     const synopsis = get('synopsis').value.trim();
     if (synopsis !== (active.project?.synopsis ?? '')) details.synopsis = synopsis;
     save.disabled = cancel.disabled = true;

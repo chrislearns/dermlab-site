@@ -1,0 +1,141 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID, randomBytes } from 'node:crypto';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { Webhook } from 'svix';
+import { mailEvents, webhookSecret } from './mail-events.mjs';
+import { server } from './server.mjs';
+import { activity } from './activity.mjs';
+
+assert.ok(
+  process.env.FIRESTORE_EMULATOR_HOST?.startsWith('127.0.0.1:') ||
+    process.env.FIRESTORE_EMULATOR_HOST?.startsWith('localhost:'),
+);
+const app = initializeApp({ projectId: 'demo-dermlab-events' });
+const db = getFirestore(app);
+after(() => deleteApp(app));
+
+async function serve(t, user) {
+  const secret = 'whsec_' + randomBytes(32).toString('base64');
+  const signer = new Webhook(secret);
+  const verify = webhookSecret({ getAccessToken: async () => ({ access_token: 'test' }) }, async (url) => {
+    assert.ok(url.endsWith('dermlab-mail-events/versions/latest:access'));
+    return { ok: true, json: async () => ({ payload: { data: Buffer.from(secret).toString('base64') } }) };
+  });
+  const http = server(
+    async (token) => {
+      if (token !== 'verified') throw Error();
+      return user;
+    },
+    null,
+    null,
+    null,
+    null,
+    { mailEvents: mailEvents(db, verify), activity: activity(db) },
+  );
+  await new Promise((resolve) => http.listen(0, '127.0.0.1', resolve));
+  t.after(() => http.close());
+  const post = async (path, body, headers = {}) =>
+    (
+      await fetch('http://127.0.0.1:' + http.address().port + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body,
+      })
+    ).status;
+  const send = (payload, id = 'msg_' + randomUUID(), tamper = false, date = new Date()) => {
+    const body = JSON.stringify(payload);
+    const headers = {
+      'svix-id': id,
+      'svix-timestamp': String(Math.floor(date.getTime() / 1000)),
+      'svix-signature': signer.sign(id, date, body),
+    };
+    return post('/mail-events', body + (tamper ? ' ' : ''), headers);
+  };
+  return { post, send };
+}
+
+test('signed delivery events are private, idempotent, order independent and linked to the send', async (t) => {
+  const { send, post } = await serve(t);
+  const id = randomBytes(32).toString('hex');
+  const doc = db.doc('emailLog/' + id);
+  const email_id = randomUUID();
+  const at = Date.now();
+  const recipient = 'approved@example.test';
+  const data = {
+    from: 'DermLab <notifications@dermlab.ai>',
+    to: [recipient],
+    subject: 'Welcome',
+    email_id,
+    tags: { dermlab_id: id },
+    raw: 'do not save',
+  };
+  const event = (status, offset = 0) => ({
+    type: 'email.' + status,
+    created_at: new Date(at + offset).toISOString(),
+    data,
+  });
+  await doc.create({ kind: 'approval', subject: data.subject, recipient });
+  assert.equal(await post('/mail-events', '{}'), 401);
+  assert.equal(await send(event('delivered'), undefined, true), 401);
+  assert.equal(await send(event('delivered'), undefined, false, new Date(at - 400000)), 401);
+  assert.equal(await send(event('opened')), 204);
+  assert.equal((await doc.get()).data().deliveryStatus, undefined);
+  const key = 'msg_' + randomUUID();
+  for (let i = 0; i < 2; i++) assert.equal(await send(event('delivered'), key), 204);
+  assert.equal(await send(event('sent', -1000)), 204);
+  const record = (await doc.get()).data();
+  assert.equal(record.providerId, email_id);
+  assert.equal(record.deliveryStatus, 'delivered');
+  assert.equal(record.needsAttention, false);
+  assert.equal((await doc.collection('events').get()).size, 2);
+  assert.equal(await send(event('complained', 1000)), 204);
+  assert.equal((await doc.get()).data().needsAttention, true);
+  assert.doesNotMatch(JSON.stringify((await doc.get()).data()), /do not save/);
+});
+
+test('direct provider sends can be found by receipt and bounce reason without storing raw details', async (t) => {
+  const { send } = await serve(t);
+  const email_id = randomUUID();
+  const data = {
+    from: 'notifications@dermlab.ai',
+    to: ['a@example.test'],
+    email_id,
+    bounce: { type: 'Permanent', subType: 'Suppressed', message: 'provider details' },
+  };
+  const date = new Date().toISOString();
+  assert.equal(await send({ type: 'email.bounced', created_at: date, data }), 204);
+  const entry = (await db.doc('emailLog/resend-' + email_id).get()).data();
+  assert.equal(entry.deliveryStatus, 'bounced');
+  assert.equal(entry.bounceType, 'Permanent');
+  assert.doesNotMatch(JSON.stringify(entry), /provider details/);
+});
+
+test('verified login is counted once across restored sessions and browsers cannot forge service activity', async (t) => {
+  const user = { uid: randomUUID(), auth_time: Math.floor(Date.now() / 1000), email: 'private@example.test' };
+  const { post } = await serve(t, user);
+  const call = (input) => post('/activity', JSON.stringify(input), { Authorization: 'Bearer verified' });
+  assert.equal(await post('/activity', '{}'), 401);
+  for (const invalid of [
+    { action: 'signIn' },
+    { action: 'vote' },
+    { action: 'session', uid: 'x' },
+    { action: 'project', project: '/?secret' },
+    { action: 'session', text: 'comment' },
+  ])
+    assert.equal(await call(invalid), 400);
+  assert.equal(await call({ action: 'session' }), 204);
+  assert.equal(await call({ action: 'session' }), 204);
+  assert.equal(await call({ action: 'project', project: 'study' }), 204);
+  const actions = async () =>
+    (await db.collection('activityLog').where('uid', '==', user.uid).get()).docs.map((d) => d.data());
+  assert.equal((await actions()).filter((x) => x.action === 'signIn').length, 1);
+  user.auth_time -= 3600;
+  await call({ action: 'session' });
+  assert.equal((await actions()).filter((x) => x.action === 'signIn').length, 1);
+  user.auth_time += 3599;
+  await call({ action: 'session' });
+  assert.equal((await actions()).filter((x) => x.action === 'signIn').length, 2);
+  assert.doesNotMatch(JSON.stringify(await actions()), /private@example/);
+});

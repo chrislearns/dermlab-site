@@ -1,3 +1,4 @@
+import { logVote } from './activity.mjs';
 import { readCalendar, saveCompetition, competitionMembers } from './competitions.mjs';
 import { friendLink, referralReport } from './invites.mjs';
 import { contests, leaderboard, setExclusion, setPresentation } from './leaderboards.mjs';
@@ -664,6 +665,7 @@ async function decide(ctx, input) {
           [key]: { lastVote: null, current: null },
         });
         response = { vote: null };
+        logVote(tx,ctx,id,'lateVote',!!comment);
         tx.create(op, { signature, response, at: timestamp() });
         return response;
       }
@@ -709,6 +711,7 @@ async function decide(ctx, input) {
       response = { vote: id, checkCompletion: !!state.final && !following };
     }
     const { comments, ...receipt } = response;
+    logVote(tx,ctx,id,undo?'undo':'vote',!!comment);
     tx.create(op, { signature, response: receipt, at: timestamp() });
     // The one-time key is returned only on commit, never in the request log.
     return following ? { ...response, next: following } : response;

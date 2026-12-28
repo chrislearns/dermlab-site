@@ -803,3 +803,25 @@ test('approval sender settings, quotas and private receipts are inaccessible eve
     await assertFails(getDocs(query(collection(db,'approvalMail'),limit(5))));
   }
 });
+
+test('approval template inputs are bounded plain text and only editable by admins',async()=>{
+ const id='custom-approval';
+ const config={templateId:1,welcome:'Welcome!',instructions:'Watch the tutorial.'};
+ await admin.create({...projectData(id),approvalEmail:config});
+ assert.deepEqual((await admin.get(id)).data().approvalEmail,config);
+ await assertFails(service(user('reader')).update(id,{approvalEmail:config}));
+ for(const unsafe of [{templateId:2},{to:'test'},{welcome:'www.fake.org'},{instructions:'https://fake.org'},{instructions:'x'.repeat(361)},{welcome:'Hello\r\nBcc'}])
+  await assertFails(admin.update(id,{approvalEmail:{...config,...unsafe}}));
+ await assertSucceeds(admin.update(id,{approvalEmail:{...config,welcome:'Thank you.'}}));
+});
+
+test('clients cannot see or forge mail and activity logs, including event history',async()=>{
+ for(const db of [env.unauthenticatedContext().firestore(),user('reader'),user('admin')]){
+  for(const path of ['emailLog','emailLog/example/events','activityLog']){
+    const target=doc(db,path+'/example');
+    await assertFails(getDoc(target));
+    await assertFails(setDoc(target,{action:'signIn'}));
+    await assertFails(getDocs(query(collection(db,path),limit(5))));
+  }
+ }
+});

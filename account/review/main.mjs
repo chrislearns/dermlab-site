@@ -1,3 +1,4 @@
+import { track } from '../activity.mjs?v=1';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { profileIssues } from '../qualification.mjs?v=18';
@@ -8,7 +9,7 @@ import {
   getFirestore,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import { review } from './review.mjs?v=8';
+import { review } from './review.mjs?v=9';
 import { management } from './admin.mjs?v=7';
 import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=3';
 
@@ -61,6 +62,8 @@ function start() {
       return;
     }
     started = true;
+    void track(user, 'session');
+    void track(user, admin ? 'adminReviewPage' : mode === 'tutorial' ? 'tutorialPage' : 'reviewPage', project);
     const permission = admin
       ? doc(db, 'projectAdmins', user.uid)
       : doc(db, 'projects', project, 'applications', user.uid);

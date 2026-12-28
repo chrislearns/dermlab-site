@@ -8,6 +8,13 @@ const el = (tag, text, cls) => {
   if (cls) node.className = cls;
   return node;
 };
+const arrowSymbols = { ArrowRight: '→', ArrowLeft: '←', ArrowDown: '↓' };
+function keyBoxes(choice) {
+  const keys = el('span', '', 'shortcut-keys');
+  keys.append(el('kbd', choice.key));
+  if (arrowSymbols[choice.arrow]) keys.append(' or ', el('kbd', arrowSymbols[choice.arrow]));
+  return keys;
+}
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function review(call, adjudicate, openTutorial = false) {
@@ -240,11 +247,12 @@ export function review(call, adjudicate, openTutorial = false) {
     get('introChoices').replaceChildren();
     const undoHelp = get('undoHelp');
     get('answerHelp').replaceChildren();
-    options = task.presentation.choices.map((choice) =>
-      adjudicate && choice.id === 'unsure'
-        ? { ...choice, id: 'exclude', label: 'Unreviewable', key: 'X' }
-        : choice,
-    );
+    // Older releases did not include the secondary Unsure shortcut.
+    options = task.presentation.choices.map((choice) => {
+      if (choice.id !== 'unsure') return choice;
+      if (adjudicate) return { ...choice, id: 'exclude', label: 'Unreviewable', key: 'X', arrow: null };
+      return { ...choice, arrow: 'ArrowDown' };
+    });
     for (const choice of options) {
       const button = el('button', '', 'choice');
       button.id = choice.id;
@@ -257,7 +265,7 @@ export function review(call, adjudicate, openTutorial = false) {
       use.setAttribute('href', '#' + choice.icon);
       icon.setAttribute('aria-hidden', 'true');
       icon.append(use);
-      button.append(icon, choice.label, el('kbd', choice.key));
+      button.append(icon, choice.label, keyBoxes(choice));
       button.onclick = () => choose(choice);
       controls.append(button);
       const term = el('dt', choice.label);
@@ -268,8 +276,7 @@ export function review(call, adjudicate, openTutorial = false) {
       get('introChoices').append(row);
       const shortcut = el('div', '', 'row');
       const keys = el('dd');
-      keys.append(el('kbd', choice.key));
-      if (choice.arrow) keys.append(' or ', el('kbd', choice.swipe === 'left' ? '←' : '→'));
+      keys.append(keyBoxes(choice));
       shortcut.append(term.cloneNode(true), keys);
       get('answerHelp').append(shortcut);
     }

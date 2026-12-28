@@ -282,6 +282,11 @@ test('admins create private drafts with a required start date and optional end d
   await page.locator('#project-name').fill('  Sample project  ');
   await page.locator('#project-synopsis').fill('  Improve dataset quality.  ');
   await page.locator('#project-description').fill('  Review photos.  ');
+  await page.locator('#project-approval summary').click();
+  await expect(page.locator('#project-email-title')).toHaveText('Sample project');
+  await page.locator('#project-welcome').fill('Thank you for joining.');
+  await page.locator('#project-instructions').fill('Watch the introduction.');
+  await page.locator('#project-approval summary').click();
   await page.locator('#project-save').click();
   expect((await readState(page)).writes).toEqual([]);
   await page.locator('#project-start').fill('2026-12-26');
@@ -299,6 +304,7 @@ test('admins create private drafts with a required start date and optional end d
   expect(writes[0].path).toMatch(/^projects\/[0-9a-f-]{36}$/);
   expect(writes[0].data).toMatchObject({
     name: 'Sample project', synopsis: 'Improve dataset quality.', description: 'Review photos.', type: 'general',
+    approvalEmail: {templateId:1, welcome:'Thank you for joining.', instructions:'Watch the introduction.'},
     privacy: 'private', status: 'draft', applicationMethod: 'closed', endDate: null,
   });
   expect(await page.evaluate(() => window.fakeFirebase.writes[0].data.startDate.toISOString()))
@@ -1207,7 +1213,9 @@ test('independent project applicants get an additional required review', async (
   expect((await readState(page)).writes[0].data.independentReview).toBe(true);
 });
 
-test('unlisted Derm1M can be shared with guests and appears in signed-in discovery only', async ({ page }) => {
+test('unlisted Derm1M can be shared with guests and appears in signed-in discovery only', async ({ page, isMobile }) => {
+  const requests=[];
+  page.on('request', r => { if (r.url().includes('.run.app/')) requests.push(r.url()); });
   const study = {...webStudy, id:'derm1m-review', name:'Derm1M Review', privacy:'unlisted'};
   await page.addInitScript(({profile,study}) => Object.assign(window.fakeFirebase, {profile, projects:[study]}), {profile,study});
   await page.goto('/account/#projects');
@@ -1217,6 +1225,13 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await expect(page.locator('#heading')).toHaveText(study.name);
   await expect(page.locator('.project-copy')).toBeVisible();
   await expect(page.locator('.project-meta')).toContainText('Unlisted');
+  const guest=page.getByRole('complementary',{name:'Leaderboard preview'});
+  await expect(guest).toBeVisible();
+  await expect(guest.locator('.guest-row:visible')).toHaveCount(isMobile?3:10);
+  await expect(guest.locator('img,svg,canvas,video,[src],a,[title],[data-uid]')).toHaveCount(0);
+  expect(await guest.locator('.guest-rows').textContent()).toBe('12345678910');
+  expect(requests).toEqual([]);
+  await checkLayout(page);
   await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
   await page.getByRole('button',{name:'Sign in to apply'}).click();
   await expect(page.getByRole('button',{name:'Apply to join'})).toBeVisible();

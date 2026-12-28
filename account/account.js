@@ -1,13 +1,14 @@
+import { track } from './activity.mjs?v=1';
 import { directoryPath, inAppPath, projectId, routeKey, routePath } from './project-routes.mjs?v=1';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
 import { approvalBadges } from './approval-badges.mjs?v=2';
-import { projects } from './projects.mjs?v=20';
+import { projects } from './projects.mjs?v=21';
 import { profilePhoto } from './profile-photo.mjs?v=1';
-import { collaboration } from './collaboration.mjs?v=1';
-import { discovery } from './discovery.mjs?v=22';
-import { overview } from './overview.mjs?v=20';
+import { collaboration } from './collaboration.mjs?v=2';
+import { discovery } from './discovery.mjs?v=23';
+import { overview } from './overview.mjs?v=21';
 import { applicationReview } from './reviews.mjs?v=20';
 import { memberDirectory } from './members.mjs?v=3';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
@@ -42,8 +43,9 @@ async function initialize() {
     read: user => getDocFromServer(doc(database, 'profiles', user.uid, 'media', 'avatar')),
     refresh: refreshForm,
   });
-  const api = projects(database, firestore);
-  const showCollaboration = collaboration(database, firestore);
+  let lastPage;
+  const api = projects(database, firestore, (event,id) => { void track(auth.currentUser,event,id); });
+  const showCollaboration = collaboration(database, firestore, () => auth.currentUser);
   const members = memberDirectory(api, () => isAdmin && adminView && savedProfile ? auth.currentUser : null);
   const badges = approvalBadges(api);
   const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications, members, badges);
@@ -128,6 +130,10 @@ async function initialize() {
     const wasEditing = document.body.dataset.screen === 'edit';
     const screen = loading ? 'loading' : id ? 'project' : directory ? 'directory' : !user ? (signup ? 'signup' : 'signin') :
       savedProfile && proposing ? 'propose' : adminHome ? 'admin' : home ? 'home' : editing ? 'edit' : enrolling ? 'complete' : 'problem';
+    const page = screen === 'project' && adminView ? 'adminProject' : screen;
+    const pageKey = [user?.uid, page, id].join('/');
+    if (user && !loading && pageKey !== lastPage) void track(user, page, id);
+    lastPage = pageKey;
     document.body.dataset.screen = screen;
     document.body.classList.toggle('proposing', proposing);
     const titles = {
@@ -331,6 +337,7 @@ async function initialize() {
   };
   signOutButton.onclick = async () => {
     try {
+      void track(auth.currentUser, 'signOutRequested');
       await signOut(auth);
     } catch {
       message.textContent = 'Could not sign out. Try again.';
@@ -338,6 +345,7 @@ async function initialize() {
   };
 
   onAuthStateChanged(auth, async user => {
+    if (user) void track(user, 'session');
     const active = ++revision;
     const initial = active === 1;
     stopRole?.();
@@ -441,6 +449,7 @@ async function initialize() {
       const stored = receipt ? { ...values, agreement } : (await getDocFromServer(profileRef(user))).data();
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
       if (!hasCurrentAgreement(stored) || Object.keys(profileIssues(stored)).length) throw new Error('Profile incomplete');
+      void track(user, !receipt && !previousReceipt && !updating ? 'accountCreated' : 'profileSaved');
       savedProfile = stored;
       updating = false;
       previousReceipt = null;
@@ -492,6 +501,7 @@ async function initialize() {
     submit.disabled = true;
     try {
       await verifyBeforeUpdateEmail(user, address);
+      void track(user, 'emailChangeRequested');
       if (auth.currentUser?.uid !== user.uid) return;
       emailForm.reset();
       emailMessage.textContent = 'Open the verification link in your new inbox, then select Refresh verified email.';
