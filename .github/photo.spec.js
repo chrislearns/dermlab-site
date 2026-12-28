@@ -134,6 +134,7 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
         return route.fulfill({ headers, contentType: 'application/octet-stream', body });
       }
       case 'next':
+        if (state.switchBatch && state.votes.length === 1) return json({...lease,batch:'01'});
         return json(state.votes.length === 3 ? { cursor: null } : lease);
       case 'browse':
         return json({
@@ -235,6 +236,18 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
       case 'resume':
       case 'release':
       case 'dashboard':
+        if (state.multiple) {
+          const batches = state.multiple;
+          if (input.action === 'release') {
+            batches.find(b => b.id === input.batch).status = 'open';
+            state.latest = input.batch;
+          }
+          if (['pause','resume'].includes(input.action))
+            batches.find(b => b.id === input.batch).status = input.action === 'pause' ? 'paused' : 'open';
+          return json({batches, parallelReleases:true, activeVersion:1, current:state.latest || '00',
+            viewed:input.focus || input.batch || state.latest || '00', queues:[700,842,81,3,0],
+            extraTiers:[], releaseStatus:{reviewed:1526,throughFirst:784,alerts:['firstReview']}});
+        }
         if (input.action === 'configure') {
           if (input.extraTiers) state.extraTiers = input.extraTiers;
         }
@@ -851,4 +864,52 @@ test('source captions follow the displayed photo and clear on pause or return to
   await page.locator('#no').click();
   await expect(caption).toContainText('No caption available.');
   await expect(caption).toBeVisible();
+});
+
+test('an admin can confirm the next release above the current progress and switch between open batches',async({page})=>{
+  const state=await visit(page,'admin');
+  await expect(page.locator('#batchTitle')).toContainText('resolved');
+  state.multiple = [{ id:'00',size:1626,status:'open' },{ id:'01',size:1614,status:'unreleased' },{ id:'02',size:1542,status:'unreleased' }];
+  await page.locator('#refresh').click();
+  const release=page.locator('#release');
+  await expect(release).toBeEnabled();
+  await expect(release).toBeInViewport();
+  await expect(page.locator('#batch')).toHaveValue('01');
+  await expect(page.locator('#releaseAlerts')).toContainText('Unfinished photos will stay in review');
+  await release.click();
+  await expect(page.locator('#releaseTitle')).toHaveText('Release batch 01?');
+  await expect(page.locator('#releaseDetails')).toContainText('1,614 photos');
+  await expect(page.locator('#releaseDetails')).toContainText('Unfinished photos');
+  await page.locator('#confirmId').fill('00');
+  await expect(page.locator('#confirm')).toBeDisabled();
+  await page.locator('#cancel').click();
+  expect(state.events.filter(e=>e.action==='release')).toEqual([]);
+  await release.click();
+  await page.locator('#confirmId').fill('01');
+  await page.locator('#confirm').click();
+  await expect(page.locator('#adminMessage')).toContainText('Batch 01 released');
+  expect(state.events.filter(e=>e.action==='release')).toMatchObject([{batch:'01',confirm:'01',alongside:'00'}]);
+  await expect(page.locator('#batch')).toHaveValue('02');
+  await expect(page.locator('#viewBatch')).toHaveValue('01');
+  await page.locator('#viewBatch').selectOption('00');
+  await expect(page.locator('#currentBatch')).toContainText('Batch 00 · open');
+  await page.getByRole('button',{name:'Pause batch'}).click();
+  await expect(page.locator('#currentBatch')).toContainText('Batch 00 · paused');
+  expect(state.multiple.map(b=>b.status)).toEqual(['paused','open','unreleased']);
+  await checkLayout(page);
+});
+
+test('a reviewer switches releases silently and undo is sent to the last voted photo',async({page})=>{
+  const state=await visit(page);
+  state.switchBatch=true;
+  await page.locator('#begin').click();
+  await page.locator('#yes').click();
+  await expect.poll(()=>state.events.filter(e=>e.action==='image').map(e=>e.batch)).toEqual(['00','01']);
+  await expect(page.locator('#workspace')).not.toContainText(/batch|tier|queue/i);
+  await expect(page.locator('#yes')).toBeEnabled();
+  await page.keyboard.press('Control+z');
+  await expect.poll(()=>state.events.filter(e=>e.action==='undo').map(e=>e.batch)).toEqual(['00']);
+  await expect.poll(()=>state.events.filter(e=>e.action==='image').map(e=>e.batch)).toEqual(['00','01','00']);
+  expect(state.events.filter(e=>e.action==='next').every(e=>e.acrossBatches)).toBe(true);
+  await checkLayout(page);
 });

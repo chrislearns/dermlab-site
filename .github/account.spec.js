@@ -365,8 +365,9 @@ test('public directory filters audiences and sign-in returns to the project to a
   await expect(page).toHaveURL('/projects/?project=web');
   await expect(page.locator('#heading')).toHaveText(webStudy.name);
   await expect(page.locator('.project-meta')).toContainText('Anyone');
-  await page.getByRole('button', { name: 'Sign in to apply' }).click();
-  await page.getByRole('button', { name: 'Apply to join' }).click();
+  await page.getByRole('button', { name: 'Join Project' }).click();
+  await expect(page.locator('.application-box')).toContainText('You haven’t applied yet');
+  await page.getByRole('button', { name: 'Join Project' }).click();
   await expect(page.locator('.application-box:visible')).toContainText(profile.institution);
   const answer = page.getByLabel('What interests you?');
   await answer.fill('   ');
@@ -395,7 +396,7 @@ test('public directory filters audiences and sign-in returns to the project to a
   await expect(page.locator('.application-box')).toContainText('Pending review');
   await expect(page.locator('.application-receipt')).toContainText('No further action is needed.');
   await expect(page.locator('.application-receipt')).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole('button', { name: 'Apply to join' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Join Project' })).toHaveCount(0);
   await page.locator('#sign-out').click();
   await expect(page.locator('#home')).toBeEmpty();
   expect(await page.evaluate(() => typeof window.refreshAssignment)).toBe('undefined');
@@ -407,8 +408,8 @@ test('creating an account is separate from submitting and the receipt stays abov
   await update(page, { projects: [project] });
   await page.goto('/account/#project/web');
   const button = name => page.getByRole('button', { name, exact: true });
-  await expect(button('Sign in to apply')).toBeInViewport({ ratio: 1 });
-  await button('Sign in to apply').click();
+  await expect(button('Join Project')).toBeInViewport({ ratio: 1 });
+  await button('Join Project').click();
   await expect(page.locator('#intro')).toContainText('Then review and submit');
   await page.fill('#firstName', 'Alex');
   await page.fill('#lastName', 'Lee');
@@ -422,11 +423,11 @@ test('creating an account is separate from submitting and the receipt stays abov
   await button('Create account and continue').click();
   await expect(page.locator('#message')).toHaveText('Account created.');
   await expect(page.locator('.application-box')).toContainText('You haven’t applied yet');
-  await expect(button('Apply to join')).toBeInViewport({ ratio: 1 });
-  await button('Apply to join').click();
+  await expect(button('Join Project')).toBeInViewport({ ratio: 1 });
+  await button('Join Project').click();
   await button('Cancel').click();
   expect((await readState(page)).writes.map(w => w.path)).toEqual(['profiles/sample']);
-  await button('Apply to join').click();
+  await button('Join Project').click();
   await button('Submit application').click();
   const receipt = page.getByRole('region', { name: 'Application submitted' });
   await expect(receipt).toBeInViewport({ ratio: 1 });
@@ -498,7 +499,7 @@ test('private invitations, memberships and application outcomes stay associated 
   await expect(page.locator('a[href="/projects/?project=signed"]')).toContainText('Member');
   await expect(page.locator('a[href="/projects/?project=restricted"]')).toContainText('Invited');
   await page.locator('a[href="/projects/?project=restricted"]').click();
-  await expect(page.getByRole('button', { name: 'Apply to join' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Join Project' })).toBeVisible();
   await page.locator('#project-return').click();
   await page.locator('a[href="/projects/?project=web"]').click();
   await page.getByRole('button', { name: 'Apply again' }).click();
@@ -1264,8 +1265,8 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await page.keyboard.press('Escape');
   await checkLayout(page);
   await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
-  await page.getByRole('button',{name:'Sign in to apply'}).click();
-  await expect(page.getByRole('button',{name:'Apply to join'})).toBeVisible();
+  await page.getByRole('button',{name:'Join Project'}).click();
+  await expect(page.getByRole('button',{name:'Join Project'})).toBeVisible();
   await page.locator('#my-projects').click();
   await expect(page).toHaveURL('/projects/');
   await expect(page.locator('.project-link')).toContainText(study.name);
@@ -1642,8 +1643,9 @@ test('a friend invite opens the project and records the referral only when the a
   await page.goto('/account/#project/derm1m-review/invite/'+code);
   await expect(page).toHaveURL('/projects/derm1m-review/#invite/'+code);
   await expect(page.locator('.invite-welcome')).toContainText('Amina H. invited you');
-  await page.getByRole('button',{name:'Sign in to apply'}).click();
-  await page.getByRole('button',{name:'Apply to join'}).click();
+  await page.getByRole('button',{name:'Join Project'}).click();
+  await expect(page.locator('.application-box')).toContainText('You haven’t applied yet');
+  await page.getByRole('button',{name:'Join Project'}).click();
   await expect(page.locator('.referral-note')).toContainText('Amina H.');
   await page.getByRole('button',{name:'Submit application'}).click();
   await expect(page.locator('.application-receipt')).toContainText('Application received!');
@@ -1849,7 +1851,7 @@ test('a direct project visit resumes after an existing member completes their pr
   await page.locator('#country').selectOption('CA');
   await page.locator('#save-profile').click();
   await expect(page).toHaveURL(address);
-  await expect(page.getByRole('button',{name:'Apply to join'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Join Project'})).toBeVisible();
   expect((await readState(page)).writes.map(w=>w.path)).toEqual(['profiles/sample']);
 });
 

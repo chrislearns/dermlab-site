@@ -16,7 +16,7 @@ import {
   guardInput,
   batchRef,
   eligibleTiers,
-  versionRef,
+  openBatches,
   scope,
   readyKey,
   queueWidth,
@@ -35,6 +35,7 @@ const lifetime = 15 * 60 * 1000;
 const participant = (s, ctx) => s.ref.collection('participants').doc(ctx.user.uid);
 const totalRef = (ctx, uid) => ctx.ref.collection('totals').doc(uid);
 const sessionKey = (s) => (s.role === 'admin' ? 'adjudication' : 'review');
+const lastKey = (s) => sessionKey(s) + 'Last';
 const imageRef = (s, id) => s.ref.collection('items').doc(id);
 const voteRef = (ctx, id) => ctx.ref.collection('votes').doc(id);
 function validate(s, input, undo = false) {
@@ -43,8 +44,7 @@ function validate(s, input, undo = false) {
       s.batch &&
       (s.batch.status === 'open' || (undo && s.batch.status === 'complete')) &&
       s.batch.id === input.batch &&
-      s.batch.version === input.version &&
-      !s.task.staging,
+      s.batch.version === input.version,
   );
 }
 function leased(item, current, uid, now) {
@@ -126,7 +126,7 @@ async function withCaption(ctx, input, lease) {
   if (!id || !ctx.store.caption) return lease;
   let caption, downloaded;
   try {
-    const value = ctx.store.caption(ctx.bucket, input.batch, id);
+    const value = ctx.store.caption(ctx.bucket, lease.batch ?? input.batch, id);
     downloaded = !!value?.then;
     caption = await value;
   } catch {
@@ -137,8 +137,9 @@ async function withCaption(ctx, input, lease) {
   if (downloaded) {
     // A cold archive read may outlive a grant or assignment.
     await ctx.db.runTransaction(async tx => {
-      const state = await scope(ctx, tx, input.admin);
-      validate(state, input);
+      const batch = lease.batch ?? input.batch;
+      const state = await scope(ctx, tx, input.admin, false, batch);
+      validate(state, { ...input, batch });
       const { item } = await loadLease(tx, ctx, state, lease);
       conflict(item.id === id && item.tier >= 2);
     }, { readOnly: true });
@@ -196,9 +197,19 @@ async function info(ctx, input) {
   return ctx.db.runTransaction(async (tx) => {
     const s = await scope(ctx, tx, input.admin, input.action === 'info');
     const { definition: d, batch } = s;
-    const totals = (await tx.get(totalRef(ctx, ctx.user.uid))).data();
-    const session = batch && (await tx.get(participant(s, ctx))).data()?.[sessionKey(s)];
-    const last = session?.lastVote && (await tx.get(imageRef(s, session.lastPhoto))).data();
+    const data = (await tx.get(totalRef(ctx, ctx.user.uid))).data() || {};
+    const { reviewLast, adjudicationLast, ...totals } = data;
+    const pointer = data[lastKey(s)];
+    let prior = s;
+    if (pointer?.batch && pointer.batch !== batch?.id && input.acrossBatches) {
+      const ref = batchRef(ctx, pointer.batch);
+      const previous = (await tx.get(ref)).data();
+      if (previous?.version === d.version && ['open','complete'].includes(previous.status))
+        prior = { ...s, ref, batch: previous, tiers: eligibleTiers(d, previous, s.role) };
+    }
+    const session = prior.batch && (await tx.get(participant(prior, ctx))).data()?.[sessionKey(prior)];
+    const last = session?.lastVote && (pointer === undefined || pointer?.vote === session.lastVote)
+      && (await tx.get(imageRef(prior, session.lastPhoto))).data();
     if (input.action === 'acknowledge') {
       conflict(input.version === d.version && input.revision === d.onboarding.revision);
       if (!s.acknowledged)
@@ -226,9 +237,10 @@ async function info(ctx, input) {
       status: batch?.status || 'unreleased',
       totals: totals || {},
       lastVote:
-        last && last.latest === session.lastVote && s.tiers.includes(last.votes.at(-1)?.tier)
+        last && last.latest === session.lastVote && prior.tiers.includes(last.votes.at(-1)?.tier)
           ? session.lastVote
           : null,
+      ...(last && prior !== s ? { lastVoteBatch: prior.batch.id } : {}),
     };
   });
 }
@@ -306,36 +318,67 @@ async function* candidates(ctx, s, person, preferred) {
   } while (pages.length);
 }
 
+// Restore existing assignments first. For new work compare the highest
+// eligible candidate in each open batch. Older releases win equal tiers.
+// Directory hints never authorize a photo. Recheck the candidate in this
+// transaction with the batch's pinned coverage and the user's own history.
 async function next(ctx, input) {
   return ctx.db.runTransaction(async (tx) => {
-    const s = await scope(ctx, tx, input.admin);
-    if (s.batch?.status === 'complete' && s.batch.id === input.batch) return { cursor: null };
-    validate(s, input);
-    const previous = (await tx.get(participant(s, ctx))).data() || {};
-    const session = previous[sessionKey(s)] || {};
-    if (session.current) {
-      const item = (await tx.get(imageRef(s, session.current.photo))).data();
-      if (
-        leased(item, session.current, ctx.user.uid, ctx.clock()) &&
-        session.current.tier === item.tier &&
-        allowed(s, previous, item, item.tier)
-      )
-        return publicLease(session.current, item);
+    const s = await scope(ctx, tx, input.admin, false, input.batch);
+    const ids = input.acrossBatches === true ? openBatches(s.task) : [input.batch];
+    if (s.batch?.status === 'complete' && !ids.some(id => id !== input.batch)) return { cursor: null };
+    validate(s, input, true);
+    if (!ids.length) return { cursor: null };
+    const refs = ids.map(id => batchRef(ctx, id));
+    const reads = refs.map(ref => ref.collection('participants').doc(ctx.user.uid));
+    const other = refs.filter(ref => ref.id !== input.batch);
+    const docs = await tx.getAll(...reads, ...other);
+    const batches = new Map(docs.slice(ids.length).map(doc => [doc.id, doc.data()]));
+    const queues = [];
+    for (const [index, ref] of refs.entries()) {
+      const batch = ref.id === input.batch ? s.batch : batches.get(ref.id);
+      if (batch?.status !== 'open' || batch.version !== input.version) continue;
+      const tiers = eligibleTiers(s.definition, batch, s.role);
+      const state = { ...s, ref, batch, tiers };
+      const person = docs[index].data() || {};
+      const session = person[sessionKey(state)] || {};
+      queues.push({ state, person, session });
     }
-    const preferred = downloaded(s, ctx, previous, input);
-    for await (const hint of candidates(ctx, s, previous, preferred)) {
-      const item = (await tx.get(imageRef(s, hint.photo))).data();
-      if (!eligible(ctx, s, previous, item, hint)) continue;
-      const unlock = hint.ticket?.until > ctx.clock() ? hint.ticket : null;
-      return assign(tx, ctx, s, item, { ...session, suspended: null }, previous, { unlock });
+    const route = (state, result) => {
+      if (state.batch.id !== input.batch) result.batch = state.batch.id;
+      return result;
+    };
+    // A correction temporarily takes precedence over its parked next photo.
+    const assigned = queues.filter(q => q.session.current)
+      .sort((a, b) => Number(!!b.session.replaces) - Number(!!a.session.replaces));
+    for (const { state, person, session: { current } } of assigned) {
+      const item = (await tx.get(imageRef(state, current.photo))).data();
+      if (leased(item, current, ctx.user.uid, ctx.clock()) &&
+          current.tier === item.tier && allowed(state, person, item, item.tier))
+        return route(state, publicLease(current, item));
     }
-    return { cursor: null };
+    let best;
+    for (const { state, person, session } of queues) {
+      const tiers = state.tiers.filter(tier => tier > (best?.item.tier || 0));
+      if (!tiers.length) continue;
+      const preferred = state.batch.id === input.batch ? downloaded(state, ctx, person, input) : [];
+      for await (const hint of candidates(ctx, { ...state, tiers }, person, preferred)) {
+        const item = (await tx.get(imageRef(state, hint.photo))).data();
+        if (!eligible(ctx, state, person, item, hint)) continue;
+        best = { state, item, session, person, unlock: hint.ticket?.until > ctx.clock() ? hint.ticket : null };
+        break;
+      }
+      if (best?.item.tier === s.tiers[0]) break;
+    }
+    if (!best) return { cursor: null };
+    const { state, item, session, person, unlock } = best;
+    return route(state, assign(tx, ctx, state, item, { ...session, suspended: null }, person, { unlock }));
   });
 }
 
 async function prefetch(ctx, input) {
   return ctx.db.runTransaction(async (tx) => {
-    const s = await scope(ctx, tx, input.admin);
+    const s = await scope(ctx, tx, input.admin, false, input.batch);
     validate(s, input);
     const { person, session } = await loadLease(tx, ctx, s, input);
     conflict(session.current.served);
@@ -373,7 +416,7 @@ async function prefetch(ctx, input) {
 async function preview(ctx, input) {
   const check = () =>
     ctx.db.runTransaction(async (tx) => {
-      const s = await scope(ctx, tx, input.admin);
+      const s = await scope(ctx, tx, input.admin, false, input.batch);
       validate(s, input);
       const person = (await tx.get(participant(s, ctx))).data();
       const ticket = person && buffered(s, ctx, person).find((entry) => entry.id === input.id);
@@ -416,7 +459,7 @@ async function loadLease(tx, ctx, s, input) {
 async function image(ctx, input) {
   async function check(served = false) {
     return ctx.db.runTransaction(async (tx) => {
-      const s = await scope(ctx, tx, input.admin);
+      const s = await scope(ctx, tx, input.admin, false, input.batch);
       validate(s, input);
       const { item, session, person } = await loadLease(tx, ctx, s, input);
       if (served && !session.current.served) {
@@ -550,7 +593,12 @@ async function warmCandidate(ctx, s, person, issued, input) {
   const preferred = downloaded(s, ctx, person, input);
   if (!preferred.length) return;
   for await (const hint of candidates(ctx, s, person, preferred)) {
-    if (hint.photo !== issued.photo) return hint.ticket ? hint : undefined;
+    if (hint.photo === issued.photo) continue;
+    const ids = openBatches(s.task);
+    // Let next() compare the other batches before opening a lower tier.
+    if (input.acrossBatches === true && ids.length > 1 &&
+        (ids[0] !== s.batch.id || hint.tier !== s.tiers[0])) return;
+    return hint.ticket ? hint : undefined;
   }
 }
 
@@ -579,7 +627,7 @@ async function decide(ctx, input) {
   let attempt = 0;
   const response = await ctx.db.runTransaction(async (tx) => {
     attempt++;
-    const s = await scope(ctx, tx, input.admin);
+    const s = await scope(ctx, tx, input.admin, false, input.batch);
     const [operation, member] =
       s.ref && s.batch?.id === input.batch ? await tx.getAll(op, participant(s, ctx)) : [await tx.get(op)];
     const old = operation.data();
@@ -595,14 +643,6 @@ async function decide(ctx, input) {
     }
     if (questionRevision !== undefined)
       conflict(questionRevision === (s.task.displayQuestion?.revision || 1));
-    if (!undo && s.batch?.id !== input.batch) {
-      // A new release may have started while the last page was still open.
-      s.ref = batchRef(ctx, input.batch);
-      s.batch = (await tx.get(s.ref)).data();
-      conflict(s.batch?.status === 'complete');
-      const pinned = (await tx.get(versionRef(ctx.ref, s.batch.version))).data();
-      s.tiers = eligibleTiers(pinned, s.batch, s.role);
-    }
     if (undo) validate(s, input, true);
     else
       conflict(
@@ -616,7 +656,9 @@ async function decide(ctx, input) {
     let response, following;
     if (undo) {
       const session = person?.[key];
-      conflict(session?.lastVote && session.lastVote === input.vote);
+      const pointer = (await tx.get(totalRef(ctx, uid))).get(lastKey(s));
+      conflict(session?.lastVote && session.lastVote === input.vote &&
+        (pointer === undefined || (pointer?.vote === input.vote && pointer.batch === input.batch)));
       const item = (await tx.get(imageRef(s, session.lastPhoto))).data();
       const last = item.votes.at(-1);
       const tier = last?.tier;
@@ -632,7 +674,10 @@ async function decide(ctx, input) {
       const event = { id, kind: 'undo', uid, reverses: input.vote, tier, role: s.role };
       reverseComment(tx, imageRef(s, item.id), item, input.vote);
       record(tx, ctx, s, item, item.votes.slice(0, -1), event);
-      if (s.batch.status === 'complete') tx.update(s.ref, { status: 'open', completedAt: null });
+      if (s.batch.status === 'complete') {
+        tx.update(s.ref, { status: 'open', completedAt: null });
+        tx.update(ctx.ref, { openBatches: [...new Set([...openBatches(s.task), s.batch.id])] });
+      }
       // Park the already loaded next photo until this correction is submitted.
       response = assign(
         tx,
@@ -708,6 +753,7 @@ async function decide(ctx, input) {
           ...answered(s, person, item.slot, true),
           [key]: { lastVote: null, current: null },
         });
+        tx.set(totalRef(ctx, uid), { [lastKey(s)]: null }, { merge: true });
         response = { vote: null };
         logVote(tx,ctx,id,'lateVote',!!comment);
         tx.create(op, { signature, response, at: timestamp() });
@@ -754,6 +800,8 @@ async function decide(ctx, input) {
       // An active next photo proves this batch still has work.
       response = { vote: id, checkCompletion: !!state.final && !following };
     }
+    // One undo per member and mode, even after an automatic batch switch.
+    tx.set(totalRef(ctx, uid), { [lastKey(s)]: undo ? null : { batch: s.batch.id, vote: id } }, { merge: true });
     const { comments, ...receipt } = response;
     logVote(tx,ctx,id,undo?'undo':'vote',!!comment);
     tx.create(op, { signature, response: receipt, at: timestamp() });
@@ -870,7 +918,7 @@ export function createService({ db, bucket, store = archive, projects = catalog,
       case 'adminComment':
         return inspect(ctx, input);
       case 'dashboard':
-        return dashboard(ctx);
+        return dashboard(ctx, input.focus);
       case 'configure':
       case 'pause':
       case 'resume':

@@ -45,12 +45,12 @@ export function lowerComments(item, tier) {
 
 // Only aggregate data is loaded on the project page. This read never opens
 // the archive, allocates a review, or changes the batch.
-async function progress(ctx) {
+async function progress(ctx, focus) {
   return ctx.db.runTransaction(async (tx) => {
     const { task } = await authorize(ctx, tx, true);
     const personal = await contributions(ctx, tx);
     if (!task.current) return { batch: null, personal };
-    const ref = batchRef(ctx, task.current);
+    const ref = batchRef(ctx, focus ?? task.current);
     const batch = (await tx.get(ref)).data();
     conflict(batch && ['open', 'paused', 'complete'].includes(batch.status));
     return { batch: batch.id, status: batch.status, size: batch.size, ...await releaseProgress(tx,ref,batch), personal };
@@ -173,7 +173,7 @@ export async function inspect(ctx, input) {
   requireThat(input.admin === true);
   switch (input.action) {
     case 'progress':
-      return progress(ctx);
+      return progress(ctx, input.focus);
     case 'browse':
       return browse(ctx, input);
     case 'browseImage':

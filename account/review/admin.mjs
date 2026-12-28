@@ -1,4 +1,4 @@
-import { releaseAlerts } from '../release-alerts.mjs?v=1';
+import { releaseAlerts } from '../release-alerts.mjs?v=2';
 import { showContributions } from '../contributions.mjs?v=1';
 import { inspector } from './inspector.mjs?v=1';
 
@@ -47,6 +47,7 @@ export function management(call, memberLink) {
   const gallery = inspector(call);
   const message = get('adminMessage');
   const list = get('batch');
+  const viewed = get('viewBatch');
   const filters = get('filters');
   const results = get('results');
   const confirm = get('confirmRelease');
@@ -80,13 +81,18 @@ export function management(call, memberLink) {
   }
   function selectBatch() {
     selection = data.batches.find((b) => b.id === list.value);
-    const current = data.batches.find((b) => b.id === data.current);
-    release.disabled =
-      changedTiers() ||
-      !selection ||
-      !['unreleased', 'staging'].includes(selection.status) ||
-      (data.staging && selection.id !== data.staging) ||
-      !!(current && current.status !== 'complete');
+    const reason = changedTiers()
+      ? 'Save your changes to the review tiers before releasing photos.'
+      : !selection
+        ? 'All batches have been released.'
+        : data.staging && selection.id !== data.staging
+          ? 'Finish preparing the current release first.'
+          : !data.parallelReleases && data.batches.some(b => ['open', 'paused'].includes(b.status))
+            ? 'The review service is updating. Refresh in a few minutes to release more photos.'
+            : '';
+    release.disabled = !!reason;
+    get('releaseHint').textContent = reason;
+    get('releaseHint').hidden = !reason;
     release.textContent = selection?.status === 'staging' ? 'Continue release' : 'Release batch';
   }
   function display(snapshot) {
@@ -94,7 +100,11 @@ export function management(call, memberLink) {
     data = { extraTiers: [], ...snapshot };
     get('admin').hidden = false;
     get('status').textContent = 'Derm1M Review · v' + data.activeVersion;
-    const active = data.batches.find((b) => b.id === data.current);
+    const active = data.batches.find((b) => b.id === (data.viewed || data.current));
+    const released = data.batches.filter(b => ['open','paused','complete'].includes(b.status));
+    viewed.replaceChildren(...released.map(b => new Option('Batch ' + b.id.toUpperCase() + ' · ' + b.status, b.id)));
+    get('viewBatchLabel').hidden = released.length < 2;
+    if (active) viewed.value = active.id;
     const staging = data.batches.find((b) => b.id === data.staging);
     releaseAlerts(get('releaseAlerts'),active && !staging && {...data.releaseStatus,size:active.size},
       data.batches.some(b=>b.status==='unreleased'));
@@ -153,11 +163,12 @@ export function management(call, memberLink) {
     list.replaceChildren();
     get('filterBatch').replaceChildren(new Option('All batches', ''));
     for (const b of data.batches) {
-      list.add(new Option(b.id.toUpperCase() + ' · ' + count(b.size) + ' photos · ' + b.status, b.id));
+      if (data.staging ? b.id === data.staging : b.status === 'unreleased')
+        list.add(new Option(b.id.toUpperCase() + ' · ' + count(b.size) + ' photos', b.id));
       get('filterBatch').add(new Option(b.id.toUpperCase(), b.id));
     }
-    list.value =
-      data.staging || selected || data.batches.find((b) => b.status === 'unreleased')?.id || data.current;
+    if (Array.from(list.options).some(o => o.value === selected)) list.value = selected;
+    list.disabled = list.options.length < 2;
     get('filterBatch').value = previous;
     get('coverage').hidden = get('activeTiers').hidden = !active && !staging;
     get('activeTiers').textContent = describeTiers((staging || active)?.extraTiers);
@@ -168,7 +179,8 @@ export function management(call, memberLink) {
     saveTiers.disabled = true;
     get('tierStatus').textContent = data.staging ? 'Tier settings are locked during staging.' : '';
     selectBatch();
-    gallery.configure(data);
+    viewed.disabled = !!data.staging;
+    gallery.configure({ ...data, current: active?.id });
   }
   get('copyReview').onclick = async () => {
     const fallback = get('linkFallback');
@@ -188,6 +200,7 @@ export function management(call, memberLink) {
     choice.onchange = () => {
       const dirty = changedTiers();
       saveTiers.disabled = !dirty;
+      viewed.disabled = dirty || !!data.staging;
       get('tierStatus').textContent = dirty ? 'Save your changes before releasing a batch.' : '';
       selectBatch();
     };
@@ -196,13 +209,20 @@ export function management(call, memberLink) {
       display(await call('configure', { extraTiers: selectedTiers(), previousTiers: data.extraTiers }));
       get('tierStatus').textContent = 'Saved for future batches.';
     });
+  viewed.onchange = () => run(async () => {
+    const focus = viewed.value;
+    viewed.value = data.viewed || data.current;
+    display(await call('dashboard', { focus }));
+  });
   list.onchange = selectBatch;
   release.onclick = () => {
     if (release.disabled) return;
     get('releaseTitle').textContent = 'Release batch ' + selection.id.toUpperCase() + '?';
     get('releaseDetails').textContent =
       count(selection.size) +
-      ' photos will become available to approved reviewers.\n\n' +
+      ' photos will become available to approved reviewers.' +
+      (data.batches.some(b => b.status === 'open') ? ' Unfinished photos in open batches will stay in review.' : '') +
+      '\n\n' +
       describeTiers(data.extraTiers);
     get('confirmId').value = '';
     get('confirm').disabled = true;
@@ -223,10 +243,11 @@ export function management(call, memberLink) {
         await call('release', {
           batch: selection.id,
           confirm: typed,
+          ...(data.current && data.parallelReleases ? { alongside: data.current } : {}),
           extraTiers: data.extraTiers,
         }),
       );
-      message.textContent = 'Batch released.';
+      message.textContent = 'Batch ' + typed.toUpperCase() + ' released.';
     });
   };
 
@@ -363,9 +384,10 @@ export function management(call, memberLink) {
     pending=true;
     const prior=data;
     try{
-      const progress=await call('progress');
+      const focus = data.viewed && data.viewed !== data.current ? data.viewed : undefined;
+      const progress=await call('progress', { focus });
       if (closed || prior!==data) return;
-      if (progress.batch!==data.current || progress.status==='complete' && data.batches.find(b=>b.id===data.current)?.status!=='complete'){
+      if (progress.batch!==(focus || data.current) || progress.status!==data.batches.find(b=>b.id===progress.batch)?.status){
         if (!confirm.open && !changedTiers()) get('refresh').click();
         return;
       }

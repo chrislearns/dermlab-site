@@ -9,11 +9,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://dermlab-223b5.firebaseapp.com; style-src 'self'; img-src 'self' blob:; media-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Derm1M Review · DermLab</title>
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="/account/review/style.css?v=10">
+<link rel="stylesheet" href="/account/review/style.css?v=11">
 <link rel="stylesheet" href="/account/contributions.css?v=1">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="/account/review/main.mjs?v=17"></script>
+<script type="module" src="/account/review/main.mjs?v=18"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -121,8 +121,14 @@
   </div>
   <div id="adminMessage" role="status"></div>
   <label id="linkFallback" hidden>Review link<input readonly id="memberLink"></label>
+  <div class="options" id="releasePanel">
+    <label>Next batch<select id="batch"></select></label>
+    <button id="release" type="button" class="action" aria-describedby="releaseHint" disabled>Release batch</button>
+    <p id="releaseHint" aria-live="polite" hidden></p>
+  </div>
   <section class="personal-counts" id="adminContributions" hidden></section>
   <section class="summary">
+    <label id="viewBatchLabel" hidden>View released batch<select id="viewBatch"></select></label>
     <div>
       <div class="counter" id="currentBatch"></div>
       <h2 id="batchTitle"></h2>
@@ -186,10 +192,6 @@
     </div>
     <div class="tier-save"><button class="pill" id="saveTiers" disabled>Save tiers</button><span id="tierStatus" role="status"></span></div>
   </details>
-  <div class="options">
-    <label>Batch<select id="batch"></select></label>
-    <button id="release" type="button" class="action">Release batch</button>
-  </div>
   <h2>Contributions</h2>
   <form id="filters">
     <label>Reviewer ID<input name="uid" placeholder="All reviewers" maxlength="128"></label>

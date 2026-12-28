@@ -37,6 +37,6 @@ export function releaseAlerts(host, data, canRelease = true) {
         (data.size - data.throughFirst).toLocaleString() +
         ' left in Tier 1',
     );
-  if (!ready) add('span', 'Plan the next release. The current photos must be resolved first.');
+  if (!ready && canRelease) add('span', 'You can release more photos now. Unfinished photos will stay in review.');
   else if (canRelease) add('span', 'Review the next batch and confirm its release when ready.');
 }
