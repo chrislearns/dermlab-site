@@ -2,7 +2,7 @@ import { completeQualification } from './qualification.mjs?v=16';
 
 // Supply the same modular Firestore SDK used by the signed-in account.
 // Firestore rules enforce permissions and transitions even for raw SDK callers.
-export function projects(db, sdk) {
+export function projects(db, sdk, record = () => {}) {
   const { doc, collection, getDocFromServer, getDocsFromServer, setDoc, updateDoc,
     writeBatch, query, where, limit, startAfter, serverTimestamp } = sdk;
   const project = id => doc(db, 'projects', id);
@@ -21,7 +21,9 @@ export function projects(db, sdk) {
       batch.delete(grant);
       batch.delete(link);
     }
-    return batch.commit();
+    return batch.commit().then(() => record(group === 'reviewers'
+      ? enable ? 'reviewerAssigned' : 'reviewerRemoved'
+      : enable ? 'invitationCreated' : 'invitationCancelled', id));
   }
 
   // Pass the last DocumentSnapshot to fetch the next page, without an offset.
@@ -29,14 +31,14 @@ export function projects(db, sdk) {
     return getDocsFromServer(query(ref, ...filters, ...(after ? [startAfter(after)] : []), limit(50)));
   }
   return {
-    create({ id, name, type = 'general', synopsis = '', description, startDate = null, endDate = null, questions = [] }) {
+    create({ id, name, type = 'general', approvalEmail, synopsis = '', description, startDate = null, endDate = null, questions = [] }) {
       return setDoc(project(id), {
-        name, type, synopsis, description, startDate, endDate, questions, privacy: 'private', status: 'draft',
+        name, type, ...(approvalEmail ? {approvalEmail} : {}), synopsis, description, startDate, endDate, questions, privacy: 'private', status: 'draft',
         applicationMethod: 'closed', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-      });
+      }).then(() => record('projectCreated', id));
     },
     update(id, changes) {
-      return updateDoc(project(id), { ...changes, updatedAt: serverTimestamp() });
+      return updateDoc(project(id), { ...changes, updatedAt: serverTimestamp() }).then(() => record('projectUpdated', id));
     },
     get: id => getDocFromServer(project(id)),
     list: after => page(collection(db, 'projects'), [], after),
@@ -74,7 +76,8 @@ export function projects(db, sdk) {
         status: 'pending', submittedAt: serverTimestamp(),
       });
       try {
-        return await batch.commit();
+        await batch.commit();
+        record('applicationSubmitted', id);
       } catch (error) {
         // A retired link must not block an otherwise eligible first application.
         if (!previous && referral && error.code==='permission-denied') {
@@ -106,12 +109,12 @@ export function projects(db, sdk) {
       return updateDoc(application(id, uid), {
         status, attempt, decidedBy: reviewer.uid, decidedAt: serverTimestamp(),
         ...(independentReview ? { independentReview: true } : {}),
-      });
+      }).then(() => record(status === 'accepted' ? 'applicationAccepted' : 'applicationRejected', id));
     },
     revoke(id, uid, reviewer) {
       return updateDoc(application(id, uid), {
         status: 'revoked', revokedBy: reviewer.uid, revokedAt: serverTimestamp(),
-      });
+      }).then(() => record('membershipRevoked', id));
     },
   };
 }

@@ -139,3 +139,27 @@ body:has(.competitions[open]){overflow:hidden}
 
 #home .competitions .scoring-fields{margin-top:16px}
 #home .competitions .scoring-fields label{margin:0;min-width:0}
+
+/* Signed-out illustration. Every shape is synthetic, with soft edges built in. */
+#home .guest-board h2{margin-bottom:16px}
+#home .guest-board p{font-size:14px;line-height:1.4;color:#c6beb5;margin:17px 0 6px}
+.guest-board button.text{color:#ffad8a;padding:6px 0}
+.guest-row{display:grid;grid-template-columns:22px 35px minmax(0,1fr) 56px;align-items:center;gap:12px;border-top:1px solid #ffffff18;padding:8px 0}
+.guest-row i{display:block;aspect-ratio:1;border-radius:50%;background:radial-gradient(ellipse at 52% 115%,var(--coat,#776c87) 20%,transparent 54%),radial-gradient(ellipse at 50% 39%,#f4bb92 2%,#c19779 15%,transparent 41%),radial-gradient(ellipse at 49% 20%,#452d29 20%,transparent 56%),#a99a86}
+.guest-row:nth-child(2n) i{--coat:#8bacc8;background-color:#65524e;transform:scaleX(-1)}
+.guest-row:nth-child(3n) i{--coat:#ded2be;background-color:#5d7174}
+.guest-row b,.guest-row s{display:block;height:10px;border-radius:4px;background:linear-gradient(90deg,#ecdaca97,#faece69c 68%,transparent 76%,#e4d8cc98 84%);filter:blur(4px)}
+.guest-row b{width:min(90%,129px)}
+.guest-row:nth-child(2n) b{width:min(71%,98px)}
+.guest-row:nth-child(3n) b{width:min(79%,113px)}
+.guest-row s{opacity:.77;background:#ede4dab3;height:11px}
+#home>.guest-board+.project-about{margin-top:18px}
+#home .guest-board button.text{margin:0}
+#home .guest-board .guest-row{padding-block:7px}
+@media(max-width:979px){.guest-row:nth-child(n+4){display:none}}
+@media(min-width:980px){
+  #home:has(>.guest-board)>.project-about{grid-column:1;min-width:0}
+  #home:has(>.guest-board)>.invite-welcome{grid-column:1}
+  #home>.guest-board{grid-row:1/span 3}
+  #home:has(>.guest-board){grid-template-rows:max-content max-content 1fr}
+}

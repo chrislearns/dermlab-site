@@ -1,6 +1,8 @@
 const path = require('node:path');
 
 async function firebasePage({ page }) {
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/activity', route =>
+    route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'}}));
   await page.addInitScript(() => {
     window.fakeFirebase = { verified: true, reads: [], writes: [], sent: [] };
   });

@@ -17,3 +17,5 @@
 !invites.mjs
 !approval-mail.mjs
 !mail-worker.mjs
+!mail-events.mjs
+!activity.mjs

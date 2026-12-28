@@ -2,7 +2,9 @@ import { resolveInvite } from './invites.mjs';
 import { profilePhotos } from './profile-photos.mjs';
 import { projectMembers } from './members.mjs';
 import { createServer } from 'node:http';
-import { initializeApp } from 'firebase-admin/app';
+import { activity } from './activity.mjs';
+import { mailEvents, webhookSecret } from './mail-events.mjs';
+import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
@@ -116,7 +118,7 @@ async function parse(req, plainObject = false) {
   return input;
 }
 
-export function server(verify, perform, photoHandler, memberHandler, inviteHandler) {
+export function server(verify, perform, photoHandler, memberHandler, inviteHandler, extras = {}) {
   return createServer({ maxHeaderSize: 16384, requestTimeout: 60000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -125,6 +127,15 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
     let background = false;
     try {
       const origin = req.headers.origin;
+      if (req.url === '/mail-events' && extras.mailEvents) {
+        requireThat(
+          req.method === 'POST' && !origin && !req.headers.authorization,
+          403,
+          'Invalid event request',
+        );
+        await extras.mailEvents(req);
+        return res.writeHead(204).end();
+      }
       if (origin) {
         requireThat(origins.has(origin));
         res.setHeader('Access-Control-Allow-Origin', origin);
@@ -135,8 +146,9 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       }
       const photo = req.url === '/profile-photo' && !!photoHandler;
       const members = req.url === '/project-members' && !!memberHandler;
-      const invite=req.url==='/project-invite' && !!inviteHandler;
-      requireThat(invite || photo || members || req.url === '/review', 404, 'Unknown endpoint');
+      const invite = req.url === '/project-invite' && !!inviteHandler;
+      const record = req.url === '/activity' && !!extras.activity;
+      requireThat(record || invite || photo || members || req.url === '/review', 404, 'Unknown endpoint');
       if (req.method === 'OPTIONS') {
         res.setHeader('Access-Control-Allow-Methods', photo ? 'GET, POST, DELETE' : 'POST');
         res.setHeader(
@@ -154,7 +166,7 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       );
       if (invite) {
         requireThat(origin && origins.has(origin) && !req.headers.authorization);
-        const input = await parse(req,true);
+        const input = await parse(req, true);
         res.end(JSON.stringify(await inviteHandler(input)));
         return;
       }
@@ -163,14 +175,33 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       const user = await verify(token).catch(() => {
         throw new ReviewError(401, 'Sign in again');
       });
-      if (photo) return await photoHandler(user, req, res);
-      const input = await parse(req, members);
+      const log = async (action, project) => {
+        try {
+          await extras.activity?.service(user, action, project);
+        } catch {
+          console.warn('Activity unavailable');
+        }
+      };
+      if (photo) {
+        await photoHandler(user, req, res);
+        if (req.method !== 'GET' && res.statusCode < 300)
+          await log(req.method === 'POST' ? 'profilePhotoSaved' : 'profilePhotoRemoved');
+        return;
+      }
+      const input = await parse(req, members || record);
+      if (record) {
+        await extras.activity.client(user, input);
+        return res.writeHead(204).end();
+      }
       if (members) {
-        res.end(JSON.stringify(await memberHandler(user, input)));
+        const result = await memberHandler(user, input);
+        if (!input.portraits) await log(input.member ? 'memberProfile' : 'memberList', input.project);
+        res.end(JSON.stringify(result));
         return;
       }
       background = input.action === 'prefetch' || input.action === 'preview';
       const result = await perform(user, input);
+      await log(input.action, input.project);
       if (input.action === 'tutorial') {
         res.setHeader('Content-Type', 'video/mp4');
         res.setHeader('Access-Control-Expose-Headers', 'X-Tutorial-Playback');
@@ -200,10 +231,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     await provision(db);
     const photos = profilePhotos(db, getStorage(app).bucket(projectId + '-profile-photos'));
-    server(authentication(getAuth(app)), createService({ db, bucket }), photos, projectMembers(db), resolveInvite(db)).listen(
-      Number(process.env.PORT || 8080),
-      '0.0.0.0',
-    );
+    server(
+      authentication(getAuth(app)),
+      createService({ db, bucket }),
+      photos,
+      projectMembers(db),
+      resolveInvite(db),
+      {
+        activity: activity(db),
+        mailEvents: mailEvents(db, webhookSecret(applicationDefault())),
+      },
+    ).listen(Number(process.env.PORT || 8080), '0.0.0.0');
   } catch (error) {
     console.error('Could not initialize review service', error.name);
     process.exitCode = 1;

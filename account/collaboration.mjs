@@ -1,3 +1,4 @@
+import { track } from './activity.mjs?v=1';
 import { proposals } from './proposals.mjs?v=1';
 import { types } from './qualification.mjs?v=16';
 
@@ -9,7 +10,7 @@ function element(tag, text, className) {
   return node;
 }
 
-export function collaboration(db, sdk) {
+export function collaboration(db, sdk, currentUser) {
   const api = proposals(db, sdk);
   const form = get('proposal-form');
   const title = get('proposal-title');
@@ -46,6 +47,7 @@ export function collaboration(db, sdk) {
     feedback.textContent = 'Sending…';
     try {
       await api.submit(submissionId, active.user, active.profile, title.value.trim(), body.value.trim());
+      void track(active.user, 'proposalSubmitted');
       if (author !== active) return;
       form.reset();
       form.hidden = true;
@@ -112,6 +114,7 @@ export function collaboration(db, sdk) {
         if (!loaded) {
           message.textContent = 'Loading proposal…';
           const details = await api.read(entry.id);
+          void track(currentUser(), 'proposalViewed');
           if (!current() || !card.open) return;
           message.replaceChildren(
             element('strong', details.firstName + ' ' + details.lastName),

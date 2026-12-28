@@ -81,8 +81,8 @@ test('approval template has a fixed sender, no external resources, and safe HTML
   assert.equal(from, 'DermLab <notifications@dermlab.ai>');
   assert.match(subject, /approved for Derm1M Review/);
   for (const format of [text, html]) {
-    assert.match(format, /Start reviewing/);
-    assert.match(format, /https:\/\/dermlab\.ai\/projects\/derm1m-review\/review\/\?task=relevance/);
+    assert.match(format, /Go to project/);
+    assert.match(format, /https:\/\/dermlab\.ai\/projects\/derm1m-review\/["\s]/);
     assert.match(format, /tutorial/);
     assert.doesNotMatch(format, /<img|<script|tracking|invite|token|unsubscribe/i);
   }
@@ -119,7 +119,7 @@ test('concurrent callbacks, retries and redelivery produce only one durable rece
   await Promise.all([queue(), queue()]);
   assert.deepEqual([...jobs], [[key, job]]);
   await Promise.all([run(), run(), run()]);
-  assert.deepEqual(sent, [[key, account.email, job.project]]);
+  assert.deepEqual(sent, [[key, account.email, job.project, approvalMessage(job.project)]]);
   assert.equal(await queue(), 'duplicate');
   assert.equal(await run(), 'ignored');
   assert.equal((await quota.get()).data().reservations.length, 1);
@@ -236,6 +236,7 @@ test('provider is called with one verified recipient, redirects off, and a stabl
       assert.equal(options.headers['Idempotency-Key'], 'approval/' + f.key);
       const body = JSON.parse(options.body);
       assert.deepEqual(body.to, [f.account.email]);
+      assert.deepEqual(body.tags, [{ name: 'dermlab_id', value: f.key }]);
       assert.equal(body.cc, undefined);
       assert.equal(body.bcc, undefined);
       assert.doesNotMatch(body.html, /never sent/);
@@ -279,4 +280,60 @@ test('the private HTTP worker accepts only the expected event and the correspond
   assert.equal(await post('/send', taskHeaders, JSON.stringify({ ...f.job, attempt: 3 })), 400);
   assert.equal(await post('/send', taskHeaders, JSON.stringify(f.job)), 204);
   assert.equal(f.sent.length, 1);
+});
+test('project fields are safe, logged before sending and frozen across retries', async () => {
+  const f = await fixture();
+  const config = {
+    name: 'A & B',
+    approvalEmail: { templateId: 1, welcome: 'Hello <team>', instructions: 'Finish the introduction.' },
+  };
+  await f.root.update(config);
+  const msg = approvalMessage(f.job.project, config);
+  assert.match(msg.html, /A &amp; B/);
+  assert.match(msg.html, /Hello &lt;team&gt;/);
+  assert.match(msg.text, /Finish the introduction/);
+  assert.doesNotMatch(approvalMessage(f.job.project, { ...config, privacy: 'private' }).subject, /A & B/);
+  assert.doesNotMatch(
+    approvalMessage(f.job.project, { approvalEmail: { templateId: 1, welcome: 'https://example.org' } }).text,
+    /example.org/,
+  );
+  await f.queue();
+  const log = db.doc('emailLog/' + f.key);
+  const submit = f.services.submit;
+  f.services.submit = async () => {
+    assert.equal((await log.get()).data().html, msg.html);
+    throw Error('lost receipt');
+  };
+  await assert.rejects(f.run());
+  await f.root.update({ name: 'Changed' });
+  f.advance(65000);
+  f.services.submit = submit;
+  assert.equal(await f.run(), 'submitted');
+  assert.deepEqual(f.sent[0][3], msg);
+  const audit = (await log.get()).data();
+  assert.equal(audit.attempts, 2);
+  assert.equal(audit.providerId, (await f.log.get()).data().providerId);
+  assert.equal(audit.recipient, f.account.email);
+  assert.doesNotMatch(JSON.stringify(audit), /never sent/);
+});
+
+test('historical approvals require an operator receipt, a current approval and verified address', async () => {
+  for (const change of ['valid', 'revoked', 'disabled', 'request-flag']) {
+    const f = await fixture();
+    await f.settings.update({ since: new Date() });
+    assert.equal(await f.queue(), 'ignored');
+    await f.log.create({
+      decidedAt: (await f.entry.get()).data().decidedAt,
+      status: 'queued',
+      catchUp: change !== 'request-flag',
+    });
+    if (change === 'revoked') await f.entry.update({ revokedAt: new Date() });
+    if (change === 'disabled') f.account.disabled = true;
+    assert.equal(
+      await deliverApproval(db, { ...f.job, catchUp: true }, f.services),
+      change === 'valid' ? 'submitted' : 'suppressed',
+    );
+    assert.equal(await f.run(), 'ignored');
+    assert.equal(f.sent.length, Number(change === 'valid'));
+  }
 });

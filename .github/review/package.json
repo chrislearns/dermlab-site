@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "firebase-admin": "14.7.0",
-    "sharp": "0.35.6"
+    "sharp": "0.35.6",
+    "svix": "2.11.2"
   }
 }

@@ -780,3 +780,34 @@ for (const mode of ['admin', '']) {
     expect(state.events.some(e => e.action === 'vote' || e.action === 'release')).toBe(false);
   });
 }
+
+test('review choices show separate key boxes and Down votes Unsure outside text fields', async ({page, isMobile}) => {
+  const state = await visit(page);
+  await page.locator('#begin').click();
+  await expect(page.locator('#yes')).toBeEnabled();
+  for (const [id, key, symbol, arrow] of [['no','N','←','ArrowLeft'],['yes','Y','→','ArrowRight'],['unsure','U','↓','ArrowDown']]) {
+    const control = page.locator('#'+id);
+    await expect(control).toHaveAttribute('aria-keyshortcuts', key+' '+arrow);
+    await expect(control.locator('kbd')).toHaveText([key, symbol]);
+    await expect(control.locator('.shortcut-keys')).toHaveText(key+' or '+symbol);
+    if (!isMobile) await expect(control.locator('.shortcut-keys')).toBeVisible();
+  }
+  if (!isMobile) {
+    for (const width of [1366,1251,1024,768]) {
+      await page.setViewportSize({ width, height:900 });
+      await checkLayout(page);
+      expect(await page.locator('.choice').evaluateAll(buttons=>buttons.every(b=>b.scrollWidth<=b.clientWidth+1))).toBe(true);
+    }
+  }
+  await page.locator('#help').click();
+  await expect(page.locator('#answerHelp')).toContainText('U or ↓');
+  await page.keyboard.press('ArrowDown');
+  expect(state.votes.length).toBe(0);
+  await page.locator('#close').click();
+  await page.locator('#reviewComment').fill('A note');
+  await page.keyboard.press('ArrowDown');
+  expect(state.votes.length).toBe(0);
+  await page.locator('#question').click();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(()=>state.votes.map(v=>v.answer)).toEqual(['unsure']);
+});

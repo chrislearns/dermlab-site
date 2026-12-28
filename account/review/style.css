@@ -47,7 +47,10 @@ h1 em{display:block;margin:-.03em 0 .045em}
 .choice{--tone:var(--mint);--rgb:140 225 186;position:relative;min-height:clamp(74px,10svh,94px);padding:15px clamp(12px,1.38cqw,24px);font-size:clamp(20px,1.65cqw,26px);letter-spacing:-.04em;border-radius:22px;font-weight:550;border:1px solid rgb(var(--rgb)/.32);color:var(--tone);background:rgb(var(--rgb)/.09);gap:10px;justify-content:flex-start}
 #no{--tone:var(--peach);--rgb:255 148 114}
 .choice svg{width:24px;height:24px;stroke-width:2}
-.choice kbd{margin-left:auto;color:var(--tone);border-color:rgb(var(--rgb)/.23);background:rgb(var(--rgb)/.055)}
+.shortcut-keys{display:inline-flex;align-items:center;gap:6px;font:500 12px/1 DM,Arial,sans-serif;letter-spacing:0;white-space:nowrap}
+.choice .shortcut-keys{margin-left:auto}
+.shortcut-keys kbd:last-child:not(:first-child){font-size:17px}
+.choice kbd{color:var(--tone);border-color:rgb(var(--rgb)/.23);background:rgb(var(--rgb)/.055)}
 .choice:active,.choice.lit{background:rgb(var(--rgb)/.26);border-color:var(--tone)}
 .status-row{gap:12px;margin-top:21px;min-height:45px;font-size:14px}
 #undo,#undoFinal{min-height:44px;font-weight:530;white-space:nowrap;gap:8px}
@@ -113,7 +116,7 @@ header{min-height:68px;padding-top:env(safe-area-inset-top)}
 .brand-name{font-size:13px;letter-spacing:-.03em;padding-left:12px}
 .tools{gap:2px}
 .tool{height:42px;width:42px;padding:0}
-.tool span,.desktop,.choice kbd{display:none}
+.tool span,.desktop,.choice .shortcut-keys{display:none}
 .mobile{display:initial}
 #workspace{display:flex;flex-direction:column;justify-content:center;gap:0;align-items:stretch;max-width:520px;padding:16px 0 5px}
 .panel{display:contents}
@@ -352,3 +355,8 @@ input:focus,select:focus{outline:2px solid var(--accent)}
 .release-alerts:not([hidden]){display:grid;gap:5px;margin:17px 0;border:1px solid #ff906057;background:#ff81451a;border-radius:16px;padding:15px 18px;color:#e9dfd8;font:400 14px/1.4 DM,Arial,sans-serif}
 .release-alerts strong{font:580 17px/1.25 DM,Arial,sans-serif;letter-spacing:-.02em;color:#ffb086}
 .release-alerts strong:before{content:"";display:inline-block;vertical-align:2px;margin-right:9px;width:9px;height:9px;border-radius:50%;background:#ff4a50}
+
+@container app (min-width:761px) and (max-width:1250px){
+  .choice:is(#yes,#no){display:grid;grid-template-columns:max-content max-content;justify-content:center;align-content:center;gap:7px 9px;padding:10px 6px}
+  .choice:is(#yes,#no) .shortcut-keys{grid-column:1/-1;justify-self:center;margin:0}
+}

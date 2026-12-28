@@ -63,14 +63,14 @@ export function mailServices(credential, auth, request = fetch) {
       });
       if (!res.ok && res.status !== 409) throw Error('Queue unavailable');
     },
-    async submit(id, address, study) {
+    async submit(id, address, study, message) {
       const res = await google(secretPath);
       if (!res.ok) throw Error('Mail configuration unavailable');
       const token = Buffer.from((await res.json()).payload.data, 'base64')
         .toString()
         .trim();
       if (!/^re_[a-zA-Z0-9_-]{20,}$/.test(token)) throw Error('Invalid mail configuration');
-      return submitApproval(token, id, address, study, request);
+      return submitApproval(token, id, address, study, request, message);
     },
   };
 }
