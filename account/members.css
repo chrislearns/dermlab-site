@@ -38,3 +38,15 @@
   #review-dialog summary .member-avatar{width:36px;height:36px;font-size:13px}
   #members-dialog input::placeholder{font-size:14px}
 }
+
+#site-members{border:1px solid #ffffff4d;padding:9px 16px;min-height:44px;border-radius:30px;background:#141313ba;font-size:15px;font-weight:530}
+#site-members:hover{border-color:var(--accent)}
+#members-dialog .member-order{display:flex;align-items:center;gap:12px;justify-content:space-between;color:#c5bdb4;font-size:14px;margin:14px 0}
+#members-dialog .member-order select{width:auto;min-width:0;font-size:15px;height:42px;border-radius:22px;padding:0 34px 0 14px}
+.member-row .member-seen{font-size:13px;color:#ffbd99}
+#profile-updates{padding:16px 17px;background:#ff956611;border:1px solid #ff956644;border-radius:16px;margin-bottom:20px}
+#profile-updates strong{font-size:15px;font-weight:550}
+#update-fields{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#update-fields button{border:1px solid #ff956653;color:#ffc1a3;font-size:14px;border-radius:20px;padding:7px 12px}
+#update-fields button:hover{background:#ff95661c}
+@media(max-width:520px){#site-members{font-size:14px;padding:7px 13px;gap:7px}#site-members svg{display:none}}

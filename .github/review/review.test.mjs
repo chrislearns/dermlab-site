@@ -1177,6 +1177,21 @@ test('task prerequisites guard existing leases, direct calls and adjudication, l
   assert.equal((await f.call('a', 'info')).requirements.ready, false);
   await rejects(progress('a', second, 24000, true), 409);
   await rejects(f.submit('a', 'next', { batch: '01' }), 409);
+  const tutorialUrl = url.replace(hash(data), replacement);
+  const prior = f.ref.collection('acknowledgements').doc(f.uid('a'));
+  const originalReceipt = (await prior.get()).data();
+  await f.ref.update({tutorialCompatibility: {tutorialUrl, completedMedia:[hash(data)]}});
+  assert.equal((await f.call('a','info')).acknowledged, true);
+  assert.ok((await f.submit('a','next',{batch:'01'})).token);
+  assert.deepEqual((await prior.get()).data(), originalReceipt);
+  await rejects(f.ack('c'),409);
+  await prior.update({'requirements.watchTutorial.watchedMs':23000});
+  await rejects(f.ack('a'),409);
+  await prior.set(originalReceipt);
+  await f.ref.update({'tutorialCompatibility.completedMedia':[hash(data),'invalid']});
+  await rejects(f.ack('a'),409);
+  await f.ref.update({'tutorialCompatibility.completedMedia':[hash(data)],tutorialUrl:url.replace(hash(data),hash('later'))});
+  await rejects(f.ack('a'),409);
 });
 
 test('leaderboard periods include the entire final Eastern day and switch without cross-period credit', async () => {
@@ -1576,4 +1591,25 @@ test('guest standings contain only current ranks, real validated scores and irre
  assert.equal((await guest(fields)).leaderboard,null);
  await root.update({status:'active'});now=p.until;
  assert.equal((await guest(fields)).leaderboard,null);
+});
+
+test('a tutorial can clarify choices without modifying the released policy or leaking a prior lesson', async () => {
+  const f = await fixture();
+  await f.release();
+  const original = (await f.call('a','info')).onboarding;
+  const url = 'gs://dermlab-223b5-derm1m-archive/tutorials/' + f.project + '/relevance/' + hash('first') + '.mp4';
+  const reviewGuidance = {
+    tutorialUrl: url, no:'Exclude dermatopathology slides.', yes:'Include dermoscopy.',
+    reminder:'Choose No for dermatopathology.', unsure:123, revision:9, extra:'ignored',
+  };
+  await f.ref.update({tutorialUrl:url,reviewGuidance});
+  const current = await f.call('a','info');
+  assert.equal(current.requirements.ready,false);
+  assert.deepEqual(current.onboarding,{
+    ...original, reminder:reviewGuidance.reminder,
+    examples:{...original.examples,no:reviewGuidance.no,yes:reviewGuidance.yes},
+  });
+  assert.deepEqual((await f.ref.collection('versions').doc('1').get()).data().onboarding,original);
+  await f.ref.update({tutorialUrl:url.replace(hash('first'),hash('next'))});
+  assert.deepEqual((await f.call('a','info')).onboarding,original);
 });

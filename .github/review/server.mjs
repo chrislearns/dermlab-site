@@ -1,7 +1,7 @@
 import { leaderboardPreview } from './leaderboards.mjs';
 import { resolveInvite } from './invites.mjs';
 import { profilePhotos } from './profile-photos.mjs';
-import { projectMembers } from './members.mjs';
+import { projectMembers, siteMembers } from './members.mjs';
 import { createServer } from 'node:http';
 import { activity } from './activity.mjs';
 import { mailEvents, webhookSecret } from './mail-events.mjs';
@@ -147,11 +147,12 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       }
       const photo = req.url === '/profile-photo' && !!photoHandler;
       const members = req.url === '/project-members' && !!memberHandler;
+      const directory = req.url === '/site-members' && !!extras.siteMembers;
       const invite = req.url === '/project-invite' && !!inviteHandler;
       const preview = req.url === '/leaderboard-preview' && !!extras.leaderboardPreview;
       const record = req.url === '/activity' && !!extras.activity;
       requireThat(
-        preview || record || invite || photo || members || req.url === '/review',
+        directory || preview || record || invite || photo || members || req.url === '/review',
         404,
         'Unknown endpoint',
       );
@@ -195,7 +196,13 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
           await log(req.method === 'POST' ? 'profilePhotoSaved' : 'profilePhotoRemoved');
         return;
       }
-      const input = await parse(req, members || record);
+      const input = await parse(req, members || directory || record);
+      if (directory) {
+        const result = await extras.siteMembers(user, input);
+        await log(input.member ? 'siteMemberProfile' : 'siteMemberList');
+        res.end(JSON.stringify(result));
+        return;
+      }
       if (record) {
         await extras.activity.client(user, input);
         return res.writeHead(204).end();
@@ -247,6 +254,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       {
         leaderboardPreview: leaderboardPreview(db),
         activity: activity(db),
+        siteMembers: siteMembers(db),
         mailEvents: mailEvents(db, webhookSecret(applicationDefault())),
       },
     ).listen(Number(process.env.PORT || 8080), '0.0.0.0');

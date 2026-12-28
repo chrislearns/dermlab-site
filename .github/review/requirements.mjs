@@ -47,6 +47,15 @@ export function movieDuration(bytes) {
 
 const tutorialRevision = 1;
 const mediaHash = (ctx, task) => tutorialKey(ctx, task)?.slice(-68, -4);
+// Only an operator can list compatible completions. Bind the exception to
+// one replacement video. Future releases require their own explicit decision.
+function compatibleReceipt(task, prior) {
+  const carry = task.tutorialCompatibility;
+  return carry?.tutorialUrl === task.tutorialUrl &&
+    Array.isArray(carry?.completedMedia) && carry.completedMedia.length <= 32 &&
+    carry.completedMedia.every((v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)) &&
+    carry.completedMedia.includes(prior);
+}
 const checks = {
   watchTutorial(ctx, task, rule, evidence) {
     const hash = mediaHash(ctx, task);
@@ -56,7 +65,7 @@ const checks = {
       valid,
       complete:
         valid &&
-        evidence?.mediaHash === hash &&
+        (evidence?.mediaHash === hash || compatibleReceipt(task, evidence?.mediaHash)) &&
         evidence.revision === tutorialRevision &&
         validDuration(evidence.durationMs) &&
         evidence.watchedMs === evidence.durationMs &&

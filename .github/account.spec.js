@@ -962,12 +962,14 @@ test('a signed-in user missing several fields must save the update page before e
   await signIn(page, { admin:true, profile:{ ...profile,lastName:' ',institution:'',
     qualification:{type:'medical',year:2090} },projects:[webStudy] });
   await expect(page).toHaveURL('/account/#update-profile');
-  await expect(page.locator('#heading')).toHaveText('Update your profile');
+  await expect(page.locator('#heading')).toHaveText('Confirm your details');
+  await expect(page.locator('#intro')).toContainText('Your DermLab profile is already saved');
+  await expect(page.locator('#update-fields button')).toHaveCount(4);
   await expect(page.locator('#firstName')).toHaveValue('Alex');
   await expect(page.locator('#graduationYear')).toHaveValue('2090');
   await expect(page.locator('#agree')).toBeHidden();
   await page.evaluate(()=>{location.hash='#project/web';});
-  await page.getByRole('button',{name:'Save profile'}).click();
+  await page.getByRole('button',{name:'Save updates and continue'}).click();
   await expect(page.locator('#lastName')).toBeFocused();
   await expect(page.locator('#profile [aria-invalid=true]')).toHaveCount(4);
   for (const label of ['Last name','Institution','Institutional email','Graduation month'])
@@ -1531,6 +1533,13 @@ test('the private leaderboard shows ten on desktop or three with an expandable p
   const chip=card.locator('.pending-chip');
   await expect(chip).toHaveCount(1);
   await expect(chip).toContainText('+77');
+  if (isMobile) {
+    const original=page.viewportSize();
+    await page.setViewportSize({width:350,height:800});
+    await expect(card.locator('.ranking-self .member-avatar')).toBeVisible();
+    await checkLayout(page);
+    await page.setViewportSize(original);
+  }
   if(!isMobile){
     await chip.hover();
     await expect(card.getByRole('tooltip')).toContainText('How do I get these');
@@ -1831,9 +1840,64 @@ test('a direct project visit resumes after an existing member completes their pr
   await page.goto(address);
   await expect(page).toHaveURL('/account/#update-profile');
   await page.reload();
+  await expect(page.locator('#heading')).toHaveText('Confirm your details');
+  await expect(page.locator('#firstName')).toHaveValue(profile.firstName);
+  await page.locator('#update-fields').getByRole('button',{name:'Country'}).click();
+  await expect(page.locator('#country')).toBeFocused();
   await page.locator('#country').selectOption('CA');
   await page.locator('#save-profile').click();
   await expect(page).toHaveURL(address);
   await expect(page.getByRole('button',{name:'Apply to join'})).toBeVisible();
   expect((await readState(page)).writes.map(w=>w.path)).toEqual(['profiles/sample']);
+});
+
+test('all site members are sorted across pages and protected by a separate revocable grant', async ({page})=>{
+  const people=[
+    {id:'first',firstName:'Cara',lastName:'Anders',country:'US',state:'PA',city:'York',lastActive:1700000000000},
+    {id:'second',firstName:'Zoe',lastName:'Baker',country:'CA',city:'Toronto',lastActive:1720000000000},
+    {id:'third',firstName:'Anna',lastName:'Chen',lastActive:null},
+  ];
+  const requests=[];
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/site-members',async route=>{
+    const req=route.request();
+    const headers={'access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    const data=req.postDataJSON();
+    requests.push(data);
+    const json=data.member?people.find(person=>person.id===data.member):data.after?
+      {members:people.slice(1),next:null}:{members:people.slice(0,1),next:'first'};
+    return route.fulfill({json,headers});
+  });
+  await signIn(page,{profile,admin:true,canApproveOwnApplications:true,projects:[]});
+  await page.locator('#admin-view').click();
+  const button=page.locator('#site-members');
+  await expect(button).toBeHidden();
+  expect(requests).toEqual([]);
+  await update(page,{canBrowseSiteMembers:true});
+  await page.evaluate(()=>window.refreshRole());
+  await button.click();
+  const dialog=page.getByRole('dialog',{name:'All site members'});
+  const names=dialog.locator('.member-row strong');
+  await expect(names).toHaveText(['Zoe Baker','Cara Anders','Anna Chen']);
+  expect(requests).toEqual([{},{after:'first'}]);
+  const sort=dialog.getByLabel('Sort site members');
+  await sort.selectOption('name');
+  await expect(names).toHaveText(['Anna Chen','Cara Anders','Zoe Baker']);
+  await sort.selectOption('surname');
+  await expect(names).toHaveText(['Cara Anders','Zoe Baker','Anna Chen']);
+  await sort.selectOption('location');
+  await expect(names).toHaveText(['Zoe Baker','Cara Anders','Anna Chen']);
+  await dialog.getByRole('searchbox').fill('Pennsylvania');
+  await expect(names).toHaveText(['Cara Anders']);
+  await checkLayout(page);
+  await names.first().click();
+  await expect(dialog).toContainText('York');
+  await expect(dialog.getByRole('heading',{name:'Cara Anders'})).toBeVisible();
+  expect(requests.at(-1)).toEqual({member:'first'});
+  await update(page,{canBrowseSiteMembers:false});
+  await page.evaluate(()=>window.refreshRole());
+  await expect(page.locator('#members-dialog')).toBeEmpty();
+  await expect(button).toBeHidden();
+  await expect(page.locator('#admin-view')).toBeVisible();
 });

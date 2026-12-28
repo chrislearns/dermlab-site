@@ -92,3 +92,52 @@ export function projectMembers(db) {
     }, { readOnly: true });
   };
 }
+
+// A separate operator-granted capability. Project grants, accepted
+// applications and self-approval privileges do not grant site access.
+export function siteMembers(db) {
+  const profiles=db.collection('profiles');
+  const activity=db.collection('memberActivity');
+  const select=['firstName','lastName','institution','qualification.type','qualification.other',
+    'country','state','city','updatedAt'];
+  return async (user,input)=>{
+    requireThat(user?.email_verified===true && user.email && validId(user.uid));
+    const {member,after}=input;
+    requireThat(Object.keys(input).every(k=>['after','member'].includes(k)) &&
+      (member===undefined || (validId(member)&&after===undefined)) && (after===undefined||validId(after)),
+      400,'Invalid directory request');
+    return db.runTransaction(async tx=>{
+      const [role,account]=await tx.getAll(db.doc('projectAdmins/'+user.uid),profiles.doc(user.uid));
+      requireThat(role.get('canBrowseSiteMembers')===true && completeAccount(account.data()));
+      let docs;
+      if (member) {
+        docs=await tx.getAll(profiles.doc(member),{fieldMask:[...select,'qualification.month','qualification.year']});
+        requireThat(docs[0].exists,404,'Member unavailable');
+      } else {
+        let page=profiles.orderBy(FieldPath.documentId()).select(...select);
+        if(after)page=page.startAfter(after);
+        docs=(await tx.get(page.limit(size+1))).docs;
+      }
+      const page=docs.slice(0,size);
+      if(!page.length)return {members:[],next:null};
+      const [recent,photos]=await Promise.all([
+        tx.getAll(...page.map(doc=>activity.doc(doc.id)),{fieldMask:['lastAt']}),
+        tx.getAll(...page.map(doc=>doc.ref.collection('media').doc('avatar')),{fieldMask:['thumbnail']})
+      ]);
+      const entries=page.map((doc,i)=>{
+        const profile=doc.data();
+        const updated=profile.updatedAt?.toMillis?.()||null;
+        const seen=recent[i].get('lastAt')?.toMillis?.()||null;
+        return {...summary(doc.id,profile,{}),country:text(profile.country),state:text(profile.state),
+          city:text(profile.city),thumbnail:thumbnail(photos[i]),lastActive:Math.max(seen||0,updated||0)||null,
+          profileUpdate:!!updated&&(!seen||updated>seen)};
+      });
+      if(member){
+        const q=docs[0].data().qualification;
+        return {...entries[0],graduationMonth:Number.isInteger(q?.month)?q.month:null,
+          graduationYear:Number.isInteger(q?.year)?q.year:null};
+      }
+      return {members:entries,next:docs.length>size?page.at(-1).id:null};
+    },{readOnly:true});
+  };
+}

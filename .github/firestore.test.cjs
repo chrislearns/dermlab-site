@@ -817,11 +817,17 @@ test('approval template inputs are bounded plain text and only editable by admin
 
 test('clients cannot see or forge mail and activity logs, including event history',async()=>{
  for(const db of [env.unauthenticatedContext().firestore(),user('reader'),user('admin')]){
-  for(const path of ['emailLog','emailLog/example/events','activityLog']){
+  for(const path of ['emailLog','emailLog/example/events','activityLog','memberActivity']){
     const target=doc(db,path+'/example');
     await assertFails(getDoc(target));
     await assertFails(setDoc(target,{action:'signIn'}));
     await assertFails(getDocs(query(collection(db,path),limit(5))));
   }
+ }
+});
+
+test('the directory grant cannot be created or self-assigned in the browser',async()=>{
+ for(const db of [user('admin'), user('reader')]){
+  for(const uid of ['admin','reader'])await assertFails(setDoc(doc(db,'projectAdmins',uid),{canBrowseSiteMembers:true},{merge:true}));
  }
 });

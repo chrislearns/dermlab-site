@@ -51,7 +51,8 @@
   .ranking-self:has(.pending-chip) .ranking-name{gap:3px}
   .ranking-self:has(.pending-chip) .ranking-name span:first-child{color:#ffbc9f}
 }
-@media(max-width:355px){
-  .ranking-self:has(.pending-chip) .member-avatar{display:none}
-  .ranking-row.ranking-self:has(.pending-chip){grid-template-columns:18px minmax(0,1fr) auto}
+@media(max-width:380px){
+  .ranking-self:has(.pending-chip) .score-pair{display:grid;grid-template-columns:auto auto;gap:4px;justify-items:end}
+  .ranking-self .pending-wrap{grid-column:1/-1}
+  .ranking-self .ranking-score{grid-column:2}
 }
