@@ -265,7 +265,7 @@ test('a returning member can watch the task tutorial without leasing a photo or 
   await expect(page.locator('#yes')).toBeEnabled();
   await expect(intro).toBeHidden();
   expect(await page.locator('video').getAttribute('src')).toBeNull();
-  await expect(page).toHaveURL('/account/review/?project=derm1m-review&task=relevance');
+  await expect(page).toHaveURL('/projects/derm1m-review/review/?task=relevance');
   expect(state.events.some((x) => x.action === 'acknowledge')).toBe(false);
   await page.locator('#help').click();
   await page.locator('#reopen').click();
@@ -327,7 +327,7 @@ test('review requires continuous playback, server confirmation and an explicit s
 test('a member sees the unreleased message without asking for a photo', async ({ page }) => {
   const state = await visit(page, '', 'unreleased');
   await expect(page.locator('#finishedTitle')).toHaveText('No photos available');
-  await expect(page).toHaveURL('/account/review/?project=derm1m-review&task=relevance');
+  await expect(page).toHaveURL('/projects/derm1m-review/review/?task=relevance');
   expect(state.events.map((x) => x.action)).toEqual(['info']);
   await checkLayout(page);
 });
@@ -477,7 +477,7 @@ test('batch release requires confirmation, controls work and admins can verify o
   await checkLayout(page);
 });
 
-const memberPath = '/account/review/?project=derm1m-review&task=relevance';
+const memberPath = '/projects/derm1m-review/review/?task=relevance';
 test('admins can copy a safe member link and confirm overlapping tiers', async ({ page, baseURL }) => {
   const state = await visit(page, 'admin', 'unreleased');
   await page.evaluate(() =>
@@ -681,7 +681,7 @@ test('admins browse by status, save notes and lose access without triggering a r
   const state = await visit(page, 'admin');
   await expect(page.locator('footer a')).toHaveAttribute(
     'href',
-    '/account/?view=admin#project/derm1m-review',
+    '/projects/derm1m-review/?view=admin',
   );
   await expect(page.locator('#resolvedProgress')).toHaveAttribute('max', '1626');
   await page.locator('#queues button').filter({ hasText: 'Tier 2' }).click();

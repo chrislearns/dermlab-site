@@ -4,23 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
   <title>Account · DermLab</title>
   <meta name="theme-color" content="#080808">
   <link rel="icon" href="/assets/mark.svg">
-  <link rel="stylesheet" href="./account.css?v=18">
-  <link rel="stylesheet" href="./members.css?v=1">
-  <link rel="stylesheet" href="./discovery.css?v=15">
-  <link rel="stylesheet" href="./contributions.css?v=1">
-  <link rel="stylesheet" href="./markdown.css?v=12">
-  <link rel="stylesheet" href="./reviews.css?v=12">
-  <link rel="stylesheet" href="./collaboration.css?v=1">
-  <link rel="stylesheet" href="./profile-photo.css?v=1">
-  <link rel="stylesheet" href="./leaderboard.css?v=2">
-  <link rel="stylesheet" href="./invites.css?v=1">
+  <link rel="stylesheet" href="/account/account.css?v=18">
+  <link rel="stylesheet" href="/account/members.css?v=1">
+  <link rel="stylesheet" href="/account/discovery.css?v=15">
+  <link rel="stylesheet" href="/account/contributions.css?v=1">
+  <link rel="stylesheet" href="/account/markdown.css?v=12">
+  <link rel="stylesheet" href="/account/reviews.css?v=12">
+  <link rel="stylesheet" href="/account/collaboration.css?v=1">
+  <link rel="stylesheet" href="/account/profile-photo.css?v=2">
+  <link rel="stylesheet" href="/account/leaderboard.css?v=2">
+  <link rel="stylesheet" href="/account/invites.css?v=1">
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="./account.js?v=22"></script>
+  <script type="module" src="/account/account.js?v=23"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -32,14 +33,14 @@
 <header>
 <a class="logo" href="/"><img src="/assets/mark.svg" alt="">DermLab</a>
 <nav id="tabs" aria-label="Account" hidden>
-  <a href="#signin">Sign in</a><a href="#signup">Sign up</a>
-  <a href="#home">Account</a><a href="#edit"><span class="avatar" id="account-face" aria-hidden="true"><img id="account-thumbnail" alt="" hidden></span><span id="profile-label">Edit profile</span></a>
+  <a href="/account/#signin">Sign in</a><a href="/account/#signup">Sign up</a>
+  <a id="my-projects" href="/projects/">My projects</a><a href="/account/#edit"><span class="avatar" id="account-face" aria-hidden="true"><img id="account-thumbnail" alt="" hidden></span><span id="profile-label">Edit profile</span></a>
 </nav>
 <a class="back" aria-label="Back to the main site" href="/">Main site <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
 </header>
 <main>
 <section>
-      <a class="text" id="project-return" href="#home" hidden>← My projects</a>
+      <a class="text" id="project-return" href="/projects/" hidden>← My projects</a>
       <div id="views" role="group" aria-label="Account view" hidden>
         <button type="button" id="personal-view" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a8 7 0 0 1 16 0v1"/></svg>Personal</button>
         <button type="button" id="admin-view" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3.5 5v6c0 5.5 5 9.4 8.5 11 3.5-1.6 8.5-5.5 8.5-11V5Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>Admin</button>
@@ -59,10 +60,10 @@
           </svg>
           Continue with Google <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
         </button>
-        <p class="alt" id="new-member">New to DermLab? <a class="text" href="#signup">Create an account</a></p>
-        <p class="alt" id="returning" hidden>Already a member? <a class="text" href="#signin">Sign in</a></p>
+        <p class="alt" id="new-member">New to DermLab? <a class="text" href="/account/#signup">Create an account</a></p>
+        <p class="alt" id="returning" hidden>Already a member? <a class="text" href="/account/#signin">Sign in</a></p>
       </div>
-      <a class="text" id="public-projects" href="#projects" hidden>Browse public projects</a>
+      <a class="text" id="public-projects" href="/projects/" hidden>Browse public projects</a>
       <div id="home" hidden></div>
       <div id="proposal-section" hidden>
         <form id="proposal-form" hidden autocomplete="off">
@@ -75,13 +76,13 @@
           <p id="proposal-feedback" role="status" class="notice"></p>
           <div class="actions">
             <button type="submit" class="primary" id="proposal-send">Send proposal <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button>
-            <a class="text" href="#home">Cancel</a>
+            <a class="text" href="/projects/">Cancel</a>
           </div>
         </form>
         <div id="proposal-sent" role="status" tabindex="-1" hidden>
           <h2>Proposal sent<span>.</span></h2>
           <p>DermLab admins can now review your idea and follow up by email.</p>
-          <a class="text" href="#home">Go to my projects</a>
+          <a class="text" href="/projects/">Go to my projects</a>
         </div>
       </div>
       <div id="admin-actions" hidden>
@@ -147,12 +148,12 @@
         </div>
         <label hidden>Describe your role (25 characters max)<input id="otherType" maxlength="25"></label>
         <div class="terms">
-          <label id="consent"><input id="agree" type="checkbox" required><span>I have read and agree to the <a href="agreement-v2.html" target="_blank" rel="noopener">Contributor Agreement · v2</a>. I agree to follow all rules for every dataset I access. I electronically sign it, assign my contribution rights to DRM, Inc. and authorize public display of my name, institution and role across DermLab. I accept the release, liability limits and indemnity protecting DRM and its volunteers.</span></label>
-          <a id="receipt" href="agreement-v2.html" target="_blank" rel="noopener" hidden>View signed Contributor Agreement · v2</a>
+          <label id="consent"><input id="agree" type="checkbox" required><span>I have read and agree to the <a href="/account/agreement-v2.html" target="_blank" rel="noopener">Contributor Agreement · v2</a>. I agree to follow all rules for every dataset I access. I electronically sign it, assign my contribution rights to DRM, Inc. and authorize public display of my name, institution and role across DermLab. I accept the release, liability limits and indemnity protecting DRM and its volunteers.</span></label>
+          <a id="receipt" href="/account/agreement-v2.html" target="_blank" rel="noopener" hidden>View signed Contributor Agreement · v2</a>
         </div>
         <div class="actions">
           <button class="primary" type="submit" id="save-profile">Create profile</button>
-          <a id="back" class="text" href="#home" hidden>Cancel</a>
+          <a id="back" class="text" href="/projects/" hidden>Cancel</a>
         </div>
       </form>
       <button type="button" class="text" id="sign-out" hidden>Sign out</button>

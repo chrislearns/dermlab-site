@@ -56,7 +56,7 @@ async function openEditor(page) {
   await expect(page.locator('#heading')).toHaveText('My projects');
   await expect(page.locator('#profile')).toBeHidden();
   await checkLayout(page);
-  await page.locator('#tabs a[href="#edit"]').click();
+  await page.locator('#tabs a[href="/account/#edit"]').click();
   await expect(page.locator('#heading')).toHaveText('Edit profile');
   await expect(page.locator('#profile')).toBeVisible();
 }
@@ -113,7 +113,7 @@ test('signup validates, trims and saves only the expected profile fields', async
   await expect(page.locator('#agree')).not.toBeChecked();
   await page.locator('#save-profile').click();
   expect((await readState(page)).writes).toEqual([]);
-  await expect(page.locator('#consent a')).toHaveAttribute('href','agreement-v2.html');
+  await expect(page.locator('#consent a')).toHaveAttribute('href','/account/agreement-v2.html');
   await page.locator('#agree').check();
   await page.locator('#institution').fill('   ');
   await page.locator('#save-profile').click();
@@ -356,7 +356,7 @@ test('public directory filters audiences and sign-in returns to the project to a
   await expect(page.locator('.project-link')).toHaveCount(1);
   await expect(page.locator('.project-link')).toContainText(webStudy.name);
   await page.locator('.project-link').click();
-  await expect(page).toHaveURL('/account/#project/web');
+  await expect(page).toHaveURL('/projects/?project=web');
   await expect(page.locator('#heading')).toHaveText(webStudy.name);
   await expect(page.locator('.project-meta')).toContainText('Anyone');
   await page.getByRole('button', { name: 'Sign in to apply' }).click();
@@ -383,9 +383,9 @@ test('public directory filters audiences and sign-in returns to the project to a
   expect(writes[1].data).toMatchObject({ answers: ['Photography'], status: 'pending', attempt: 1 });
   await page.getByRole('link', { name: 'View my projects' }).click();
   await expect(page.locator('.project-link')).toHaveCount(2);
-  await expect(page.locator('a[href="#project/web"]')).toContainText('Application received');
-  await expect(page.locator('a[href="#project/web"]')).toContainText('Pending review');
-  await page.locator('a[href="#project/web"]').click();
+  await expect(page.locator('a[href="/projects/?project=web"]')).toContainText('Application received');
+  await expect(page.locator('a[href="/projects/?project=web"]')).toContainText('Pending review');
+  await page.locator('a[href="/projects/?project=web"]').click();
   await expect(page.locator('.application-box')).toContainText('Pending review');
   await expect(page.locator('.application-receipt')).toContainText('No further action is needed.');
   await expect(page.locator('.application-receipt')).toBeInViewport({ ratio: 1 });
@@ -489,12 +489,12 @@ test('private invitations, memberships and application outcomes stay associated 
     'profiles/sample/projectApplications/web': {name: webStudy.name},
     'projects/web/applications/sample': {status:'rejected', attempt:1},
   } });
-  await expect(page.locator('a[href="#project/signed"]')).toContainText('Member');
-  await expect(page.locator('a[href="#project/restricted"]')).toContainText('Invited');
-  await page.locator('a[href="#project/restricted"]').click();
+  await expect(page.locator('a[href="/projects/?project=signed"]')).toContainText('Member');
+  await expect(page.locator('a[href="/projects/?project=restricted"]')).toContainText('Invited');
+  await page.locator('a[href="/projects/?project=restricted"]').click();
   await expect(page.getByRole('button', { name: 'Apply to join' })).toBeVisible();
   await page.locator('#project-return').click();
-  await page.locator('a[href="#project/web"]').click();
+  await page.locator('a[href="/projects/?project=web"]').click();
   await page.getByRole('button', { name: 'Apply again' }).click();
   await page.getByLabel('What interests you?').fill('Research');
   await page.getByRole('button', {name:'Submit application'}).click();
@@ -653,11 +653,11 @@ test('assigned reviewers see only their queue and lose the open view on removal'
     'profiles/sample/projectReviews/restricted': {}, 'projects/restricted/reviewers/sample': {},
     [path]: applicant, 'projects/web/applications/other': { ...applicant, firstName: 'Hidden' },
   } });
-  await page.locator('a[href="#project/web"]').click();
+  await page.locator('a[href="/projects/?project=web"]').click();
   await expect(page.locator('#heading')).toHaveText(webStudy.name);
   await expect(reviewButton(page)).toHaveCount(0);
   await page.locator('#project-return').click();
-  await page.locator('a[href="#project/restricted"]').click();
+  await page.locator('a[href="/projects/?project=restricted"]').click();
   await reviewButton(page).click();
   const dialog = reviewDialog(page);
   await dialog.locator('summary').click();
@@ -742,7 +742,7 @@ test('cards and search use the synopsis while descriptions link only named HTTPS
   await expect(page.locator('#project-dialog')).toBeHidden();
   expect((await readState(page)).writes[0].data.synopsis).toBe('');
   await page.locator('#personal-view').click();
-  const card = page.locator('a[href="#project/web"]');
+  const card = page.locator('a[href="/projects/?project=web"]');
   await expect(card.locator('.project-caption')).toContainText('Read the paper or data.');
   await expect(card.locator('.eligible-list')).toHaveText('Eligible · Attending physician');
   await checkLayout(page);
@@ -883,11 +883,11 @@ test('accepted members and admins have separate photo review entry points', asyn
   await page.locator('#project-return').click();
   await update(page, {records:{[key]:{status:'accepted',qualification:profile.qualification}}});
   await page.locator('.project-link').first().click();
-  await expect(page.getByRole('link', { name:'Review photos' })).toHaveAttribute('href','/account/review/?project=derm1m-review&task=relevance');
+  await expect(page.getByRole('link', { name:'Review photos' })).toHaveAttribute('href','/projects/derm1m-review/review/?task=relevance');
   await page.locator('#project-return').click();
   await page.locator('#admin-view').click();
   await page.locator('#project-list summary').click();
-  await expect(page.getByRole('link', { name:'Manage photo reviews' })).toHaveAttribute('href','/account/review/?project=derm1m-review&task=relevance&mode=admin');
+  await expect(page.getByRole('link', { name:'Manage photo reviews' })).toHaveAttribute('href','/projects/derm1m-review/review/?task=relevance&mode=admin');
   await checkLayout(page);
 });
 
@@ -927,7 +927,7 @@ test('year-only profiles supply a graduation month once, preserving their signat
 test('updated data rules gate login until signed and keep each signed version', async ({page}) => {
   const previous = {version:1,acceptedAt:'first-signature'};
   await signIn(page,{profile:{...profile,agreement:previous},admin:true});
-  await expect(page.locator('#consent a')).toHaveAttribute('href','agreement-v2.html');
+  await expect(page.locator('#consent a')).toHaveAttribute('href','/account/agreement-v2.html');
   await expect(page.locator('#agree')).not.toBeChecked();
   await expect(page.locator('#consent')).toContainText('rules for every dataset');
   await expect(page.locator('#intro')).toContainText('Version 2');
@@ -1008,13 +1008,13 @@ test('member details open below actions and counts while admin details stay coll
     requests++;
     return route.fulfill({headers,json:{batch:'00',status:'open',size:1626,resolved:400,reviewed:1560,throughFirst:1480,alerts:['firstReview','firstStage'],personal}});
   });
-  const path = '/account/#project/derm1m-review';
+  const path = '/projects/derm1m-review/';
   await page.goto(path);
   const member = page.locator('#personal-view');
   const admin = page.locator('#admin-view');
   await expect(member).toHaveText('Member');
   await expect(page.locator('.joined-project a.primary')).toHaveText('Review photos');
-  await expect(page.getByRole('link',{name:'Watch tutorial'})).toHaveAttribute('href','/account/review/?project=derm1m-review&task=relevance&mode=tutorial');
+  await expect(page.getByRole('link',{name:'Watch tutorial'})).toHaveAttribute('href','/projects/derm1m-review/review/?task=relevance&mode=tutorial');
   await expect(page.locator('.joined-project .personal-counts strong')).toHaveText(['146','104','35','7']);
   await expect(page.locator('.project-copy')).toBeVisible();
   const position = await page.locator('.project-info').evaluate(details => {
@@ -1030,7 +1030,7 @@ test('member details open below actions and counts while admin details stay coll
   await page.locator('.project-info summary').click();
   await expect(page.locator('.project-copy')).toBeHidden();
   await admin.click();
-  await expect(page).toHaveURL('/account/?view=admin#project/derm1m-review');
+  await expect(page).toHaveURL('/projects/derm1m-review/?view=admin');
   await expect(page.locator('.batch-progress')).toContainText('400 of 1,626 resolved');
   await expect(page.locator('.release-alerts')).toContainText('66 untouched');
   await expect(page.locator('.release-alerts')).toContainText('146 left in Tier 1');
@@ -1042,7 +1042,7 @@ test('member details open below actions and counts while admin details stay coll
   await report.getByRole('button',{name:'Close'}).click();
   await expect(page.locator('.project-management .personal-counts strong')).toHaveText(['146','104','35','7']);
   await expect(page.locator('.watch-tutorial')).toHaveCount(0);
-  await expect(page.getByRole('link',{name:'Browse photos'})).toHaveAttribute('href','/account/review/?project=derm1m-review&task=relevance&mode=admin#photos');
+  await expect(page.getByRole('link',{name:'Browse photos'})).toHaveAttribute('href','/projects/derm1m-review/review/?task=relevance&mode=admin#photos');
   await expect(page.locator('.project-copy')).toBeHidden();
   await checkLayout(page);
   await page.reload();
@@ -1220,8 +1220,10 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
   await page.getByRole('button',{name:'Sign in to apply'}).click();
   await expect(page.getByRole('button',{name:'Apply to join'})).toBeVisible();
-  await page.goto('/account/#home');
+  await page.locator('#my-projects').click();
+  await expect(page).toHaveURL('/projects/');
   await expect(page.locator('.project-link')).toContainText(study.name);
+  await expect(page.locator('.project-link')).toHaveAttribute('href','/projects/derm1m-review/');
   await checkLayout(page);
 });
 
@@ -1491,7 +1493,7 @@ test('the private leaderboard shows ten on desktop or three with an expandable p
   await expect(help).toContainText('10 points per eligible photo');
   await expect(help).toContainText('Unsure and late votes');
   await help.getByRole('button',{name:'Invite a friend'}).click();
-  await expect(page.getByLabel('Personal invite link')).toHaveValue('https://dermlab.ai/account/#project/derm1m-review/invite/'+'X'.repeat(32));
+  await expect(page.getByLabel('Personal invite link')).toHaveValue('https://dermlab.ai/projects/derm1m-review/#invite/'+'X'.repeat(32));
   await page.locator('.invite-dialog[open]').getByRole('button',{name:'Close'}).click();
   const left=await page.locator('.screening-panel').boundingBox(),right=await card.boundingBox();
   if(isMobile){
@@ -1580,6 +1582,7 @@ test('a friend invite opens the project and records the referral only when the a
     return route.fulfill({headers,json:{inviter:'Amina H.'}});
   });
   await page.goto('/account/#project/derm1m-review/invite/'+code);
+  await expect(page).toHaveURL('/projects/derm1m-review/#invite/'+code);
   await expect(page.locator('.invite-welcome')).toContainText('Amina H. invited you');
   await page.getByRole('button',{name:'Sign in to apply'}).click();
   await page.getByRole('button',{name:'Apply to join'}).click();
@@ -1648,7 +1651,7 @@ test('approval badges carry a private count from the project switch through ever
     'projects/web/applications/other':applicant
   };
   await signIn(page,{profile,admin:true,projects:[signedStudy,webStudy],records});
-  await page.goto('/account/#project/signed');
+  await page.locator('a[href="/projects/?project=signed"]').click();
   const badge=page.locator('#admin-view .approval-badge');
   await expect(badge).toHaveText('2');
   await expect(page.locator('#admin-view')).toHaveAttribute('aria-description','2 pending applications');
@@ -1678,7 +1681,7 @@ test('approval badges carry a private count from the project switch through ever
   await expect(project.locator('.approval-badge')).toHaveCount(0);
   await expect(page.locator('#project-list summary .approval-badge')).toHaveCount(1);
   await page.locator('#personal-view').click();
-  await page.goto('/account/#project/web');
+  await page.locator('a[href="/projects/?project=web"]').click();
   await expect(badge).toHaveText('1');
   await page.evaluate(()=>{window.fakeFirebase.admin=false;window.refreshRole()});
   await expect(page.locator('.approval-badge')).toHaveCount(0);
@@ -1689,7 +1692,7 @@ test('approval badges carry a private count from the project switch through ever
 test('admin badge ignores unapprovable self-review and refreshes on return',async({page})=>{
   const root='projects/signed/applications/';
   await signIn(page,{profile,admin:true,projects:[signedStudy],records:{[root+'sample']:applicant}});
-  await page.goto('/account/#project/signed');
+  await page.locator('a[href="/projects/?project=signed"]').click();
   await expect(page.locator('.application-receipt')).toBeVisible();
   await expect(page.locator('#admin-view .approval-badge')).toHaveCount(0);
   await page.evaluate(({root,applicant})=>{
@@ -1768,4 +1771,22 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
   await click('Close');
   await expect(page.locator('.contest-prize')).toContainText('Top 2');
   expect(current.endDate).toBe('2027-02-01');
+});
+
+
+test('a direct project visit resumes after an existing member completes their profile, even across reload',async({page})=>{
+  const {country,state,...legacy}=profile;
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review',privacy:'unlisted'};
+  await page.addInitScript(({legacy,study})=>Object.assign(window.fakeFirebase,{
+    profile:legacy,projects:[study],signedIn:true,initialSession:true,admin:false,
+  }),{legacy,study});
+  const address='/projects/derm1m-review/';
+  await page.goto(address);
+  await expect(page).toHaveURL('/account/#update-profile');
+  await page.reload();
+  await page.locator('#country').selectOption('CA');
+  await page.locator('#save-profile').click();
+  await expect(page).toHaveURL(address);
+  await expect(page.getByRole('button',{name:'Apply to join'})).toBeVisible();
+  expect((await readState(page)).writes.map(w=>w.path)).toEqual(['profiles/sample']);
 });

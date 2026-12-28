@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>Derm1M Review · DermLab</title>
+  <meta name="description" content="Help improve the Derm1M dataset by deciding which photos belong in a dermatology collection. Sign up and apply to join the project.">
+  <link rel="canonical" href="https://dermlab.ai/projects/derm1m-review/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DermLab">
+  <meta property="og:title" content="Derm1M Review">
+  <meta property="og:description" content="Help improve the Derm1M dataset by deciding which photos belong in a dermatology collection. Sign up and apply to join the project.">
+  <meta property="og:url" content="https://dermlab.ai/projects/derm1m-review/">
+  <meta property="og:image" content="https://dermlab.ai/assets/derm1m-review-v1.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Derm1M Review at DermLab">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Derm1M Review">
+  <meta name="twitter:description" content="Help improve the Derm1M dataset by deciding which photos belong in a dermatology collection. Sign up and apply to join the project.">
+  <meta name="twitter:image" content="https://dermlab.ai/assets/derm1m-review-v1.jpg">
+  <meta name="twitter:image:alt" content="Derm1M Review at DermLab">
+  <meta name="theme-color" content="#080808">
+  <link rel="icon" href="/assets/mark.svg">
+  <link rel="stylesheet" href="/account/account.css?v=18">
+  <link rel="stylesheet" href="/account/members.css?v=1">
+  <link rel="stylesheet" href="/account/discovery.css?v=15">
+  <link rel="stylesheet" href="/account/contributions.css?v=1">
+  <link rel="stylesheet" href="/account/markdown.css?v=12">
+  <link rel="stylesheet" href="/account/reviews.css?v=12">
+  <link rel="stylesheet" href="/account/collaboration.css?v=1">
+  <link rel="stylesheet" href="/account/profile-photo.css?v=2">
+  <link rel="stylesheet" href="/account/leaderboard.css?v=2">
+  <link rel="stylesheet" href="/account/invites.css?v=1">
+  <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
+  <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
+  <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
+  <script type="module" src="/account/account.js?v=23"></script>
+</head>
+<body data-screen="loading">
+<div class="shell">
+<div class="art" aria-hidden="true">
+<img class="on" src="/assets/0.webp" alt="">
+<img src="/assets/1.webp" alt="">
+<img src="/assets/2.webp" alt="">
+</div>
+<header>
+<a class="logo" href="/"><img src="/assets/mark.svg" alt="">DermLab</a>
+<nav id="tabs" aria-label="Account" hidden>
+  <a href="/account/#signin">Sign in</a><a href="/account/#signup">Sign up</a>
+  <a id="my-projects" href="/projects/">My projects</a><a href="/account/#edit"><span class="avatar" id="account-face" aria-hidden="true"><img id="account-thumbnail" alt="" hidden></span><span id="profile-label">Edit profile</span></a>
+</nav>
+<a class="back" aria-label="Back to the main site" href="/">Main site <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+</header>
+<main>
+<section>
+      <a class="text" id="project-return" href="/projects/" hidden>← My projects</a>
+      <div id="views" role="group" aria-label="Account view" hidden>
+        <button type="button" id="personal-view" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a8 7 0 0 1 16 0v1"/></svg>Personal</button>
+        <button type="button" id="admin-view" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3.5 5v6c0 5.5 5 9.4 8.5 11 3.5-1.6 8.5-5.5 8.5-11V5Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>Admin</button>
+      </div>
+      <div id="context" class="eyebrow">Dermatology Research Lab</div>
+      <h1 id="heading" tabindex="-1"><span id="title">DermLab</span> <em id="accent"></em></h1>
+      <p class="intro" id="intro"></p>
+      <p class="notice" id="message" role="status">Connecting to DermLab…</p>
+      <button class="primary" id="retry" hidden>Try again</button>
+      <div id="auth-options" hidden>
+        <button class="primary google" id="sign-in" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.57c2.09-1.92 3.27-4.75 3.27-8.09Z"/>
+            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.76c-.98.66-2.23 1.05-3.71 1.05-2.86 0-5.29-1.93-6.16-4.53H2.15v2.84A11 11 0 0 0 12 23Z"/>
+            <path fill="#FBBC05" d="M5.84 14.1a6.62 6.62 0 0 1 0-4.2V7.06H2.15a11 11 0 0 0 0 9.88Z"/>
+            <path fill="#EA4335" d="M12 5.37c1.62 0 3.06.56 4.2 1.64l3.15-3.15A10.6 10.6 0 0 0 12 1a11 11 0 0 0-9.85 6.06L5.84 9.9A6.55 6.55 0 0 1 12 5.37Z"/>
+          </svg>
+          Continue with Google <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
+        </button>
+        <p class="alt" id="new-member">New to DermLab? <a class="text" href="/account/#signup">Create an account</a></p>
+        <p class="alt" id="returning" hidden>Already a member? <a class="text" href="/account/#signin">Sign in</a></p>
+      </div>
+      <a class="text" id="public-projects" href="/projects/" hidden>Browse public projects</a>
+      <div id="home" hidden></div>
+      <div id="proposal-section" hidden>
+        <form id="proposal-form" hidden autocomplete="off">
+          <label>Project title<input id="proposal-title" maxlength="100" placeholder="A short name for your idea" required></label>
+          <label>What would you like to work on together?
+            <textarea id="proposal-message" rows="5" maxlength="900" required aria-describedby="proposal-privacy" placeholder="Share your research question, what you bring and where DermLab could help."></textarea>
+          </label>
+          <div class="proposal-hint"><span id="proposal-privacy">Leave out patient details, private data and confidential material.</span><span id="proposal-length">0 / 900</span></div>
+          <p class="proposal-sharing">Only DermLab admins can view this proposal. They’ll see your profile details and can reach you at <strong id="proposal-contact"></strong>.</p>
+          <p id="proposal-feedback" role="status" class="notice"></p>
+          <div class="actions">
+            <button type="submit" class="primary" id="proposal-send">Send proposal <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button>
+            <a class="text" href="/projects/">Cancel</a>
+          </div>
+        </form>
+        <div id="proposal-sent" role="status" tabindex="-1" hidden>
+          <h2>Proposal sent<span>.</span></h2>
+          <p>DermLab admins can now review your idea and follow up by email.</p>
+          <a class="text" href="/projects/">Go to my projects</a>
+        </div>
+      </div>
+      <div id="admin-actions" hidden>
+        <button class="primary" id="project-new" type="button" hidden><span aria-hidden="true">+</span>New project</button>
+        <button type="button" id="proposal-inbox" aria-haspopup="dialog" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/></svg>
+          Proposals <span id="proposal-count" role="status" aria-live="polite" hidden></span>
+        </button>
+      </div>
+      <div id="project-panel" hidden>
+        <div id="project-list"></div>
+        <p id="project-status" role="status"></p>
+        <button class="text" type="button" id="project-more" hidden>Load more projects</button>
+      </div>
+      <form id="profile" hidden novalidate>
+        <p id="role-note" hidden>Project administrator · Your personal details are shared across both views.</p>
+        <div class="portrait-field">
+          <input type="file" id="photo-file" hidden accept="image/jpeg,image/png,image/webp" aria-label="Profile photo file">
+          <button id="photo-picker" type="button" aria-label="Choose profile photo" aria-describedby="photo-help">
+            <span class="avatar" id="profile-face"><span id="initials"></span><img id="photo-preview" alt="" hidden></span>
+            <span class="camera" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></svg></span>
+          </button>
+          <div>
+            <div class="photo-title">Add a profile photo</div>
+            <div class="photo-tools">
+              <button type="button" id="choose-photo" aria-describedby="photo-help">Upload photo</button>
+              <button type="button" id="remove-photo" hidden>Remove</button>
+              <button type="button" id="undo-photo" hidden>Undo</button>
+              <button type="button" id="original-photo" hidden>Download original</button>
+              <button type="button" id="retry-photo" hidden>Retry</button>
+            </div>
+            <p id="photo-help">JPG, PNG or WebP · Up to 10 MB<br> Project admins can see your thumbnail. It also appears beside your name on member leaderboards.</p>
+          </div>
+          <p id="photo-notice" role="status"></p>
+        </div>
+        <div class="identity">
+<div class="user"><div><input type="email" id="email" aria-label="Verified email" readonly autocomplete="email">
+<div class="verified"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>Verified email</div>
+</div></div>
+<button type="button" class="text" id="change" hidden>Change</button>
+</div>
+        <div class="row">
+          <label>First name<input id="firstName" required maxlength="80" autocomplete="given-name"></label>
+          <label>Last name<input id="lastName" required maxlength="80" autocomplete="family-name"></label>
+        </div>
+        <div class="phone-fields">
+          <label>Calling code<select id="phoneCountry" aria-label="Phone country or region"></select></label>
+          <label>Phone number<input id="phone" type="tel" required inputmode="tel" autocomplete="tel" maxlength="50" aria-describedby="phone-help" placeholder="Phone number"></label>
+          <small id="phone-help">Use a local number or include the country code with +. Project admins can see your number after you join.</small>
+        </div>
+        <div class="location-fields">
+          <label>Country<select id="country" required autocomplete="country"><option value="">Select your country</option></select></label>
+          <label hidden>State<select id="state" disabled autocomplete="address-level1"><option value="">Select your state</option></select></label>
+          <label>City (optional)<input id="city" maxlength="100" autocomplete="address-level2"></label>
+        </div>
+        <label>User type<select id="userType" required><option value="">Select your role</option></select></label>
+        <label id="independent-option" hidden><input type="checkbox" id="independent">I’m contributing independently</label>
+        <label>Institution or organization<input id="institution" placeholder="University, hospital, lab or company" required maxlength="160" autocomplete="organization"></label>
+        <label hidden>Institutional email<input id="institutionalEmail" type="email" maxlength="254" autocomplete="off" placeholder="name@hospital.org"></label>
+        <div class="row" id="graduation" hidden>
+          <label>Graduation month<select id="graduationMonth"><option value="">Month</option></select></label>
+          <label>Graduation year<input id="graduationYear" type="number" max="9999" inputmode="numeric" placeholder="YYYY"></label>
+        </div>
+        <label hidden>Describe your role (25 characters max)<input id="otherType" maxlength="25"></label>
+        <div class="terms">
+          <label id="consent"><input id="agree" type="checkbox" required><span>I have read and agree to the <a href="/account/agreement-v2.html" target="_blank" rel="noopener">Contributor Agreement · v2</a>. I agree to follow all rules for every dataset I access. I electronically sign it, assign my contribution rights to DRM, Inc. and authorize public display of my name, institution and role across DermLab. I accept the release, liability limits and indemnity protecting DRM and its volunteers.</span></label>
+          <a id="receipt" href="/account/agreement-v2.html" target="_blank" rel="noopener" hidden>View signed Contributor Agreement · v2</a>
+        </div>
+        <div class="actions">
+          <button class="primary" type="submit" id="save-profile">Create profile</button>
+          <a id="back" class="text" href="/projects/" hidden>Cancel</a>
+        </div>
+      </form>
+      <button type="button" class="text" id="sign-out" hidden>Sign out</button>
+    </section>
+  </main>
+</div>
+  <dialog id="project-dialog" aria-labelledby="project-title">
+    <form id="project-form">
+      <div class="eyebrow">Project administration</div>
+      <h2 id="project-title"><span id="project-action">Edit</span> <em>project<span>.</span></em></h2>
+      <label>Project name<input name="name" id="project-name" required maxlength="120" autocomplete="off" autofocus></label>
+      <label>Synopsis · Markdown (optional)<input name="synopsis" id="project-synopsis" maxlength="180" placeholder="Describe the goal in one sentence"></label>
+      <label>Description · Markdown<textarea name="description" id="project-description" rows="4" maxlength="4000" aria-describedby="description-help" required></textarea></label>
+      <small id="description-help">Use **bold**, *italics* or [link text](https://example.org). Descriptions also support headings, lists and site images like ![Alt text](/assets/photo.webp).</small>
+      <details id="project-preview"><summary>Preview Markdown</summary><div id="project-render"></div></details>
+      <div class="row project-dates">
+        <label>Start date<input id="project-start" name="startDate" required type="date" min="0001-01-01" max="9999-12-31"></label>
+        <label>End date (optional)<input id="project-end" name="endDate" type="date" max="9999-12-31"></label>
+      </div>
+      <p id="project-hint">Leave the end date blank for an ongoing project. Dates don’t change who can apply.</p>
+      <div id="project-access" hidden>
+        <div class="row project-dates">
+          <label>Visibility<select id="project-privacy"><option value="private">Private</option><option value="public">Signed-in users</option><option value="unlisted">Unlisted</option><option value="anyone">Anyone</option></select></label>
+          <label>Status<select id="project-status-select"><option value="draft">Draft</option><option value="active">Active</option><option value="archived">Archived</option></select></label>
+        </div>
+        <label>Applications<select id="project-applicationMethod"><option value="closed">Closed</option><option value="invite_only">Invitation only</option><option value="apply">Open to apply</option></select></label>
+        <fieldset id="project-types"><legend>Eligible applicants</legend></fieldset>
+        <p class="access-hint">Unlisted projects appear in the signed-in directory. Anyone with the link can read the project details and application questions. Choose Anyone to also list the project publicly. Private projects require an invitation to apply.</p>
+      </div>
+      <p id="project-error" role="alert" class="notice"></p>
+      <div class="actions">
+        <button type="submit" class="primary" id="project-save">Save changes</button>
+        <button type="button" class="text" id="project-cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="email-dialog" aria-labelledby="email-heading">
+    <form id="change-email">
+      <h2 id="email-heading">Change <em>email.</em></h2>
+      <p>Verify your new email before it replaces your current address.</p>
+      <label>New email address<input id="new-email" type="email" required autocomplete="email"></label>
+      <p class="notice" id="email-message" role="status"></p>
+      <div class="actions">
+        <button class="primary" type="submit">Send verification link</button>
+        <button type="button" class="text" id="close">Cancel</button>
+      </div>
+      <button type="button" class="text" id="refresh-email">Refresh verified email</button>
+    </form>
+  </dialog>
+  <dialog id="proposal-dialog" aria-labelledby="proposal-heading">
+    <div class="proposal-tools"><span class="eyebrow">Admin inbox</span><button class="text" type="button" id="proposal-close">Close</button></div>
+    <h2 id="proposal-heading">Collaboration <em>proposals<span>.</span></em></h2>
+    <p id="proposal-status" role="status"></p>
+    <div id="proposal-list"></div>
+    <div class="proposal-tools">
+      <button type="button" id="proposal-refresh" class="text">Refresh</button>
+      <button type="button" id="proposal-more" class="text" hidden>Load more proposals</button>
+    </div>
+  </dialog>
+</body>
+</html>

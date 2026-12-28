@@ -1,4 +1,4 @@
-import { screening } from './review-link.mjs?v=2';
+import { screening } from './review-link.mjs?v=3';
 // One bounded count per active project, shared by all the controls leading to its queue.
 // The member view never downloads the list of applicants to draw a badge.
 export function approvalBadges(api) {

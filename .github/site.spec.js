@@ -53,7 +53,7 @@ test('visitors can explore current work, view a project directory or join', asyn
   await expect(page.locator('header a[href="/account/#signup"]')).toHaveText('Join DermLab');
   await page.getByRole('link', { name: 'Explore projects' }).click();
   await expect(page).toHaveURL('/#projects');
-  await expect(page.locator('#projects a.directory')).toHaveAttribute('href','/account/#projects');
+  await expect(page.locator('#projects a.directory')).toHaveAttribute('href','/projects/');
   const cards = page.locator('#index button');
   await expect(cards).toHaveCount(3);
   for (const [i, name] of ['Dataset curation', 'AI models', 'Research studies'].entries()) {
@@ -64,7 +64,7 @@ test('visitors can explore current work, view a project directory or join', asyn
     await expect(dialog).toHaveAccessibleName(name);
     await expect(dialog.getByRole('button', { name: 'Close panel' })).toBeFocused();
     await expect(dialog.locator('img')).toHaveAttribute('src', 'assets/' + i + '.webp');
-    await expect(dialog.getByRole('link')).toHaveAttribute('href','/account/');
+    await expect(dialog.getByRole('link')).toHaveAttribute('href','/projects/');
     if (i === 0) await page.keyboard.press('Escape');
     else await dialog.getByRole('button', { name: 'Close panel' }).click();
     await expect(dialog).toHaveCount(0);
