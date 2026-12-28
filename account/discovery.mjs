@@ -1,5 +1,6 @@
-import { inviteCode, invitation, welcome } from './invites.mjs?v=1';
-import { showLeaderboard } from './leaderboard.mjs?v=1';
+import { releaseAlerts } from './release-alerts.mjs?v=1';
+import { inviteCode, invitation, welcome } from './invites.mjs?v=2';
+import { showLeaderboard } from './leaderboard.mjs?v=2';
 import { showContributions } from './contributions.mjs?v=1';
 import { reviewPath, screening } from './review-link.mjs?v=2';
 import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=17';
@@ -314,7 +315,7 @@ function application(box, p, account, api, current, watch) {
   };
 }
 
-async function landing(api, id, account, host, current, title, signIn, openReview, watch, members) {
+async function landing(api, id, account, host, current, title, signIn, openReview, watch, members, badges) {
   const uid = account?.user.uid;
   const [snapshot, submission, directInvitation, review, referral] = await Promise.all([
     api.get(id), uid && api.getApplication(id, uid), uid && api.invited(id, uid), uid && api.reviewing(id, uid), invitation(id),
@@ -355,6 +356,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
   if (p.synopsis) overview.append(synopsisCopy(p.synopsis));
   overview.append(projectCopy(p.description, 'project-copy'));
   if (account?.admin) {
+    let stopSummary;
     const actions = el('div', '', 'project-actions');
     const details = el('details', '', 'project-info');
     details.append(el('summary', 'Project details'), overview);
@@ -370,15 +372,19 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
         actions.append(personal);
       }
       management.classList.add('screening-panel');
-      taskSummary(account.user, management, current, true);
+      stopSummary = taskSummary(account.user, management, current, true);
     }
     const roster = button('View members', () => members(p), actions.childElementCount ? 'text' : 'primary');
     roster.setAttribute('aria-haspopup','dialog');
-    actions.append(roster, button('Review applications', () => openReview(p), 'text'));
+    const queue = button('Review applications', () => openReview(p), 'text');
+    badges.mark(id, queue);
+    actions.append(roster, queue);
     if (!p.reviewer && p.outcome !== 'accepted') details.append(box);
     host.replaceChildren(management, details);
-    if (p.id === screening.project)
-      return showLeaderboard(host,account.user,screening,current,null,member=>members(p,member));
+    if (p.id === screening.project) {
+      const dispose=showLeaderboard(host,account.user,screening,current,null,member=>members(p,member));
+      return ()=>{stopSummary?.();dispose()};
+    }
   } else if (p.outcome === 'accepted' || p.reviewer) {
     box.classList.add('joined-project');
     if (p.id === screening.project && p.outcome === 'accepted') {
@@ -415,7 +421,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
 }
 
 // Account changes invalidate all outstanding reads and application callbacks.
-export function discovery(api, signIn, openReview, members) {
+export function discovery(api, signIn, openReview, members, badges) {
   const host = document.getElementById('home');
   let key, generation = 0, pageTitle, searchState = {};
   let stopWatching;
@@ -453,7 +459,7 @@ export function discovery(api, signIn, openReview, members) {
     host.append(el('p', id ? 'Loading project…' : 'Loading projects…'));
     try {
       if (id) {
-        const dispose = await landing(api, id, account, host, current, title, signIn, openReview, watch, members);
+        const dispose = await landing(api, id, account, host, current, title, signIn, openReview, watch, members, badges);
         if (dispose && current()) stopWatching = dispose;
         else dispose?.();
         return;
@@ -479,9 +485,16 @@ function taskSummary(user, panel, current, admin, tutorial) {
   status.setAttribute('role', 'status');
   personal.hidden = true;
   panel.append(personal, status);
-  if (admin) panel.append(progress);
+  const reminder = admin && el('div', '', 'release-alerts');
+  if (admin) {
+    reminder.setAttribute('role','status');
+    reminder.hidden=true;
+    panel.querySelector('.project-actions').after(reminder);
+    panel.append(progress);
+  }
   async function load() {
-    status.textContent = 'Loading your reviews…';
+    if ((admin && document.hidden) || !current()) return;
+    if(personal.hidden)status.textContent = 'Loading your reviews…';
     try {
       const token = await user.getIdToken();
       if (!current() || !token) return;
@@ -497,6 +510,7 @@ function taskSummary(user, panel, current, admin, tutorial) {
       showContributions(personal, data.personal);
       if (tutorial) tutorial.hidden = !data.tutorialAvailable;
       if (!admin) return;
+      releaseAlerts(reminder,data);
       const { batch, status: state, resolved, size } = data;
       if (!batch) {
         progress.textContent = 'No batch released';
@@ -514,8 +528,14 @@ function taskSummary(user, panel, current, admin, tutorial) {
         el('span', (size - resolved).toLocaleString() + ' left'));
       progress.replaceChildren(header, meter, caption);
     } catch {
+      if (current() && admin) releaseAlerts(reminder,null);
       if (current()) status.replaceChildren(button('Retry progress', load, 'text'));
     }
   }
   load();
+  if(admin) {
+    const timer=setInterval(load,60000);
+    document.addEventListener('visibilitychange',load);
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',load)};
+  }
 }

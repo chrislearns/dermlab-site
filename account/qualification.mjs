@@ -1,3 +1,4 @@
+import { locationIssues } from './location.mjs?v=1';
 import { validPhone } from './phone.mjs?v=1';
 
 const technicalRoles = {
@@ -61,6 +62,7 @@ export function profileIssues(profile) {
   if (!text(profile?.lastName, 80)) errors.lastName = 'Enter your last name.';
   if (!validPhone(profile?.phone)) errors.phone = profile?.phone === null || profile?.phone
     ? 'Check the country and number, including the area code.' : 'Enter your phone number.';
+  Object.assign(errors, locationIssues(profile));
   if (!text(profile?.institution, 160)) errors.institution = 'Enter your institution.';
   return { ...errors, ...qualificationIssues(profile?.qualification) };
 }

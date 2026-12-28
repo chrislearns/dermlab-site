@@ -25,7 +25,7 @@ async function visit(page, mode = '', status = 'open', hash = '') {
         admin,
         profile: {
           firstName: 'Alex',
-          phone: '+12025550123',
+          country: 'US', state: 'MD', phone: '+12025550123',
           lastName: 'Lee',
           institution: 'Lab',
           qualification: { type: 'attending', email: 'a@hospital.org' },
@@ -326,7 +326,7 @@ test('review requires continuous playback, server confirmation and an explicit s
 
 test('a member sees the unreleased message without asking for a photo', async ({ page }) => {
   const state = await visit(page, '', 'unreleased');
-  await expect(page.locator('#finishedTitle')).toHaveText('No batch released');
+  await expect(page.locator('#finishedTitle')).toHaveText('No photos available');
   await expect(page).toHaveURL('/account/review/?project=derm1m-review&task=relevance');
   expect(state.events.map((x) => x.action)).toEqual(['info']);
   await checkLayout(page);
@@ -377,7 +377,7 @@ test('instructions, independent answers, visible flashes, pause, last-photo undo
     await expect(page.locator('.confirmation')).toHaveText(new RegExp(choice, 'i'));
     await page.keyboard.press('y');
   }
-  await expect(page.locator('#finishedTitle')).toHaveText('Batch complete');
+  await expect(page.locator('#finishedTitle')).toHaveText('All caught up');
   await expect(page.locator('#undoFinal')).toBeVisible();
   expect(state.votes.map((v) => v.answer)).toEqual(['yes', 'no', 'unsure']);
   if (isMobile) await page.locator('#undoFinal').click();
@@ -533,6 +533,8 @@ test('the shared link carries only the task through sign-in and profile completi
   await expect(page).toHaveURL(/#update-profile$/);
   await page.locator('#graduationMonth').selectOption('5');
   await page.locator('#phone').fill('+44 20 7946 0123');
+  await page.selectOption('#country','US');
+  await page.selectOption('#state','MD');
   await page.locator('#agree').check();
   await page.locator('#save-profile').click();
   await expect(page).toHaveURL(memberPath);
@@ -655,7 +657,8 @@ test('photo comments follow the submitted vote and typing never triggers shortcu
   const field = page.locator('#reviewComment');
   await expect(field).toBeEnabled();
   await page.locator('#earlierComments summary').click();
-  await expect(page.locator('#lowerNotes')).toContainText('Tier 1 Check <b>the edges</b>');
+  await expect(page.locator('#lowerNotes')).toHaveText('Check <b>the edges</b>');
+  await expect(page.locator('#workspace')).not.toContainText(/batch|tier|queue/i);
   await expect(page.locator('#lowerNotes b')).toHaveCount(0);
   await field.pressSequentially('Unsure why');
   await field.press('ArrowLeft');

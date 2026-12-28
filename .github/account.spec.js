@@ -1,7 +1,7 @@
 const { firebasePage } = require('./firebase-page');
 const { test, expect, checkLayout } = require('./browser');
 
-const profile = { phone: '+12025550123', firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital', agreement:{version:2,acceptedAt:'server-time'}, qualification: {type:'attending',email:'alex@clinic.edu'} };
+const profile = { country: 'US', state: 'MD', phone: '+12025550123', firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital', agreement:{version:2,acceptedAt:'server-time'}, qualification: {type:'attending',email:'alex@clinic.edu'} };
 const readState = page => page.evaluate(() => window.fakeFirebase);
 const update = (page, values) => page.evaluate(v => Object.assign(window.fakeFirebase, v), values);
 
@@ -104,6 +104,10 @@ test('signup validates, trims and saves only the expected profile fields', async
   await page.locator('#institutionalEmail').fill(profile.qualification.email);
   for (const [key, value] of Object.entries(profile)) {
     if (key === 'qualification' || key === 'agreement') continue;
+    if (key === 'country' || key === 'state') {
+      await page.selectOption('#'+key, value);
+      continue;
+    }
     await page.locator('#' + key).fill('  ' + value + '  ');
   }
   await expect(page.locator('#agree')).not.toBeChecked();
@@ -403,6 +407,8 @@ test('creating an account is separate from submitting and the receipt stays abov
   await page.fill('#firstName', 'Alex');
   await page.fill('#lastName', 'Lee');
   await page.fill('#phone', profile.phone);
+  await page.selectOption('#country','US');
+  await page.selectOption('#state','MD');
   await page.selectOption('#userType', 'attending');
   await page.fill('#institution', profile.institution);
   await page.fill('#institutionalEmail', profile.qualification.email);
@@ -850,6 +856,8 @@ test('a pending legacy applicant updates their role while preserving the first a
   await page.locator('#graduationMonth').selectOption('5');
   await page.locator('#graduationYear').fill('2090');
   await page.locator('#phone').fill(profile.phone);
+  await page.selectOption('#country','US');
+  await page.selectOption('#state','MD');
   await page.locator('#agree').check();
   await page.locator('#save-profile').click();
   await page.locator('.project-link').first().click();
@@ -998,7 +1006,7 @@ test('member details open below actions and counts while admin details stay coll
     }
     expect(req.postDataJSON()).toEqual({admin:true,action:'progress',project:study.id,task:'relevance'});
     requests++;
-    return route.fulfill({headers,json:{batch:'00',status:'open',size:1626,resolved:400,personal}});
+    return route.fulfill({headers,json:{batch:'00',status:'open',size:1626,resolved:400,reviewed:1560,throughFirst:1480,alerts:['firstReview','firstStage'],personal}});
   });
   const path = '/account/#project/derm1m-review';
   await page.goto(path);
@@ -1016,13 +1024,16 @@ test('member details open below actions and counts while admin details stay coll
   });
   expect(position).toBe(true);
   await expect(page.locator('.joined-project')).not.toContainText('Eligible applicants');
-  expect(requests).toBe(0);
+  await expect(page.locator('#admin-view')).toHaveClass(/release-due/);
+  expect(requests).toBeGreaterThan(0);
   await checkLayout(page);
   await page.locator('.project-info summary').click();
   await expect(page.locator('.project-copy')).toBeHidden();
   await admin.click();
   await expect(page).toHaveURL('/account/?view=admin#project/derm1m-review');
   await expect(page.locator('.batch-progress')).toContainText('400 of 1,626 resolved');
+  await expect(page.locator('.release-alerts')).toContainText('66 untouched');
+  await expect(page.locator('.release-alerts')).toContainText('146 left in Tier 1');
   await page.getByRole('button',{name:'View invites'}).click();
   const report=page.locator('dialog.invite-report');
   await expect(report.locator('summary')).toContainText('4 opens · 1 applied · 1 approved');
@@ -1066,6 +1077,8 @@ test('research and engineering profiles can join independently without clinical 
   await page.locator('#independent').check();
   await expect(page.locator('#institution')).toBeHidden();
   await page.locator('#phone').fill(profile.phone);
+  await page.selectOption('#country','US');
+  await page.selectOption('#state','MD');
   await page.locator('#agree').check();
   await checkLayout(page);
   await page.locator('#save-profile').click();
@@ -1115,6 +1128,8 @@ test('the homepage proposal link survives authentication, onboarding and a faile
   await page.locator('#userType').selectOption('ai_engineer');
   await page.locator('#independent').check();
   await page.locator('#phone').fill(profile.phone);
+  await page.selectOption('#country','US');
+  await page.selectOption('#state','MD');
   await page.locator('#agree').check();
   await page.locator('#save-profile').click();
   await expect(page.locator('#proposal-form')).toBeVisible();
@@ -1256,6 +1271,8 @@ test('optional signup photo previews locally, waits for consent, and retries wit
   await expect(page.locator('#agree-error')).toBeVisible();
   expect(mock.requests).toHaveLength(0);
   await page.locator('#phone').fill(profile.phone);
+  await page.selectOption('#country','US');
+  await page.selectOption('#state','MD');
   await page.locator('#agree').check();
   mock.offline=true;
   await page.locator('#save-profile').click();
@@ -1430,7 +1447,7 @@ test('the private leaderboard shows ten on desktop or three with an expandable p
   }),{profile,study,path});
   const leaders=Array.from({length:10},(_,i)=>({rank:i+1,firstName:i===2?'MaximilianusLongFirstname':'Reviewer'+i,
     lastName:'J.',you:i===2,score:325-i,thumbnail:i===1?tinyImage:null}));
-  const leaderboard={leaders,personal:{score:323,pending:77,excluded:false},endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box'};
+  const leaderboard={leaders,pointsPerPhoto:10,personal:{score:323,pending:77,excluded:false},endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box'};
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
     const req=route.request();
     const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
@@ -1444,7 +1461,18 @@ test('the private leaderboard shows ten on desktop or three with an expandable p
   await page.goto('/account/#project/derm1m-review');
   const card=page.locator('.contest>.contest-content');
   await expect(card.locator('h2')).toHaveText('Ends on January 31, 2027');
-  await expect(card.locator('.contest-prize')).toContainText('Dermatology Surprise Gift Box');
+  await expect(card.locator('.contest-prize')).toContainText('Dermatology Surprise Gift Box*');
+  const info=card.getByRole('button',{name:'Prize disclaimer'});
+  const notice=page.getByRole('dialog',{name:'Prize disclaimer'});
+  if(isMobile) await info.tap();
+  else {await info.focus();await page.keyboard.press('Enter')}
+  await expect(notice).toContainText('withhold a prize in extenuating circumstances');
+  await expect(notice).toContainText('shipping costs or other logistical challenges');
+  await expect(notice).toContainText('offer a gift card instead');
+  await expect(page.getByRole('dialog',{name:'Top 10 reviewers'})).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(notice).toBeHidden();
+  if(!isMobile)await expect(info).toBeFocused();
   await expect(card.locator('.ranking-row:visible')).toHaveCount(isMobile?3:10);
   await expect(card.locator('.ranking-cup')).toHaveCount(2);
   await expect(card.locator('.ranking-self small')).toHaveText('You');
@@ -1460,6 +1488,7 @@ test('the private leaderboard shows ten on desktop or three with an expandable p
   }
   await chip.click();
   const help=page.locator('dialog.point-help');
+  await expect(help).toContainText('10 points per eligible photo');
   await expect(help).toContainText('Unsure and late votes');
   await help.getByRole('button',{name:'Invite a friend'}).click();
   await expect(page.getByLabel('Personal invite link')).toHaveValue('https://dermlab.ai/account/#project/derm1m-review/invite/'+'X'.repeat(32));
@@ -1471,6 +1500,11 @@ test('the private leaderboard shows ten on desktop or three with an expandable p
     await expand.tap();
     const modal=page.getByRole('dialog',{name:'Top 10 reviewers'});
     await expect(modal.locator('.ranking-row:visible')).toHaveCount(10);
+    await modal.getByRole('button',{name:'Prize disclaimer'}).tap();
+    await expect(notice).toBeVisible();
+    await notice.getByRole('button',{name:'Close'}).tap();
+    await expect(notice).toBeHidden();
+    await expect(modal).toBeVisible();
     await modal.getByRole('button',{name:'Close'}).tap();
     await expect(modal).toBeHidden();
     const prize=card.locator('.contest-prize');
@@ -1557,4 +1591,181 @@ test('a friend invite opens the project and records the referral only when the a
   expect(records['projects/derm1m-review/referrals/sample'].code).toBe(code);
   expect(records['projects/derm1m-review/applications/sample'].status).toBe('pending');
   await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
+});
+
+test('missing country requires an update, US state follows country and city stays optional',async({page})=>{
+  const {country,state,...old}=profile;
+  await signIn(page,{profile:old});
+  const location=page.locator('#country'),region=page.locator('#state'),city=page.locator('#city');
+  const save=page.locator('#save-profile');
+  await expect(location).toHaveValue('');
+  await expect(region).toBeHidden();
+  await expect(page.locator('#country-error')).toHaveText('Choose your country.');
+  await expect(page.locator('#consent')).toBeHidden();
+  await save.click();
+  await expect(location).toBeFocused();
+  await location.selectOption('US');
+  await expect(region).toBeVisible();
+  await save.click();
+  await expect(region).toBeFocused();
+  await expect(page.locator('#state-error')).toContainText('Choose your state');
+  expect((await readState(page)).writes).toHaveLength(0);
+  await region.selectOption('DC');
+  await checkLayout(page);
+  await save.click();
+  await expect(page.locator('#home')).toBeVisible();
+  expect((await readState(page)).profile).toMatchObject({country:'US',state:'DC',agreement:profile.agreement,phone:profile.phone});
+  expect((await readState(page)).profile.city).toBeUndefined();
+  await openEditor(page);
+  await expect(save).toBeDisabled();
+  await location.selectOption('CA');
+  await expect(region).toBeHidden();
+  await expect(region).toHaveValue('');
+  await expect(page.locator('#phoneCountry')).toHaveValue('US');
+  await city.fill('  Montréal  ');
+  await save.click();
+  await expect(page.locator('#message')).toHaveText('Profile saved.');
+  const edited=(await readState(page)).profile;
+  expect(edited).toMatchObject({country:'CA',city:'Montréal',phone:profile.phone});
+  expect(edited.state).toBeUndefined();
+  await openEditor(page);
+  await city.clear();
+  await save.click();
+  await expect(page.locator('#message')).toHaveText('Profile saved.');
+  expect((await readState(page)).profile.city).toBeUndefined();
+  await page.locator('#sign-out').click();
+  await expect(location).toHaveValue('');
+  await expect(region).toBeHidden();
+});
+
+test('approval badges carry a private count from the project switch through every admin action',async({page})=>{
+  const root='projects/signed/applications/';
+  const records={
+    [root+'sample']:{...applicant,status:'accepted'},
+    [root+'sam']:{...applicant},
+    [root+'dan']:{...applicant,firstName:'Dan'},
+    [root+'mary']:{...applicant,status:'rejected'},
+    'projects/web/applications/other':applicant
+  };
+  await signIn(page,{profile,admin:true,projects:[signedStudy,webStudy],records});
+  await page.goto('/account/#project/signed');
+  const badge=page.locator('#admin-view .approval-badge');
+  await expect(badge).toHaveText('2');
+  await expect(page.locator('#admin-view')).toHaveAttribute('aria-description','2 pending applications');
+  await expect(page.locator('body')).not.toContainText('Sam Patel');
+  await page.locator('#admin-view').click();
+  const action=reviewButton(page);
+  await expect(action.locator('.approval-badge')).toHaveText('2');
+  await action.click();
+  const queue=reviewDialog(page).locator('[value=pending] .approval-badge');
+  await expect(queue).toHaveText('2');
+  await reviewDialog(page).locator('summary').filter({hasText:'Sam Patel'}).click();
+  await choose(page,'Accept');
+  await choose(page,'Confirm acceptance');
+  await expect(queue).toHaveText('1');
+  await expect(badge).toHaveText('1');
+  await choose(page,'Close');
+  await page.locator('#project-return').click();
+  const project=page.locator('#project-list details').filter({hasText:signedStudy.name});
+  await expect(project.locator('summary .approval-badge')).toHaveText('1');
+  await project.locator('summary').click();
+  await project.getByRole('button',{name:'Review applications'}).click();
+  await reviewDialog(page).locator('summary').click();
+  await choose(page,'Reject');
+  await choose(page,'Confirm rejection');
+  await expect(queue).toHaveCount(0);
+  await choose(page,'Close');
+  await expect(project.locator('.approval-badge')).toHaveCount(0);
+  await expect(page.locator('#project-list summary .approval-badge')).toHaveCount(1);
+  await page.locator('#personal-view').click();
+  await page.goto('/account/#project/web');
+  await expect(badge).toHaveText('1');
+  await page.evaluate(()=>{window.fakeFirebase.admin=false;window.refreshRole()});
+  await expect(page.locator('.approval-badge')).toHaveCount(0);
+  await expect(page.locator('#admin-view')).toBeHidden();
+  await checkLayout(page);
+});
+
+test('admin badge ignores unapprovable self-review and refreshes on return',async({page})=>{
+  const root='projects/signed/applications/';
+  await signIn(page,{profile,admin:true,projects:[signedStudy],records:{[root+'sample']:applicant}});
+  await page.goto('/account/#project/signed');
+  await expect(page.locator('.application-receipt')).toBeVisible();
+  await expect(page.locator('#admin-view .approval-badge')).toHaveCount(0);
+  await page.evaluate(({root,applicant})=>{
+    window.fakeFirebase.records[root+'second']=applicant;
+    window.dispatchEvent(new Event('focus'));
+  },{root,applicant});
+  await expect(page.locator('#admin-view .approval-badge')).toHaveText('1');
+  await page.locator('#sign-out').click();
+  await expect(page.locator('.approval-badge')).toHaveCount(0);
+});
+
+test('admins manage competition dates, winner counts, scheduled eligibility and past standings',async({page})=>{
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
+  await page.addInitScript(({profile,study})=>Object.assign(window.fakeFirebase,{
+    profile,projects:[study],signedIn:true,initialSession:true,admin:true,
+  }),{profile,study});
+  const prize='Dermatology Surprise Gift Box';
+  const current={id:'winter',pointsPerPhoto:10,startDate:'2026-12-01',endDate:'2027-01-31',winners:1,trophyRanks:[1,2],prize,appearanceRevision:0,status:'current'};
+  const calendar={revision:0,today:'2027-01-05',periods:[current,{...current,id:'past',startDate:'2026-11-01',endDate:'2026-11-30',status:'past'}]};
+  const member={id:'sam',name:'Sam Lee',excluded:false,revision:0};
+  const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
+    const req=route.request();
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const send=json=>route.fulfill({headers,json});
+    const input=req.postDataJSON();
+    expect(input.admin).toBe(true);
+    if(input.action==='progress')return send({personal:{count:0},batch:'00',status:'open',size:10,resolved:3});
+    if(input.action==='leaderboard')return send({leaderboard:{...current,leaders:[{firstName:'Alex',lastName:'L.',rank:1,score:193}]}});
+    if(input.action==='contestCalendar')return send(calendar);
+    if(input.action==='competitionMembers')return send({members:[member],next:null});
+    if(input.action==='setLeaderboardExclusion'){
+      expect(input.period).toBe('spring');
+      expect(input.revision).toBe(member.revision);
+      member.excluded=input.excluded;member.revision++;
+      return send(member);
+    }
+    expect(input.action).toBe('saveCompetition');
+    expect(input.revision).toBe(calendar.revision++);
+    if(input.period)Object.assign(current,input,{appearanceRevision:1});
+    else calendar.periods.unshift({...input,id:'spring',status:'upcoming'});
+    return send({period:input.period||'spring',revision:calendar.revision});
+  });
+  await page.goto('/account/?view=admin#project/derm1m-review');
+  const dialog=page.getByRole('dialog',{name:'Manage leaderboard'});
+  const click=label=>dialog.getByRole('button',{name:label,exact:true}).click();
+  await page.getByRole('button',{name:'Manage leaderboard'}).click();
+  await click('Edit settings');
+  await expect(dialog.getByLabel('Start date')).toBeDisabled();
+  await dialog.getByLabel('End date').fill('2027-02-01');
+  await dialog.getByLabel('Number of winners').fill('2');
+  await expect(dialog.getByLabel('Points per photo')).toHaveValue('10');
+  await dialog.getByLabel('Points per photo').fill('12');
+  await click('Save settings');
+  await expect(dialog).toContainText('2 winners · 12 points per photo');
+  await click('New competition');
+  await dialog.getByLabel('Start date').fill('2027-02-01');
+  await dialog.getByLabel('End date').fill('2027-02-28');
+  await click('Schedule competition');
+  await expect(dialog.getByRole('alert')).toContainText('overlap');
+  await dialog.getByLabel('Start date').fill('2027-02-02');
+  await click('Schedule competition');
+  const next=dialog.locator('.competition-group').filter({hasText:'Upcoming'});
+  await next.getByRole('button',{name:'Eligibility'}).click();
+  await click('Exclude');
+  await click('Confirm exclusion');
+  await expect(dialog.locator('.competition-member')).toContainText('Excluded');
+  await click('Include');
+  await click('Confirm inclusion');
+  await expect(dialog.locator('.competition-member')).toContainText('Included');
+  await click('← Competitions');
+  await click('View results');
+  await expect(dialog).toContainText('193 points');
+  await expect(dialog.getByRole('button',{name:'Save settings'})).toHaveCount(0);
+  await checkLayout(page);
+  await click('Close');
+  await expect(page.locator('.contest-prize')).toContainText('Top 2');
+  expect(current.endDate).toBe('2027-02-01');
 });

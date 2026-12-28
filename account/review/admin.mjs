@@ -1,3 +1,4 @@
+import { releaseAlerts } from '../release-alerts.mjs?v=1';
 import { showContributions } from '../contributions.mjs?v=1';
 import { inspector } from './inspector.mjs?v=1';
 
@@ -95,6 +96,8 @@ export function management(call, memberLink) {
     get('status').textContent = 'Derm1M Review · v' + data.activeVersion;
     const active = data.batches.find((b) => b.id === data.current);
     const staging = data.batches.find((b) => b.id === data.staging);
+    releaseAlerts(get('releaseAlerts'),active && !staging && {...data.releaseStatus,size:active.size},
+      data.batches.some(b=>b.status==='unreleased'));
     const completed = data.batches.filter((b) => b.status === 'complete').length;
     const total = data.batches.reduce((sum, b) => sum + b.size, 0);
     get('currentBatch').textContent = staging
@@ -353,5 +356,23 @@ export function management(call, memberLink) {
     });
   get('admin').hidden = false;
   get('refresh').click();
-  return gallery.dispose;
+  let pending=false,closed=false;
+  async function checkRelease(){
+    if (closed || pending || document.hidden || !data?.current || data.staging) return;
+    pending=true;
+    const prior=data;
+    try{
+      const progress=await call('progress');
+      if (closed || prior!==data) return;
+      if (progress.batch!==data.current || progress.status==='complete' && data.batches.find(b=>b.id===data.current)?.status!=='complete'){
+        if (!confirm.open && !changedTiers()) get('refresh').click();
+        return;
+      }
+      releaseAlerts(get('releaseAlerts'),progress,data.batches.some(b=>b.status==='unreleased'));
+    }catch{if(!closed && prior===data)releaseAlerts(get('releaseAlerts'),null)}
+    finally{pending=false}
+  }
+  const timer=setInterval(checkRelease,60000);
+  document.addEventListener('visibilitychange',checkRelease);
+  return ()=>{closed=true;clearInterval(timer);document.removeEventListener('visibilitychange',checkRelease);gallery.dispose()};
 }

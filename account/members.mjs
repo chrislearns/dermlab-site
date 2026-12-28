@@ -1,4 +1,5 @@
-import { types } from './qualification.mjs?v=17';
+import { locationLabel } from './location.mjs?v=1';
+import { types } from './qualification.mjs?v=18';
 import { displayPhone } from './phone.mjs?v=1';
 
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/project-members';
@@ -103,6 +104,7 @@ function details(person) {
   }
   add('Institution', person.institution);
   add('Phone number', displayPhone(person.phone));
+  add('Location', locationLabel(person));
   add('Application email', person.applicationEmail);
   if (person.institutionalEmail) add('Institutional email', person.institutionalEmail);
   if (person.graduationYear) {

@@ -32,14 +32,20 @@ const settingsRef = (ref) => ref.collection('leaderboardSettings').doc('calendar
 const board = (ctx, id) => ctx.ref.collection('leaderboards').doc(id);
 const phase = (p, now) => (now < p.from ? 'upcoming' : now >= p.until ? 'past' : 'current');
 
+export const validPoints = (value) => Number.isSafeInteger(value) && value >= 1 && value <= 1000000;
+
 export async function calendar(tx, ref, defaults) {
   const record = (await tx.get(settingsRef(ref))).data();
-  return (
-    record || {
-      revision: 0,
-      periods: defaults.filter((p) => p.project === ref.parent.parent.id && p.task === ref.id),
-    }
-  );
+  const initial = defaults.filter((p) => p.project === ref.parent.parent.id && p.task === ref.id);
+  // Calendars saved before scoring rates existed retain the configured rate for their stable period ID.
+  const rates = new Map(initial.map((p) => [p.id, p.pointsPerPhoto]));
+  return {
+    revision: record?.revision || 0,
+    periods: (record?.periods ?? initial).map((p) => ({
+      ...p,
+      pointsPerPhoto: p.pointsPerPhoto ?? rates.get(p.id) ?? 1,
+    })),
+  };
 }
 
 export async function readCalendar(ctx, input) {
@@ -65,6 +71,7 @@ export async function readCalendar(ctx, input) {
             startDate: p.startDate || p.startsAt.slice(0, 10),
             endDate: p.endDate,
             status: phase(p, now),
+            pointsPerPhoto: p.pointsPerPhoto,
             prize: display.prize ?? p.prize,
             trophyRanks: display.trophyRanks ?? p.trophyRanks ?? [1, 2],
             winners: display.winners ?? p.winners ?? 1,
@@ -91,7 +98,8 @@ export function saveCompetition(ctx, input) {
   );
   if (!cancel)
     requireThat(
-      Number.isSafeInteger(winners) &&
+      (input.pointsPerPhoto === undefined || validPoints(input.pointsPerPhoto)) &&
+        Number.isSafeInteger(winners) &&
         winners >= 1 &&
         winners <= 10 &&
         typeof prize === 'string' &&
@@ -104,7 +112,7 @@ export function saveCompetition(ctx, input) {
         new Set(trophyRanks).size === trophyRanks.length &&
         trophyRanks.every((n) => Number.isInteger(n) && n >= 1 && n <= 10),
       400,
-      'Check the prize, winner count and trophy places.',
+      'Check the points per photo, prize, winner count and trophy places.',
     );
   return ctx.db.runTransaction(async (tx) => {
     await authorize(ctx, tx, true);
@@ -154,6 +162,7 @@ export function saveCompetition(ctx, input) {
         from,
         until,
         prize,
+        pointsPerPhoto: input.pointsPerPhoto ?? old?.pointsPerPhoto ?? 1,
         winners,
         trophyRanks: [...trophyRanks].sort((a, b) => a - b),
       };
@@ -164,7 +173,10 @@ export function saveCompetition(ctx, input) {
         { merge: true },
       );
     }
-    tx.set(settingsRef(ctx.ref), { revision: revision + 1, periods: periods.sort((a, b) => a.from - b.from) });
+    tx.set(settingsRef(ctx.ref), {
+      revision: revision + 1,
+      periods: periods.sort((a, b) => a.from - b.from),
+    });
     tx.create(ref.collection('changes').doc(), {
       action: cancel ? 'cancel' : old ? 'edit' : 'schedule',
       revision: revision + 1,

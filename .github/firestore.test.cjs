@@ -9,7 +9,7 @@ const { updateDoc, query, limit } = sdk;
 let service, admin;
 let env;
 const profile = () => ({
-  phone: '+12025550123',
+  country: 'US', state: 'MD', phone: '+12025550123',
   agreement:{version:2,acceptedAt:serverTimestamp()},
   firstName: 'Alex', lastName: 'Lee', institution: 'Lab', qualification: { type:'attending', email:'a@lab.edu' }, updatedAt: serverTimestamp(),
 });
@@ -763,13 +763,32 @@ test('a referral is private and can be attributed only once with a brand new app
   });
 });
 
-test('rollout accepts the previous form, validates locations and prevents later removal', async () => {
-  const db=user('new-location'), own=ref(db,'new-location');
-  await assertSucceeds(setDoc(own,profile()));
-  const previous = {...profile(),agreement:(await getDoc(own)).data().agreement};
-  for (const extra of [{country:'US'}, {country:'ZZ'}, {country:'GB',state:'NY'}, {city:'Test'}])
-    await assertFails(setDoc(own,{...previous,...extra}));
-  await assertSucceeds(setDoc(own,{...previous,country:'US',state:'DC'}));
-  await assertFails(setDoc(own,previous));
-  await assertSucceeds(setDoc(own,{...previous,country:'GB',city:'London'}));
+test('location is enforced on the profile and review entry, independently from phone country',async()=>{
+  const db=user('address'),target=ref(db,'address');
+  const {country,state,...rest}=profile();
+  for (const extra of [{},{country:'ZZ'},{country:'US'},{country:'US',state:'XX'},{country:'GB',state:'NY'},
+       {country:'US',state:34},{country:'CA',city:' '},{country:'GB',city:'a'.repeat(101)},{country:'CA',city:123}]){
+    await assertFails(setDoc(target,{...rest,...extra}));
+  }
+  await env.withSecurityRulesDisabled(async context=>setDoc(ref(context.firestore(),'address'),rest));
+  await assertFails(service(db).discover());
+  await assertSucceeds(setDoc(target,{...rest,country:'GB',city:'London',agreement:(await getDoc(target)).data().agreement}));
+  await assertSucceeds(service(db).discover());
+  await assertSucceeds(updateDoc(target,{country:'US',state:'DC',updatedAt:serverTimestamp()}));
+  await assertSucceeds(setDoc(target,{...rest,country:'CA',agreement:(await getDoc(target)).data().agreement}));
+  assert.equal((await getDoc(target)).data().state,undefined);
+});
+
+test('pending badges use a bounded server count and preserve application permissions',async()=>{
+  const id='badge-test';
+  await admin.create(projectData(id));
+  await admin.update(id,open);
+  const db=user('badge-applicant');
+  await setDoc(ref(db,'badge-applicant'),profile());
+  await service(db).apply(id,identity('badge-applicant'));
+  assert.equal(await admin.pendingCount(id,'admin'),'1');
+  await assertFails(service(db).pendingCount(id,null));
+  await assertFails(service(user('reader')).pendingCount(id,null));
+  await admin.decide(id,'badge-applicant',identity('admin'),'accepted',1);
+  assert.equal(await admin.pendingCount(id,'admin'),'');
 });

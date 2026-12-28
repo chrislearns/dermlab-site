@@ -29,14 +29,15 @@ export function review(call, adjudicate, openTutorial = false) {
   function showNotes(notes = []) {
     resetNotes();
     get('photoNotes').hidden = !task.commentsEnabled;
-    comment.placeholder = adjudicate ? 'Optional admin comment' : 'Comment for higher tiers and admins';
+    comment.placeholder = adjudicate ? 'Optional admin comment' : 'Add a comment about this photo';
     if (!notes.length) return;
     earlier.hidden = false;
     earlier.querySelector('summary').textContent =
       notes.length + (notes.length === 1 ? ' earlier comment' : ' earlier comments');
     for (const note of notes) {
       const line = el('p');
-      line.append(el('strong', 'Tier ' + note.tier), ' ', note.text);
+      if (adjudicate) line.append(el('strong', 'Tier ' + note.tier), ' ');
+      line.append(note.text);
       lowerNotes.append(line);
     }
   }
@@ -212,7 +213,7 @@ export function review(call, adjudicate, openTutorial = false) {
       }
       finish(
         error.status === 409 ? 'Review updated' : 'Review interrupted',
-        error.status === 409 ? error.message : 'Check your connection and try again.',
+        error.status === 409 ? (!adjudicate && /batch|tier|queue|assignment/i.test(error.message) ? 'Refresh to continue reviewing photos.' : error.message) : 'Check your connection and try again.',
       );
       progress.textContent = '';
     } finally {
@@ -305,7 +306,7 @@ export function review(call, adjudicate, openTutorial = false) {
     if (paused) return;
     screen('workspace');
     if (document.hidden || lease.until <= Date.now()) return pause();
-    get('position').textContent = 'Batch ' + task.batch.toUpperCase() + (adjudicate ? ' · Adjudication' : '');
+    get('position').textContent = adjudicate ? 'Batch ' + task.batch.toUpperCase() + ' · Adjudication' : 'Your reviews';
     if (!assignment) get('photoMessage').hidden = false;
     totals();
     const cached = enabled() && (await buffer.take(lease, undoVote, assignment));
@@ -333,7 +334,7 @@ export function review(call, adjudicate, openTutorial = false) {
     expiry = setTimeout(pause, lease.until - Date.now());
   }
   async function next(result, feedbackDone) {
-    if (!assignment) progress.textContent = 'Checking your queue…';
+    if (!assignment) progress.textContent = 'Finding your next photo…';
     let cursor;
     do {
       if (paused) return;
@@ -347,7 +348,7 @@ export function review(call, adjudicate, openTutorial = false) {
     const keep = !!updated.lastVote && updated.batch === task.batch && updated.version === task.version;
     task = updated;
     progress.textContent = '';
-    if (task.status === 'complete') return finish('Batch complete', 'All required reviews are in.', keep);
+    if (task.status === 'complete') return finish('All caught up', 'Thank you for reviewing. Check back for more photos.', keep);
     finish('All caught up', 'There are no photos waiting for you right now.', keep && task.status === 'open');
   }
   async function load() {
@@ -361,12 +362,12 @@ export function review(call, adjudicate, openTutorial = false) {
       return onboarding();
     }
     if (task.status === 'unreleased')
-      return finish('No batch released', 'Photos will appear here when a batch opens.');
+      return finish('No photos available', 'Check back soon for new photos.');
     if (task.status === 'paused') {
       task.lastVote = null;
-      return finish('Review paused', 'The project team has paused this batch.');
+      return finish('Review paused', 'The project team has paused photo review.');
     }
-    if (task.status === 'complete') return finish('Batch complete', 'All required reviews are in.');
+    if (task.status === 'complete') return finish('All caught up', 'Thank you for reviewing. Check back for more photos.');
     if (!task.acknowledged || locked()) return onboarding();
     return next();
   }

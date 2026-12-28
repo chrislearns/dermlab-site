@@ -347,3 +347,7 @@ input:focus,select:focus{outline:2px solid var(--accent)}
 @media(max-height:740px){@container app (max-width:760px){
   #question.long-question{font-size:clamp(18px,5.4cqw,24px);margin:10px 0}
 }}
+
+.release-alerts:not([hidden]){display:grid;gap:5px;margin:17px 0;border:1px solid #ff906057;background:#ff81451a;border-radius:16px;padding:15px 18px;color:#e9dfd8;font:400 14px/1.4 DM,Arial,sans-serif}
+.release-alerts strong{font:580 17px/1.25 DM,Arial,sans-serif;letter-spacing:-.02em;color:#ffb086}
+.release-alerts strong:before{content:"";display:inline-block;vertical-align:2px;margin-right:9px;width:9px;height:9px;border-radius:50%;background:#ff4a50}

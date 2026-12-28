@@ -70,16 +70,10 @@ service cloud.firestore {
       match /media/avatar {
         allow get: if isOwner() && get(/databases/$(database)/documents/profiles/$(uid)).data.agreement.version == currentAgreement();
       }
-      // During rollout, also accept the existing form for accounts without location.
-      // Once provided, a location cannot be removed by an older form.
-      function locationCompatible(p) {
-        return validLocation(p) || (!p.keys().hasAny(['country','state','city']) &&
-          (resource == null || !('country' in resource.data)));
-      }
       function validProfile() {
         let profile = request.resource.data;
-        let keys = ['firstName', 'lastName', 'phone', 'institution', 'qualification', 'agreement', 'updatedAt'];
-        return profile.keys().hasAll(keys) && profile.keys().hasOnly(keys.concat(['country', 'state', 'city'])) && locationCompatible(profile) &&
+        let keys = ['firstName', 'lastName', 'phone', 'country', 'institution', 'qualification', 'agreement', 'updatedAt'];
+        return profile.keys().hasAll(keys) && profile.keys().hasOnly(keys.concat(['state', 'city'])) && validLocation(profile) &&
           providedText(profile.firstName, 80) && providedText(profile.lastName, 80) &&
           internationalPhone(profile.phone) && providedText(profile.institution, 160) && profile.updatedAt == request.time &&
           validQualification(profile.qualification) && signed(profile.agreement);
@@ -96,6 +90,7 @@ service cloud.firestore {
 
     function verified() {
       return verifiedLogin() &&
+        validLocation(get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data) &&
         internationalPhone(get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.phone) &&
         get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.agreement.version == currentAgreement();
     }

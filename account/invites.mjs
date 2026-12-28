@@ -1,5 +1,6 @@
 const origin = 'https://dermlab-review-11533392174.us-central1.run.app';
-export const inviteCode = () => /^#project\/[a-z0-9-]+\/invite\/([A-Za-z0-9_-]{32})$/.exec(location.hash)?.[1];
+export const inviteCode = () =>
+  /^#project\/[a-z0-9-]+\/invite\/([A-Za-z0-9_-]{32})$/.exec(location.hash)?.[1];
 
 function el(tag, text = '', style = '') {
   const n = document.createElement(tag);
@@ -117,17 +118,24 @@ export function inviteFriend(host, send, target) {
   load();
 }
 
-export function pendingHelp(host, points, invite) {
+export function pendingHelp(host, points, invite, rate) {
   const dialog = modal(host, 'How do I get these points?', 'point-help');
   dialog.append(
     el('strong', '+' + points.toLocaleString() + ' pending', 'pending-total'),
     el(
       'p',
-      'When another reviewer marks the same photo Yes or No, their vote can help finalize it. Your point counts in the contest running when the photo reaches a final decision.',
+      'This competition awards ' +
+        rate.toLocaleString() +
+        (rate === 1 ? ' point' : ' points') +
+        ' per eligible photo. Your pending total is an estimate at this rate.',
     ),
     el(
       'p',
-      'Unsure and late votes count too. You lose the point only if you undo the vote or other reviewers in your tier overturn it.',
+      'Another reviewer’s Yes or No can help finalize a photo. You earn points at the rate of the competition running when the decision becomes final.',
+    ),
+    el(
+      'p',
+      'Unsure and late votes count too. You lose the points for a photo if you undo your vote or reviewers at the same stage overturn it.',
     ),
     button(
       'Invite a friend',

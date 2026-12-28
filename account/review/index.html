@@ -9,11 +9,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://dermlab-223b5.firebaseapp.com; style-src 'self'; img-src 'self' blob:; media-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Derm1M Review · DermLab</title>
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 <link rel="stylesheet" href="../contributions.css?v=1">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="main.mjs?v=11"></script>
+<script type="module" src="main.mjs?v=12"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -85,7 +85,7 @@
    <h1 id="question" tabindex="-1"></h1>
    <div id="photoNotes" hidden>
      <details id="earlierComments" hidden><summary></summary><div id="lowerNotes"></div></details>
-     <textarea id="reviewComment" aria-label="Optional photo comment" rows="1" maxlength="500" placeholder="Comment for higher tiers and admins" autocomplete="off" spellcheck="false"></textarea>
+     <textarea id="reviewComment" aria-label="Optional photo comment" rows="1" maxlength="500" placeholder="Add a comment about this photo" autocomplete="off" spellcheck="false"></textarea>
    </div>
    <div class="choices" role="group" aria-label="Classify this photo">
      </div>
@@ -124,6 +124,7 @@
       <h2 id="batchTitle"></h2>
       <p id="inventory"></p>
     </div>
+    <div id="releaseAlerts" class="release-alerts" role="status" hidden></div>
     <div class="row" id="batchActions"></div>
     <progress id="resolvedProgress" aria-label="Batch completion" hidden></progress>
     <div id="queues"></div>
