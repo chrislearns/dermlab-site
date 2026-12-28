@@ -23,7 +23,7 @@ test('the Derm1M short link opens the unlisted project directly with the usual a
     await page.goto('/derm1m-review' + suffix, { waitUntil: 'commit' });
     await expect(page).toHaveURL('/projects/derm1m-review/');
     await expect(page.locator('#title')).toHaveText('Derm1M Review');
-    await expect(page.getByRole('button', { name: 'Join Project' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Login to join project', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Review photos' })).toHaveCount(0);
   }
 });
@@ -76,14 +76,14 @@ test('a clean project link can be refreshed, returned to and shared without acce
   await expect(page.locator('#title')).toHaveText('Derm1M Review');
   await expect(page).toHaveURL(address);
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Join Project' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Login to join project', exact: true })).toBeVisible();
   await page.locator('#project-return').click();
   await expect(page).toHaveURL('/projects/');
   await expect(page.locator('.project-link')).toHaveCount(0);
   await page.goBack();
   await expect(page).toHaveURL(address);
-  await expect(page.getByRole('button', { name: 'Join Project' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Login to join project', exact: true })).toBeVisible();
   await page.goForward();
   await expect(page).toHaveURL('/projects/');
-  await expect(page.getByRole('button', { name: 'Join Project' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Login to join project', exact: true })).toHaveCount(0);
 });

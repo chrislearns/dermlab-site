@@ -342,9 +342,9 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
       box.append(el('p', 'Your current user type is outside this project’s eligibility criteria.'));
     } else {
       if (!legacy && !p.outcome) box.append(el('p', account ? 'You haven’t applied yet. Review your details and send them to the project team for approval.' :
-        'Sign in or create an account to apply. The project team reviews each request.'));
+        'Already approved? Use the Google account you applied with. New applications require approval.'));
       box.append(account ? button(legacy ? 'Update application' : p.outcome ? 'Apply again' : 'Join Project',
-        () => application(box, p, account, api, current, watch)) : button('Join Project', signIn));
+        () => application(box, p, account, api, current, watch)) : button('Login to join project', signIn));
     }
   } else if (p.outcome === 'rejected') box.append(el('p', 'Reapplication is currently unavailable.'));
   if (p.id === 'derm1m-review' && p.outcome === 'accepted') {

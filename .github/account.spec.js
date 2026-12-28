@@ -365,7 +365,7 @@ test('public directory filters audiences and sign-in returns to the project to a
   await expect(page).toHaveURL('/projects/?project=web');
   await expect(page.locator('#heading')).toHaveText(webStudy.name);
   await expect(page.locator('.project-meta')).toContainText('Anyone');
-  await page.getByRole('button', { name: 'Join Project' }).click();
+  await page.getByRole('button', { name: 'Login to join project' }).click();
   await expect(page.locator('.application-box')).toContainText('You haven’t applied yet');
   await page.getByRole('button', { name: 'Join Project' }).click();
   await expect(page.locator('.application-box:visible')).toContainText(profile.institution);
@@ -408,8 +408,8 @@ test('creating an account is separate from submitting and the receipt stays abov
   await update(page, { projects: [project] });
   await page.goto('/account/#project/web');
   const button = name => page.getByRole('button', { name, exact: true });
-  await expect(button('Join Project')).toBeInViewport({ ratio: 1 });
-  await button('Join Project').click();
+  await expect(button('Login to join project')).toBeInViewport({ ratio: 1 });
+  await button('Login to join project').click();
   await expect(page.locator('#intro')).toContainText('Then review and submit');
   await page.fill('#firstName', 'Alex');
   await page.fill('#lastName', 'Lee');
@@ -1324,7 +1324,7 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await page.keyboard.press('Escape');
   await checkLayout(page);
   await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
-  await page.getByRole('button',{name:'Join Project'}).click();
+  await page.getByRole('button',{name:'Login to join project'}).click();
   await expect(page.getByRole('button',{name:'Join Project'})).toBeVisible();
   await page.locator('#my-projects').click();
   await expect(page).toHaveURL('/projects/');
@@ -1685,6 +1685,32 @@ test('an admin can hide and restore a person for a single contest with explicit 
   await checkLayout(page);
 });
 
+test('an approval email link lets signed-out members log in without applying again', async ({page}) => {
+  const study = {...webStudy, id:'derm1m-review', name:'Derm1M Review', privacy:'unlisted', questions:[]};
+  const path = 'projects/derm1m-review/applications/sample';
+  await page.addInitScript(({study,profile,path})=>Object.assign(window.fakeFirebase,{
+    projects:[study], profile, records:{[path]:{status:'accepted',qualification:profile.qualification}},
+  }), {study,profile,path});
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review', route=>
+    route.fulfill({headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'},
+      json:{personal:{count:0},tutorialAvailable:true,leaderboard:null}}));
+  const url = '/projects/derm1m-review/';
+  await page.goto(url);
+  const login = page.getByRole('button', {name:'Login to join project', exact:true});
+  await expect(login).toBeInViewport({ratio:1});
+  await expect(page.locator('.application-box')).toContainText('Use the Google account you applied with.');
+  await expect(page.getByRole('link', {name:'Review photos'})).toHaveCount(0);
+  await login.click();
+  await expect(page.getByRole('heading', {name:'Application approved'})).toBeVisible();
+  await expect(page.getByRole('link', {name:'Review photos'})).toHaveAttribute('href',url+'review/?task=relevance');
+  await expect(page.getByRole('link', {name:'Watch tutorial'})).toBeVisible();
+  await expect(login).toHaveCount(0);
+  await expect(page.getByRole('button', {name:'Join Project',exact:true})).toHaveCount(0);
+  await expect(page).toHaveURL(url);
+  expect((await readState(page)).writes).toEqual([]);
+  await checkLayout(page);
+});
+
 test('a friend invite opens the project and records the referral only when the attendee applies',async({page})=>{
   const study={...webStudy,id:'derm1m-review',name:'Derm1M Review',privacy:'unlisted',
     eligibleUserTypes:['attending'],applicationMethod:'apply',questions:[]};
@@ -1703,7 +1729,7 @@ test('a friend invite opens the project and records the referral only when the a
   await page.goto('/account/#project/derm1m-review/invite/'+code);
   await expect(page).toHaveURL('/projects/derm1m-review/#invite/'+code);
   await expect(page.locator('.invite-welcome')).toContainText('Amina H. invited you');
-  await page.getByRole('button',{name:'Join Project'}).click();
+  await page.getByRole('button',{name:'Login to join project'}).click();
   await expect(page.locator('.application-box')).toContainText('You haven’t applied yet');
   await page.getByRole('button',{name:'Join Project'}).click();
   await expect(page.locator('.referral-note')).toContainText('Amina H.');
