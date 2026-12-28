@@ -187,6 +187,6 @@ Private receipts use a digest of project, account, attempt and decision. A submi
 
 ## Contributions order
 
-The admin contribution report orders all matching votes by their original server timestamp descending, breaking ties by document ID descending. The cursor is a vote ID scoped to the current task. Date filters use the selected local days, including the start and excluding midnight after the end date.
+The admin contribution report defaults to the newest votes first. Admins can select oldest first. Both directions sort by the original server timestamp with the document ID as a tie-breaker. The cursor is a vote ID scoped to the current task. Date filters use the selected local days, including the start and excluding midnight after the end date.
 
-The Firestore collection-scope indexes for `votes` pair each of `active`, `uid`, `batch`, `outcome`, `sameTier` and `higherTier` ascending with `at` descending. Firestore can merge those six indexes for combined filters. Keep the implicit document ID in the default descending direction.
+The Firestore collection-scope indexes for `votes` pair each of `active`, `uid`, `batch`, `outcome`, `sameTier` and `higherTier` ascending with separate `at` ascending and descending indexes. Firestore can merge the six indexes for each direction. Keep the implicit document ID in the same direction as the timestamp.

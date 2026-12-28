@@ -14,7 +14,9 @@ const dated = (doc) => ({
 
 export async function report(ctx, input) {
   await checkAdmin(ctx);
-  const { uid, batch, outcome, from, to, cursor } = input;
+  const { uid, batch, outcome, from, to, cursor, sort = 'newest' } = input;
+  requireThat(sort === 'newest' || sort === 'oldest', 400, 'Invalid review order');
+  const direction = sort === 'oldest' ? 'asc' : 'desc';
   const votes = ctx.ref.collection('votes');
   let query = votes;
   if (uid) query = query.where('uid', '==', reviewer(uid));
@@ -30,8 +32,8 @@ export async function report(ctx, input) {
         guardInput(outcome, /^(pending|overturned|credit-only|agreed|unsure|excluded)$/),
       );
   }
-  // Apply the date range and newest-first order to the full result, before paging.
-  // Firestore merges each equality filter's (field, at DESC) collection index.
+  // Apply the order and date range to the full result before paging.
+  // Firestore merges each equality filter's index for this direction.
   // Include the document ID to break ties without losing timestamp precision.
   for (const boundary of [from, to]) {
     if (boundary !== undefined && boundary !== null && boundary !== '') {
@@ -39,14 +41,19 @@ export async function report(ctx, input) {
         boundary < 253402300800000, 400, 'Invalid date');
     }
   }
-  query = query.orderBy('at', 'desc').orderBy(FieldPath.documentId(), 'desc');
+  query = query.orderBy('at', direction).orderBy(FieldPath.documentId(), direction);
+  const start = typeof from === 'number' ? Timestamp.fromMillis(from) : null;
+  const end = typeof to === 'number' ? Timestamp.fromMillis(to) : null;
   if (cursor) {
     const prior = await votes.doc(identifier(cursor)).get();
     requireThat(prior.exists && prior.get('at') instanceof Timestamp, 400, 'Invalid cursor');
-    requireThat(typeof to !== 'number' || prior.get('at').toMillis() < to, 400, 'Invalid date range');
+    const at = prior.get('at').toMillis();
+    requireThat((!start || at >= from) && (!end || at < to), 400, 'Invalid date range');
     query = query.startAfter(prior);
-  } else if (typeof to === 'number') query = query.startAfter(Timestamp.fromMillis(to));
-  if (typeof from === 'number') query = query.endAt(Timestamp.fromMillis(from));
+  } else if (direction === 'asc' && start) query = query.startAt(start);
+  else if (direction === 'desc' && end) query = query.startAfter(end);
+  if (direction === 'asc' && end) query = query.endBefore(end);
+  if (direction === 'desc' && start) query = query.endAt(start);
   const page = await query.limit(51).get();
   const rows = page.docs.slice(0, 50).map(dated);
   // An administrator can also be the final adjudicator. Never disclose an

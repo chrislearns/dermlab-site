@@ -731,3 +731,52 @@ test('the project browse link opens the viewer directly and closing drops its ph
   await expect(page.locator('#photoComments')).toBeEmpty();
   await expect(page).toHaveURL(memberPath + '&mode=admin');
 });
+
+test('Manage photo reviews changes the contribution order immediately and keeps the filters', async ({ page }) => {
+  const state = await visit(page, 'admin');
+  const sort = page.getByRole('combobox', { name: 'Sort by' });
+  const reports = () => state.events.filter(event => event.action === 'report');
+  await expect(page.locator('#results article')).toHaveCount(1);
+  await expect(sort).toHaveValue('newest');
+  expect(reports().at(-1).sort).toBe('newest');
+  await page.locator('#filters [name=uid]').fill('test-reviewer');
+  await page.locator('#filterBatch').selectOption('00');
+  await page.locator('#filters [name=outcome]').selectOption('sameTier');
+  await page.locator('#filters [name=from]').fill('2026-12-01');
+  await page.locator('#filters [name=to]').fill('2026-12-28');
+  await sort.selectOption('oldest');
+  await expect.poll(() => reports().at(-1).sort).toBe('oldest');
+  const current = reports().at(-1);
+  expect(current).toMatchObject({ uid:'test-reviewer', batch:'00', outcome:'sameTier',
+    cursor:null, from:expect.any(Number), to:expect.any(Number) });
+  await expect(page.locator('#results article')).toHaveCount(1);
+  await checkLayout(page);
+  await page.locator('#refresh').click();
+  await expect.poll(() => reports().length).toBe(3);
+  expect(reports().at(-1)).toEqual(current);
+  await expect(page.locator('#results article')).toHaveCount(1);
+  await sort.selectOption('newest');
+  await expect.poll(() => reports().at(-1)).toEqual({ ...current, sort:'newest' });
+  await expect(page.locator('#results article')).toHaveCount(1);
+  await expect(page.locator('#adminMessage')).toBeEmpty();
+});
+
+for (const mode of ['admin', '']) {
+  test('the review header returns to the correct ' + (mode || 'member') + ' project view', async ({ page }) => {
+    const state = await visit(page, mode);
+    if (mode === 'admin') await expect(page.locator('#results article')).toHaveCount(1);
+    else {
+      await page.locator('#begin').click();
+      await expect(page.locator('#yes')).toBeEnabled();
+    }
+    const link = page.locator('header').getByRole('link', { name:'Derm1M Review', exact:true });
+    const project = '/projects/derm1m-review/' + (mode === 'admin' ? '?view=admin' : '');
+    await expect(link).toHaveAttribute('href', project);
+    await expect(page.locator('footer a')).toHaveAttribute('href', project);
+    expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await checkLayout(page);
+    await link.click();
+    await expect(page).toHaveURL(project);
+    expect(state.events.some(e => e.action === 'vote' || e.action === 'release')).toBe(false);
+  });
+}

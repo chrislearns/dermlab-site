@@ -9,11 +9,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://dermlab-223b5.firebaseapp.com; style-src 'self'; img-src 'self' blob:; media-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Derm1M Review · DermLab</title>
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="/account/review/style.css?v=7">
+<link rel="stylesheet" href="/account/review/style.css?v=8">
 <link rel="stylesheet" href="/account/contributions.css?v=1">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="/account/review/main.mjs?v=13"></script>
+<script type="module" src="/account/review/main.mjs?v=14"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -36,7 +36,7 @@
 </section>
 <main id="review" class="review">
 <header>
- <div class="brand"><a class="logo" href="/projects/derm1m-review/"><img src="/assets/mark.svg" alt="">DermLab</a><span class="brand-name" id="brandTask">Derm1M Review</span></div>
+ <div class="brand"><a class="logo" href="/projects/derm1m-review/"><img src="/assets/mark.svg" alt="">DermLab</a><a class="brand-name" id="brandTask" href="/projects/derm1m-review/" title="Return to project">Derm1M Review</a></div>
  <div class="tools" hidden>
   <button type="button" id="help" class="tool" aria-label="Controls and shortcuts" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#ic-help"/></svg><span>Controls</span></button>
   <button type="button" id="pause" class="tool" aria-label="Pause review" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#ic-pause"/></svg><span>Pause</span></button>
@@ -198,6 +198,10 @@
       <option value="reversed">Undone</option>
     </select></label>
     <label>From<input name="from" type="date"></label><label>Through<input name="to" type="date"></label>
+    <label>Sort by<select name="sort" id="contributionSort" autocomplete="off">
+      <option value="newest" selected>Newest first</option>
+      <option value="oldest">Oldest first</option>
+    </select></label>
     <button class="pill">Filter</button>
   </form>
   <div id="personal"></div>
