@@ -762,3 +762,14 @@ test('a referral is private and can be attributed only once with a brand new app
     assert.equal((await getDoc(doc(ctx.firestore(),'projects/'+id+'/referrals/'+another.who.uid))).exists(),false);
   });
 });
+
+test('rollout accepts the previous form, validates locations and prevents later removal', async () => {
+  const db=user('new-location'), own=ref(db,'new-location');
+  await assertSucceeds(setDoc(own,profile()));
+  const previous = {...profile(),agreement:(await getDoc(own)).data().agreement};
+  for (const extra of [{country:'US'}, {country:'ZZ'}, {country:'GB',state:'NY'}, {city:'Test'}])
+    await assertFails(setDoc(own,{...previous,...extra}));
+  await assertSucceeds(setDoc(own,{...previous,country:'US',state:'DC'}));
+  await assertFails(setDoc(own,previous));
+  await assertSucceeds(setDoc(own,{...previous,country:'GB',city:'London'}));
+});

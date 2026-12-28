@@ -19,7 +19,7 @@ async function fixture() {
   const account = db.doc('profiles/' + uid);
   const profile = db.doc('profiles/' + member);
   const entry = root.collection('applications').doc(member);
-  const current = {phone:'+442079460123', agreement:{version:2, acceptedAt:new Date()}};
+  const current = {country:'GB',city:'London',phone:'+442079460123', agreement:{version:2, acceptedAt:new Date()}};
   const batch = db.batch();
   batch.set(root,{status:'active'}).set(grant,{}).set(account,current)
     .set(profile,{...current, firstName:'Current', lastName:'Name', institution:'Research Lab',
@@ -55,6 +55,8 @@ test('member lists and individual profiles verify admin privileges and exact pro
   assert.deepEqual(rows.members[0],{id:member, firstName:'Current',lastName:'Name',institution:'Research Lab',
     role:'resident',other:'',thumbnail:Buffer.from('test-image').toString('base64')});
   const details = await request({member});
+  assert.equal(details.country,'GB');
+  assert.equal(details.city,'London');
   assert.equal(details.phone,'+442079460123');
   assert.equal(details.approvedRole,'medical');
   assert.equal(details.institutionalEmail,'member@lab.edu');

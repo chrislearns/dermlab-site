@@ -1,3 +1,4 @@
+import { calendar } from './competitions.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { authorize, requireThat, timestamp } from './batches.mjs';
@@ -41,7 +42,11 @@ const boardRef = (ref, period) => ref.collection('leaderboards').doc(period.id);
 const entry = (ref, uid) => ref.collection('participants').doc(uid);
 
 export async function memberContests(tx, root, uid, now = Date.now(), schedule = contests) {
-  const open = schedule.filter((p) => active(p, root.id, now));
+  const tasks = new Set(schedule.filter((p) => p.project === root.id).map((p) => p.task));
+  const schedules = await Promise.all(
+    [...tasks].map((task) => calendar(tx, root.collection('tasks').doc(task), schedule)),
+  );
+  const open = schedules.flatMap((item) => item.periods).filter((p) => active(p, root.id, now));
   return Promise.all(
     open.map(async (p) => {
       const ref = boardRef(root.collection('tasks').doc(p.task), p);
@@ -61,6 +66,7 @@ export async function memberContests(tx, root, uid, now = Date.now(), schedule =
 
 const config = (p, state) => ({
   prize: state?.prize ?? p.prize,
+  winners: state?.winners ?? p.winners ?? 1,
   trophyRanks: state?.trophyRanks ?? p.trophyRanks ?? [1, 2],
   appearanceRevision: state?.appearanceRevision || 0,
 });
@@ -85,7 +91,8 @@ export function setPresentation(ctx, input) {
   );
   return ctx.db.runTransaction(async (tx) => {
     await authorize(ctx, tx, true);
-    const current = currentPeriod(ctx);
+    const { periods } = await calendar(tx, ctx.ref, ctx.contests);
+    const current = currentPeriod({ ...ctx, contests: periods });
     requireThat(current && current.id === period, 409, 'This contest has changed.');
     const ref = boardRef(ctx.ref, current);
     const state = (await tx.get(ref)).data();
@@ -123,8 +130,9 @@ export function setExclusion(ctx, input) {
   );
   return ctx.db.runTransaction(async (tx) => {
     await authorize(ctx, tx, true);
-    const current = currentPeriod(ctx);
-    requireThat(current && current.id === period, 409, 'This contest has changed.');
+    const { periods } = await calendar(tx, ctx.ref, ctx.contests);
+    const current = periods.find((p) => p.id === period && ctx.clock() < p.until);
+    requireThat(current, 409, 'This contest has changed.');
     const ref = boardRef(ctx.ref, current);
     const target = entry(ref, member);
     const [membership, state] = await tx.getAll(ctx.root.collection('applications').doc(member), target);
@@ -187,6 +195,12 @@ async function advance(ctx, admin) {
   const checkpoint = projection(ctx);
   return ctx.db.runTransaction(async (tx) => {
     await authorize(ctx, tx, admin);
+    const schedule = await calendar(tx, ctx.ref, ctx.contests);
+    requireThat(
+      schedule.revision === ctx.calendarRevision,
+      409,
+      'The schedule changed. Refresh the leaderboard.',
+    );
     const prior = (await tx.get(checkpoint)).data() || {};
     const [created, undone] = await Promise.all([
       stream(tx, votes, 'at', prior.created, 120),
@@ -312,7 +326,7 @@ async function standings(ctx, board, p, admin) {
           });
         }
       }
-      const { prize, trophyRanks, appearanceRevision } = config(p, (await tx.get(board)).data());
+      const { prize, winners, trophyRanks, appearanceRevision } = config(p, (await tx.get(board)).data());
       let personal;
       if (!admin) {
         const [own, waiting] = await tx.getAll(entry(board, ctx.user.uid), pending(ctx, ctx.user.uid));
@@ -324,6 +338,7 @@ async function standings(ctx, board, p, admin) {
       }
       return {
         endDate: p.endDate,
+        winners,
         prize,
         trophyRanks,
         leaders,
@@ -345,6 +360,14 @@ export async function leaderboard(ctx, input) {
     400,
     'Invalid leaderboard request',
   );
+  const schedule = await ctx.db.runTransaction(
+    async (tx) => {
+      await authorize(ctx, tx, admin);
+      return calendar(tx, ctx.ref, ctx.contests);
+    },
+    { readOnly: true },
+  );
+  ctx = { ...ctx, contests: schedule.periods, calendarRevision: schedule.revision };
   const available = admin
     ? ctx.contests
         .filter((p) => p.task === ctx.ref.id && p.project === ctx.root.id && ctx.clock() >= p.from)
@@ -355,10 +378,7 @@ export async function leaderboard(ctx, input) {
       ? available.find((p) => p.id === input.period)
       : available[0]
     : currentPeriod(ctx);
-  if (!p) {
-    await ctx.db.runTransaction((tx) => authorize(ctx, tx, admin), { readOnly: true });
-    return { leaderboard: null };
-  }
+  if (!p) return { leaderboard: null };
   const ref = boardRef(ctx.ref, p);
   // Bound the work of a single request. Never announce a partial ranking.
   for (let page = 0; page < 12; page++) {

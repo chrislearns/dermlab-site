@@ -49,7 +49,7 @@ async function fixture(samplePercent = [0, 0], size = 1, bucket) {
   for (const name of ['a', 'b', 'c', 'd', 'e', 'resident', 'attending', 'admin']) {
     await profile(name).set({
       firstName: 'Test',
-      phone: '+12025550123',
+      country: 'US', state: 'MD', phone: '+12025550123',
       lastName: name,
       agreement: { version: 2, acceptedAt: new Date() },
     });
@@ -106,7 +106,11 @@ test('private pre-release, immutable definitions, batch pinning, permissions and
   await rejects(f.call('a', 'info', { admin: true }));
   await rejects(f.call('a', 'info', {}, { email_verified: false }));
   await rejects(f.call('stranger', 'info'));
-  await f.profile('a').update({ phone: '' });
+  await f.profile('a').update({ country: '' });
+  await rejects(f.call('a', 'info'));
+  await f.profile('a').update({ country: 'US', state: '' });
+  await rejects(f.call('a', 'info'));
+  await f.profile('a').update({ state: 'NY', phone: '' });
   await rejects(f.call('a', 'info'));
   await f.profile('a').update({ phone: '+442079460123' });
   await rejects(f.admin('release', { batch: '00' }), 400);
@@ -836,7 +840,7 @@ test('admin browsing is limited to released batches and never consumes a slot, a
   await rejects(f.admin('browse', { ...query, batch: '01' }));
   await rejects(f.admin('browse', { ...query, filter: 'unknown' }), 400);
   const progress = await f.admin('progress');
-  assert.deepEqual(progress, { batch: '00', size: 24, resolved: 0, status: 'open', personal });
+  assert.deepEqual(progress, { batch: '00', size: 24, resolved: 0, reviewed:0, throughFirst:0, alerts:[], status: 'open', personal });
   const page = await f.admin('browse', query);
   assert.equal(page.photos.length, 20);
   assert.equal(page.more, true);
@@ -1340,4 +1344,97 @@ test('share links are unique, scoped, revocable, and separate from application d
   await rejects(issue());
   assert.deepEqual(await publicView(request),{inviter:null});
   assert.equal((await read()).opens,2);
+});
+
+test('admin calendar manages dates, winners, upcoming eligibility and history while preserving posted scores',async()=>{
+  const f=await fixture();
+  let now=Date.parse('2027-01-20T12:00:00-05:00');
+  const schedule=periods([{...contests[0],project:f.project}]);
+  const service=createService({db,projects:f.projects,schedule,clock:()=>now,store:f.store});
+  const call=(user,action,values={})=>service({email:'test@example.test',uid:f.uid(user),email_verified:true},
+    {project:f.project,task:'relevance',action,admin:user==='admin',...values});
+  const admin=(action,data)=>call('admin',action,data);
+  const get=()=>admin('contestCalendar');
+  const save=data=>admin('saveCompetition',data);
+  for(const action of ['contestCalendar','saveCompetition','competitionMembers']) {
+    await rejects(call('a',action));
+    await rejects(call('b',action,{admin:true,...(action==='saveCompetition'?{revision:0,appearanceRevision:0,cancel:true}:{}),period:schedule[0].id}));
+  }
+  const first=await get();
+  const original=first.periods[0];
+  assert.equal(first.today,'2027-01-20');
+  assert.equal(original.status,'current');
+  assert.equal(original.winners,1);
+  const vote=f.ref.collection('votes').doc('decider');
+  await vote.set({batch:'00',photo:'test',uid:f.uid('a'),active:true,at:new Date(now-10000),decisionActions:[vote.id],final:'yes'});
+  const live=async()=> (await call('a','leaderboard')).leaderboard;
+  assert.equal((await live()).leaders[0].score,1);
+  const edit={revision:0,appearanceRevision:0,period:original.id,startDate:original.startDate,endDate:'2027-02-07',prize:'Gift',trophyRanks:[1,2],winners:2};
+  for(const values of [{startDate:'2026-12-02'},{endDate:'2027-01-19'},{endDate:'2027-02-30'},{winners:0},{winners:11},{winners:2.1},{trophyRanks:[1,1]}])
+    await rejects(save({...edit,...values}),400);
+  await rejects(save({...edit,cancel:true}),409);
+  await save(edit);
+  await rejects(save(edit),409);
+  const changed=await live();
+  assert.equal(changed.leaders[0].score,1);
+  assert.equal(changed.winners,2);
+  assert.equal(changed.endDate,'2027-02-07');
+  const future={...edit,period:undefined,revision:1,startDate:'2027-02-08',endDate:'2027-03-14',winners:3};
+  await rejects(save({...future,startDate:'2027-02-07'}),409);
+  await rejects(save({...future,startDate:first.today}),400);
+  const next=await save(future);
+  assert.equal((await get()).periods[0].status,'upcoming');
+  const members=()=>admin('competitionMembers',{period:next.period}).then(r=>r.members);
+  const person=(await members()).find(p=>p.id===f.uid('a'));
+  assert.equal(person.excluded,false);
+  assert.doesNotMatch(JSON.stringify(person),/email|phone|city|pending|qualification/);
+  await admin('setLeaderboardExclusion',{period:next.period,member:person.id,revision:0,excluded:true});
+  assert.equal((await members()).find(p=>p.id===person.id).excluded,true);
+  assert.equal((await live()).leaders[0].score,1);
+  await save({...future,period:next.period,revision:2,appearanceRevision:1,endDate:'2027-03-15'});
+  const cancel=await save({...future,startDate:'2027-03-16',endDate:'2027-03-17',revision:3});
+  await save({...cancel,appearanceRevision:1,cancel:true});
+  now=Date.parse('2027-02-08T00:00:00-05:00');
+  assert.equal((await live()).winners,3);
+  assert.equal((await live()).personal.excluded,true);
+  assert.deepEqual((await get()).periods.map(r=>r.status),['current','past']);
+  assert.equal((await admin('leaderboard',{period:original.id})).leaderboard.leaders[0].score,1);
+  await rejects(save({...edit,revision:5,appearanceRevision:1}),409);
+  await rejects(admin('setLeaderboardExclusion',{period:original.id,member:person.id,revision:0,excluded:true}),409);
+  now=Date.parse('2027-03-16T00:00:00-04:00');
+  assert.equal(await live(),null);
+  assert.equal((await get()).periods[0].status,'past');
+});
+
+test('near-release reminders count distinct photos, clear on undo and pause, and respect the completion gate',async()=>{
+  const f=await fixture([0,0],10);
+  await f.release();
+  const progress=()=>f.admin('progress');
+  const ref=f.ref.collection('batches').doc('00');
+  const items=(await ref.collection('items').get()).docs;
+  async function update(photos,step,tier) {
+    const batch=db.batch();
+    for(const doc of photos) batch.update(doc.ref,{tier,state:{step,tier}});
+    await batch.commit();
+  }
+  await update(items.slice(0,8),'yes',1);
+  assert.deepEqual((await progress()).alerts,[]);
+  await update([items[8]],'no',1);
+  assert.deepEqual((await progress()).alerts,['firstReview']);
+  await update([items[8]],'start',1);
+  assert.deepEqual((await progress()).alerts,[]);
+  await update(items.slice(0,6),'finished',0);
+  await update(items.slice(6,9),'escalated',2);
+  assert.deepEqual((await progress()).alerts,['firstReview','firstStage']);
+  assert.equal((await progress()).throughFirst,9);
+  assert.equal((await progress()).reviewed,9);
+  await rejects(f.release('01'),409);
+  await f.admin('pause',{batch:'00'});
+  assert.deepEqual((await progress()).alerts,[]);
+  await f.admin('resume',{batch:'00'});
+  await update(items,'finished',0);
+  const complete=await f.admin('dashboard');
+  assert.deepEqual(complete.releaseStatus.alerts,['firstReview','firstStage','ready']);
+  await f.release('01');
+  assert.deepEqual((await progress()).alerts,[]);
 });

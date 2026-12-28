@@ -1,0 +1,226 @@
+import { randomUUID } from 'node:crypto';
+import { FieldPath } from 'firebase-admin/firestore';
+import { authorize, requireThat, timestamp } from './batches.mjs';
+
+const timeZone = 'America/New_York';
+const calendarDay = new Intl.DateTimeFormat('en-CA', {
+  timeZone,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const easternHour = new Intl.DateTimeFormat('en-US', { timeZone, hour: '2-digit', hourCycle: 'h23' });
+const dateAt = (stamp) => {
+  const parts = Object.fromEntries(calendarDay.formatToParts(stamp).map((p) => [p.type, p.value]));
+  return [parts.year, parts.month, parts.day].join('-');
+};
+
+// Interpret each boundary independently. An Eastern day can be 23 or 25 hours.
+export function midnight(day, offset = 0) {
+  requireThat(typeof day === 'string' && /^20\d\d-\d{2}-\d{2}$/.test(day), 400, 'Use a valid date.');
+  const utc = Date.parse(day + 'T00:00:00Z');
+  requireThat(
+    Number.isFinite(utc) && new Date(utc).toISOString().slice(0, 10) === day,
+    400,
+    'Use a valid date.',
+  );
+  const probe = utc + offset * 86400000 + 6 * 3600000;
+  return probe - Number(easternHour.format(probe)) * 3600000;
+}
+
+const settingsRef = (ref) => ref.collection('leaderboardSettings').doc('calendar');
+const board = (ctx, id) => ctx.ref.collection('leaderboards').doc(id);
+const phase = (p, now) => (now < p.from ? 'upcoming' : now >= p.until ? 'past' : 'current');
+
+export async function calendar(tx, ref, defaults) {
+  const record = (await tx.get(settingsRef(ref))).data();
+  return (
+    record || {
+      revision: 0,
+      periods: defaults.filter((p) => p.project === ref.parent.parent.id && p.task === ref.id),
+    }
+  );
+}
+
+export async function readCalendar(ctx, input) {
+  requireThat(input.admin === true);
+  return ctx.db.runTransaction(
+    async (tx) => {
+      await authorize(ctx, tx, true);
+      const data = await calendar(tx, ctx.ref, ctx.contests);
+      const now = ctx.clock();
+      const periods = data.periods.slice().sort((a, b) => b.from - a.from);
+      const appearance = periods.length
+        ? await tx.getAll(...periods.map((p) => board(ctx, p.id)), {
+            fieldMask: ['prize', 'trophyRanks', 'winners', 'appearanceRevision'],
+          })
+        : [];
+      return {
+        today: dateAt(now),
+        revision: data.revision,
+        periods: periods.map((p, i) => {
+          const display = appearance[i].data() || {};
+          return {
+            id: p.id,
+            startDate: p.startDate || p.startsAt.slice(0, 10),
+            endDate: p.endDate,
+            status: phase(p, now),
+            prize: display.prize ?? p.prize,
+            trophyRanks: display.trophyRanks ?? p.trophyRanks ?? [1, 2],
+            winners: display.winners ?? p.winners ?? 1,
+            appearanceRevision: display.appearanceRevision || 0,
+          };
+        }),
+      };
+    },
+    { readOnly: true },
+  );
+}
+
+export function saveCompetition(ctx, input) {
+  const { period, revision, appearanceRevision, startDate, endDate, winners, prize, trophyRanks, cancel } =
+    input;
+  requireThat(input.admin === true);
+  requireThat(
+    Number.isSafeInteger(revision) &&
+      revision >= 0 &&
+      (period === undefined || (typeof period === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(period))) &&
+      (cancel === undefined || cancel === true),
+    400,
+    'Invalid competition.',
+  );
+  if (!cancel)
+    requireThat(
+      Number.isSafeInteger(winners) &&
+        winners >= 1 &&
+        winners <= 10 &&
+        typeof prize === 'string' &&
+        prize === prize.trim() &&
+        prize.length > 0 &&
+        prize.length <= 68 &&
+        !/[\x00-\x1f\x7f]/.test(prize) &&
+        Array.isArray(trophyRanks) &&
+        trophyRanks.length <= 10 &&
+        new Set(trophyRanks).size === trophyRanks.length &&
+        trophyRanks.every((n) => Number.isInteger(n) && n >= 1 && n <= 10),
+      400,
+      'Check the prize, winner count and trophy places.',
+    );
+  return ctx.db.runTransaction(async (tx) => {
+    await authorize(ctx, tx, true);
+    const data = await calendar(tx, ctx.ref, ctx.contests);
+    requireThat(data.revision === revision, 409, 'The schedule changed. Reopen the manager and try again.');
+    const old = data.periods.find((p) => p.id === period);
+    const now = ctx.clock();
+    requireThat(!period || old, 409, 'Competition unavailable.');
+    requireThat(!old || now < old.until, 409, 'Past competitions are read-only.');
+    const id = old?.id || randomUUID();
+    const ref = board(ctx, id);
+    const prior = (await tx.get(ref)).data() || {};
+    requireThat(
+      (prior.appearanceRevision || 0) === appearanceRevision,
+      409,
+      'The settings changed. Reopen the manager and try again.',
+    );
+    const periods = data.periods.filter((p) => p.id !== id);
+    let next;
+    if (cancel) {
+      requireThat(old && now < old.from, 409, 'Only upcoming competitions can be cancelled.');
+    } else {
+      const live = old && now >= old.from;
+      const from = live ? old.from : midnight(startDate);
+      const until = midnight(endDate, 1);
+      requireThat(
+        live ? startDate === (old.startDate || old.startsAt.slice(0, 10)) : from > now,
+        400,
+        live ? 'The start date is locked once scoring begins.' : 'Choose a start date after today.',
+      );
+      requireThat(
+        until > now && until > from,
+        400,
+        'End on or after the start date and no earlier than today.',
+      );
+      requireThat(
+        !periods.some((p) => p.from < until && p.until > from),
+        409,
+        'These dates overlap another competition.',
+      );
+      next = {
+        id,
+        project: ctx.root.id,
+        task: ctx.ref.id,
+        startDate,
+        endDate,
+        from,
+        until,
+        prize,
+        winners,
+        trophyRanks: [...trophyRanks].sort((a, b) => a - b),
+      };
+      periods.push(next);
+      tx.set(
+        ref,
+        { prize, winners, trophyRanks: next.trophyRanks, appearanceRevision: appearanceRevision + 1 },
+        { merge: true },
+      );
+    }
+    tx.set(settingsRef(ctx.ref), { revision: revision + 1, periods: periods.sort((a, b) => a.from - b.from) });
+    tx.create(ref.collection('changes').doc(), {
+      action: cancel ? 'cancel' : old ? 'edit' : 'schedule',
+      revision: revision + 1,
+      changedAt: timestamp(),
+      changedBy: ctx.user.uid,
+      before: old ? { ...old, ...prior } : null,
+      after: next || null,
+    });
+    return { period: id, revision: revision + 1 };
+  });
+}
+
+// A paginated eligibility list never returns phone numbers, application answers,
+// contact fields or pending contributions.
+export function competitionMembers(ctx, input) {
+  const { period, after } = input;
+  requireThat(input.admin === true);
+  requireThat(
+    typeof period === 'string' &&
+      (!after || (typeof after === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(after))),
+    400,
+    'Invalid page.',
+  );
+  return ctx.db.runTransaction(
+    async (tx) => {
+      await authorize(ctx, tx, true);
+      const { periods } = await calendar(tx, ctx.ref, ctx.contests);
+      const selected = periods.find((p) => p.id === period);
+      requireThat(
+        selected && ctx.clock() < selected.until,
+        409,
+        'This competition is no longer open for changes.',
+      );
+      let query = ctx.root
+        .collection('applications')
+        .where('status', '==', 'accepted')
+        .orderBy(FieldPath.documentId())
+        .select('firstName', 'lastName', 'decidedAt', 'revokedAt');
+      if (after) query = query.startAfter(after);
+      const docs = (await tx.get(query.limit(41))).docs;
+      const page = docs.slice(0, 40).filter((doc) => doc.get('decidedAt') && !doc.get('revokedAt'));
+      const rows = page.length
+        ? await tx.getAll(...page.map((doc) => board(ctx, period).collection('participants').doc(doc.id)), {
+            fieldMask: ['revision', 'excluded'],
+          })
+        : [];
+      return {
+        members: page.map((doc, i) => ({
+          id: doc.id,
+          name: [doc.get('firstName'), doc.get('lastName')].filter(Boolean).join(' ') || 'Project member',
+          excluded: !!rows[i].get('excluded'),
+          revision: rows[i].get('revision') || 0,
+        })),
+        next: docs.length > 40 ? docs[39].id : null,
+      };
+    },
+    { readOnly: true },
+  );
+}
