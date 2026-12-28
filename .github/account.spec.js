@@ -1487,13 +1487,13 @@ test('missing phone requires repair, national and international entries save con
   await expect(input).toHaveValue('');
 });
 
-test('the private leaderboard shows ten on desktop or three with an expandable phone dialog and clears on revocation',async({page,isMobile})=>{
+test('the private leaderboard shows 25 on desktop or three with an expandable phone dialog and clears on revocation',async({page,isMobile})=>{
   const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
   const path='projects/'+study.id+'/applications/sample';
   await page.addInitScript(({profile,study,path})=>Object.assign(window.fakeFirebase,{
     signedIn:true,initialSession:true,profile,projects:[study],records:{[path]:{status:'accepted',qualification:profile.qualification}},
   }),{profile,study,path});
-  const leaders=Array.from({length:10},(_,i)=>({rank:i+1,firstName:i===2?'MaximilianusLongFirstname':'Reviewer'+i,
+  const leaders=Array.from({length:25},(_,i)=>({rank:i+1,firstName:i===2?'MaximilianusLongFirstname':'Reviewer'+i,
     lastName:'J.',you:i===2,score:325-i,thumbnail:i===1?tinyImage:null}));
   const leaderboard={leaders,pointsPerPhoto:10,personal:{score:323,pending:77,excluded:false},endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box'};
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
@@ -1517,11 +1517,13 @@ test('the private leaderboard shows ten on desktop or three with an expandable p
   await expect(notice).toContainText('withhold a prize in extenuating circumstances');
   await expect(notice).toContainText('shipping costs or other logistical challenges');
   await expect(notice).toContainText('offer a gift card instead');
-  await expect(page.getByRole('dialog',{name:'Top 10 reviewers'})).toBeHidden();
+  await expect(notice).toContainText('may differ from those shown in the photo');
+  await expect(card.locator('img.contest-gift')).toHaveJSProperty('naturalWidth',1448);
+  await expect(page.getByRole('dialog',{name:'Top 25 reviewers'})).toBeHidden();
   await page.keyboard.press('Escape');
   await expect(notice).toBeHidden();
   if(!isMobile)await expect(info).toBeFocused();
-  await expect(card.locator('.ranking-row:visible')).toHaveCount(isMobile?3:10);
+  await expect(card.locator('.ranking-row:visible')).toHaveCount(isMobile?3:25);
   await expect(card.locator('.ranking-cup')).toHaveCount(2);
   await expect(card.locator('.ranking-row[data-rank="1"] .member-avatar')).toHaveCSS('outline-style','solid');
   await expect(card.locator('.ranking-name span + .leader-crown')).toHaveCount(1);
@@ -1554,10 +1556,10 @@ test('the private leaderboard shows ten on desktop or three with an expandable p
   const left=await page.locator('.screening-panel').boundingBox(),right=await card.boundingBox();
   if(isMobile){
     expect(right.y).toBeGreaterThan(left.y+left.height);
-    const expand=card.getByRole('button',{name:'View top 10'});
+    const expand=card.getByRole('button',{name:'View top 25'});
     await expand.tap();
-    const modal=page.getByRole('dialog',{name:'Top 10 reviewers'});
-    await expect(modal.locator('.ranking-row:visible')).toHaveCount(10);
+    const modal=page.getByRole('dialog',{name:'Top 25 reviewers'});
+    await expect(modal.locator('.ranking-row:visible')).toHaveCount(25);
     await modal.getByRole('button',{name:'Prize disclaimer'}).tap();
     await expect(notice).toBeVisible();
     await notice.getByRole('button',{name:'Close'}).tap();
@@ -1900,4 +1902,39 @@ test('all site members are sorted across pages and protected by a separate revoc
   await expect(page.locator('#members-dialog')).toBeEmpty();
   await expect(button).toBeHidden();
   await expect(page.locator('#admin-view')).toBeVisible();
+});
+
+test('a viewer outside the first 25 sees the gap and only their local standings in the expanded list',async({page,isMobile})=>{
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
+  const path='projects/'+study.id+'/applications/sample';
+  await page.addInitScript(({profile,study,path})=>Object.assign(window.fakeFirebase,{
+    signedIn:true,initialSession:true,profile,projects:[study],records:{[path]:{status:'accepted',qualification:profile.qualification}},
+  }),{profile,study,path});
+  const row=rank=>({rank,firstName:'Sample'+rank,lastName:'A.',score:900-rank*10,you:rank===42});
+  const leaderboard={leaders:Array.from({length:25},(_,i)=>row(i+1)),nearby:[40,41,42,43,44].map(row),
+    pointsPerPhoto:10,personal:{score:480,pending:70},endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box'};
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if (req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    if (req.postDataJSON().action==='contributions')return route.fulfill({headers,json:{personal:{count:55},tutorialAvailable:true}});
+    return route.fulfill({headers,json:{leaderboard}});
+  });
+  await page.goto('/account/#project/derm1m-review');
+  const preview=page.locator('.contest>.contest-content');
+  if(isMobile){
+    await expect(preview.locator('.ranking-row:visible')).toHaveCount(3);
+    await expect(preview.locator('.ranking-gap')).toBeHidden();
+    await expect(preview.locator('.compact-own')).toBeVisible();
+    await preview.getByRole('button',{name:'View top 25'}).tap();
+  }
+  const board=isMobile?page.getByRole('dialog',{name:'Top 25 reviewers'}):preview;
+  await expect(board.locator('.ranking-row:visible')).toHaveCount(30);
+  await expect(board.locator('.ranking-row:nth-child(25) + .ranking-gap')).toHaveText('…');
+  await expect(board.locator('.ranking-gap ~ .ranking-row .rank-number')).toHaveText(['40','41','42','43','44']);
+  await expect(board.locator('.ranking-self')).toHaveCount(1);
+  await expect(board.locator('.ranking-self .rank-number')).toHaveText('42');
+  await expect(board.locator('.ranking-self .pending-chip')).toHaveText(/\+70/);
+  await expect(board.locator('.private-points:visible')).toHaveCount(0);
+  await checkLayout(page);
 });

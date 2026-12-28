@@ -26,11 +26,11 @@
   <meta name="twitter:image" content="https://dermlab.ai/assets/derm1m-review-v1.jpg">
   <meta name="twitter:image:alt" content="Derm1M Review at DermLab">
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="/account/review/style.css?v=9">
+<link rel="stylesheet" href="/account/review/style.css?v=10">
 <link rel="stylesheet" href="/account/contributions.css?v=1">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="/account/review/main.mjs?v=16"></script>
+<script type="module" src="/account/review/main.mjs?v=17"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -100,6 +100,10 @@
 
    </div>
    <h1 id="question" tabindex="-1"></h1>
+   <section id="photoCaption" aria-label="Dataset caption" hidden>
+     <strong>Dataset caption</strong>
+     <p id="captionText" tabindex="0" dir="auto"></p>
+   </section>
    <div id="photoNotes" hidden>
      <details id="earlierComments" hidden><summary></summary><div id="lowerNotes"></div></details>
      <textarea id="reviewComment" aria-label="Optional photo comment" rows="1" maxlength="500" placeholder="Add a comment about this photo" autocomplete="off" spellcheck="false"></textarea>

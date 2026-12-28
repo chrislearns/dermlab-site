@@ -1,6 +1,6 @@
 import { manageCompetitions } from './competitions.mjs?v=1';
 import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=3';
-import { portrait } from './members.mjs?v=3';
+import { portrait } from './members.mjs?v=4';
 
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';
 const date = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' });
@@ -48,6 +48,7 @@ function prizeNotice() {
   dialog.append(
     close,
     el('h2', '', 'Prize disclaimer'),
+    el('p', '', 'The products in the gift box may differ from those shown in the photo.'),
     el('p', '', 'DermLab reserves the right to withhold a prize in extenuating circumstances.'),
     el(
       'p',
@@ -78,9 +79,12 @@ function heading(board, notice) {
   end.dateTime = board.endDate;
   title.append(end);
   const prize = el('div', 'contest-prize');
-  const gift = el('span', 'contest-gift');
-  gift.innerHTML =
-    '<svg aria-hidden="true" viewBox="0 0 105 91" stroke="none"><g fill="#ffd697"><path d="M18 8q0 10-9 10 9 0 9 10 0-10 9-10-9 0-9-10M92 40q0 8-7 8 7 0 7 8 0-8 7-8-7 0-7-8M81 2q0 6-6 6 6 0 6 6 0-6 6-6-6 0-6-6"/><circle cx="12" cy="57" r="2"/><circle cx="92" cy="26" r="1.6"/></g><g transform="rotate(10 54 47)"><path d="M50 33C6 36 28-6 48 22l5 10c9-35 44-13 13 0Z" fill="#9a3525" stroke="#ffba79" stroke-width="6"/><path d="M25 40h57v33l-20 11-37-8Z" fill="#ff7140"/><path d="M62 49l20-9v33L62 84Z" fill="#ba3725"/><path d="M25 41l57-1v12L62 62l-37-9Z" fill="#832119" opacity=".48"/><path d="M39 49l11 2v30L39 79zm30 5 6-3v26l-6 3Z" fill="#ffd38e"/><path d="M20 34l23-9 44 7-24 11Z" fill="#ffb77a"/><path d="M20 34l43 9v14l-43-9Z" fill="#ff8550"/><path d="M63 43l24-11v14L63 57Z" fill="#e05434"/><path d="M35 37l23-10 11 2-23 10v14l-11-2Z" fill="#ffe4a1"/><path d="M32 29l39 10v14l7-3V36L39 27Z" fill="#ffcd82"/><circle cx="53" cy="30" r="5.6" fill="#ffdf9a"/></g></svg>';
+  const gift = el('img', 'contest-gift');
+  gift.src = '/assets/dermatology-gift-box.webp';
+  gift.alt = 'Example gift box with skincare products';
+  gift.width = 1448;
+  gift.height = 1086;
+  gift.decoding = 'async';
   const copy = el('div', 'prize-copy');
   copy.append(
     el(
@@ -136,7 +140,15 @@ function ranking(board, openMember, help, expanded = false, guest = false) {
   labels.append(el('span', '', 'Reviewer'), el('span', '', 'Validated points'));
   const list = el('ol', 'ranking-list');
   list.setAttribute('aria-label', 'Validated points');
-  for (const person of leaders.slice(0, 10)) {
+  const top = leaders.slice(0, 25);
+  const nearby = guest ? [] : (board.nearby || []).slice(0, 5);
+  const displayed = top.concat(nearby);
+  for (const [index, person] of displayed.entries()) {
+    if (index === top.length) {
+      const gap = el('li', 'ranking-gap', '…');
+      gap.setAttribute('aria-label', 'Around your position');
+      list.append(gap);
+    }
     const name = guest ? '' : [person.firstName, person.lastName].filter(Boolean).join(' ');
     const row = el('li', 'ranking-row');
     row.dataset.rank = person.rank;
@@ -174,7 +186,7 @@ function ranking(board, openMember, help, expanded = false, guest = false) {
   else
     box.append(el('p', 'contest-empty', 'The first scores will appear when photos reach a final decision.'));
   if (board.personal && !openMember) {
-    const i = leaders.findIndex((item) => item.you);
+    const i = displayed.findIndex((item) => item.you);
     if (i < 0 || (i >= 3 && !expanded)) {
       const own = el('div', 'private-points' + (i >= 3 ? ' compact-own' : ''));
       const pair = el('div', 'score-pair');
@@ -196,13 +208,13 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
   card.setAttribute('aria-label', 'Review leaderboard');
   card.hidden = true;
   const modal = el('dialog', 'contest-modal');
-  modal.setAttribute('aria-label', 'Top 10 reviewers');
+  modal.setAttribute('aria-label', 'Top 25 reviewers');
   const close = el('button', 'contest-close', 'Close');
   close.type = 'button';
   close.onclick = () => modal.close();
   const body = el('div', 'contest-content');
   modal.append(close, body);
-  const expand = el('button', 'contest-expand', 'View top 10');
+  const expand = el('button', 'contest-expand', 'View top 25');
   expand.type = 'button';
   expand.setAttribute('aria-haspopup', 'dialog');
   modal.onclose = () => {
@@ -295,7 +307,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
   function paint(board) {
     const help = (n) => pendingHelp(host, n, invite, board.pointsPerPhoto ?? 1);
     const more = board.leaders.length > 0;
-    expand.textContent = board.leaders.length > 3 ? 'View top 10' : 'View leaderboard';
+    expand.textContent = board.leaders.length >= 25 ? 'View top 25' : 'View leaderboard';
     panel.replaceChildren(heading(board, notice), ranking(board, openMember, help));
     if (!more && modal.open) modal.close();
     if (more) panel.append(expand);
@@ -473,7 +485,7 @@ export function showGuestLeaderboard(box, target, current, signIn) {
       card.hidden = false;
       const more = board.leaders.length > 3;
       if (more) {
-        expand.textContent = board.leaders.length === 10 ? 'View top 10' : 'View leaderboard';
+        expand.textContent = board.leaders.length === 25 ? 'View top 25' : 'View leaderboard';
         panel.append(expand);
       }
       card.classList.toggle('expandable', more);

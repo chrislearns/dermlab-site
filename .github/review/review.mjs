@@ -111,8 +111,39 @@ function assign(tx, ctx, s, item, session, previous, { unlock, reuse } = {}) {
   if (reuse) result.reuse = true;
   return result;
 }
-function publicLease(current, item) {
-  return { token: current.token, until: current.until, ...lowerComments(item, current.tier) };
+// Bind the lookup to a specific authorized response, never to a client field
+// or the highest tier a member could work in. No ID or caption is serialized
+// in a vote receipt, a speculative preview, or an activity event.
+const captionSources = new WeakMap();
+function publicLease(current, item, base = { token: current.token, until: current.until }) {
+  const lease = { ...base, ...lowerComments(item, current.tier) };
+  if (current.tier >= 2 && current.tier === item.tier) captionSources.set(lease, item.id);
+  return lease;
+}
+
+async function withCaption(ctx, input, lease) {
+  const id = captionSources.get(lease);
+  if (!id || !ctx.store.caption) return lease;
+  let caption, downloaded;
+  try {
+    const value = ctx.store.caption(ctx.bucket, input.batch, id);
+    downloaded = !!value?.then;
+    caption = await value;
+  } catch {
+    // A caption outage must never undo or repeat a committed vote.
+    console.warn('Caption temporarily unavailable');
+    return { ...lease, caption: null };
+  }
+  if (downloaded) {
+    // A cold archive read may outlive a grant or assignment.
+    await ctx.db.runTransaction(async tx => {
+      const state = await scope(ctx, tx, input.admin);
+      validate(state, input);
+      const { item } = await loadLease(tx, ctx, state, lease);
+      conflict(item.id === id && item.tier >= 2);
+    }, { readOnly: true });
+  }
+  return { ...lease, caption };
 }
 
 async function memberOverview(ctx) {
@@ -557,8 +588,8 @@ async function decide(ctx, input) {
       // A retry cannot authorize cached bytes after the replacement lease has changed.
       if (undo) {
         validate(s, input);
-        const { item } = await loadLease(tx, ctx, s, old.response);
-        return { ...old.response, ...lowerComments(item, item.tier) };
+        const { item, session } = await loadLease(tx, ctx, s, old.response);
+        return publicLease(session.current, item, old.response);
       }
       return old.response;
     }
@@ -809,7 +840,7 @@ export function createService({ db, bucket, store = archive, projects = catalog,
       case 'acknowledge':
         return info(ctx, input);
       case 'next':
-        return requestLease(ctx, input);
+        return withCaption(ctx, input, await requestLease(ctx, input));
       case 'image':
         return image(ctx, input);
       case 'prefetch':
@@ -827,10 +858,11 @@ export function createService({ db, bucket, store = archive, projects = catalog,
             if (!error.status) console.warn('Next assignment unavailable', error.name);
           }
         }
+        if (result.next) result.next = await withCaption(ctx, input, result.next);
         return result;
       }
       case 'undo':
-        return retryClosed(() => decide(ctx, input));
+        return withCaption(ctx, input, await retryClosed(() => decide(ctx, input)));
       case 'progress':
       case 'browse':
       case 'browseImage':

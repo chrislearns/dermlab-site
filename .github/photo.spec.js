@@ -51,6 +51,8 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
     const json = (value) => route.fulfill({ headers, json: value });
     const lease = { token: 'abc', until: Date.now() + 900000 };
     if (!state.votes.length && state.prior) lease.comments = state.prior;
+    if (state.captions && Object.hasOwn(state.captions,state.votes.length))
+      lease.caption = state.captions[state.votes.length];
     state.events.push(input);
     switch (input.action) {
       case 'acknowledge':
@@ -826,4 +828,27 @@ test('current task guidance appears in review instructions and controls', async 
   await page.locator('#help').click();
   await expect(page.locator('#lessonReminder')).toHaveText('Choose No for dermatopathology slides. Dermoscopy counts as Yes.');
   await checkLayout(page);
+});
+
+test('source captions follow the displayed photo and clear on pause or return to tier one',async({page})=>{
+  const state=await visit(page);
+  state.captions={0:'<strong>Example</strong> '+ 'An example of a long caption. '.repeat(40),2:''};
+  const caption=page.locator('#photoCaption');
+  await page.locator('#begin').click();
+  await expect(caption).toBeVisible();
+  await expect(caption).toContainText('<strong>Example</strong>');
+  await expect(page.locator('#captionText strong')).toHaveCount(0);
+  await checkLayout(page);
+  await page.locator('#pause').click();
+  await expect(caption).toBeHidden();
+  await expect(page.locator('#captionText')).toBeEmpty();
+  await page.locator('#resume').click();
+  await expect(caption).toBeVisible();
+  await page.locator('#yes').click();
+  await expect(caption).toBeHidden();
+  await expect(page.locator('#captionText')).toBeEmpty();
+  await expect(page.locator('#no')).toBeEnabled();
+  await page.locator('#no').click();
+  await expect(caption).toContainText('No caption available.');
+  await expect(caption).toBeVisible();
 });

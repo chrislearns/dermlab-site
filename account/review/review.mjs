@@ -27,7 +27,11 @@ export function review(call, adjudicate, openTutorial = false) {
   const comment = get('reviewComment');
   const earlier = get('earlierComments');
   const lowerNotes = get('lowerNotes');
+  const caption = get('photoCaption');
+  const captionText = get('captionText');
   function resetNotes() {
+    caption.hidden = true;
+    captionText.textContent = '';
     comment.value = '';
     earlier.open = false;
     earlier.hidden = true;
@@ -337,6 +341,12 @@ export function review(call, adjudicate, openTutorial = false) {
     objectURL = url;
     photo.src = url;
     showNotes(lease.comments);
+    if (Object.hasOwn(lease, 'caption')) {
+      captionText.textContent = lease.caption === null
+        ? 'Caption temporarily unavailable.' : lease.caption || 'No caption available.';
+      caption.hidden = false;
+      captionText.scrollTop = 0;
+    }
     assignment = { token: lease.token, until: lease.until, blob };
     photo.hidden = false;
     get('photoMessage').hidden = true;
