@@ -28,13 +28,13 @@ export function approvalBadges(api) {
         redirect: 'error',
         signal: AbortSignal.timeout(12000),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...screening, admin: true, action: 'progress' }),
+        body: JSON.stringify({ ...screening, admin: true, action: 'progress', allReleased: true }),
       });
       if (!result.ok) throw Error();
-      const { alerts } = await result.json();
+      const { live } = await result.json();
       if (version !== alertVersion) return;
       clearAlert();
-      if (alerts?.length) {
+      if (live?.alerts?.length) {
         adminButton.classList.add('release-due');
         adminButton.title = 'Photo review update available in Admin';
       }

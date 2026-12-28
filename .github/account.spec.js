@@ -996,6 +996,7 @@ test('member details open below actions and counts while admin details stay coll
     records:{'projects/derm1m-review/applications/sample':{status:'accepted',qualification:profile.qualification}},
   }), {profile,study});
   let requests = 0;
+  const details = [];
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/review', async route => {
     const req = route.request();
     const headers = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
@@ -1013,9 +1014,22 @@ test('member details open below actions and counts while admin details stay coll
       expect(req.postDataJSON().admin).toBe(true);
       return route.fulfill({headers,json:{rows:[{name:'Amina Hassan',opens:4,applicants:[{name:'Alex Lee',status:'accepted'}]}]}});
     }
-    expect(req.postDataJSON()).toEqual({admin:true,action:'progress',project:study.id,task:'relevance'});
+    const { stage } = req.postDataJSON();
+    if (stage !== undefined) {
+      expect(req.postDataJSON()).toEqual({admin:true,action:'progress',allReleased:true,project:study.id,task:'relevance',stage});
+      details.push(stage);
+      const counts = {
+        0: {yes:687,no:41,unsure:0,excluded:1},
+        2: {yes:1500,no:300,unsure:26,excluded:0},
+        3: {yes:500,no:0,unsure:22,excluded:0},
+        4: {yes:0,no:0,unsure:17,excluded:0},
+      }[stage];
+      return route.fulfill({headers,json:{stage,counts}});
+    }
+    expect(req.postDataJSON()).toEqual({admin:true,action:'progress',allReleased:true,project:study.id,task:'relevance'});
     requests++;
-    return route.fulfill({headers,json:{batch:'00',status:'open',size:1626,resolved:400,reviewed:1560,throughFirst:1480,alerts:['firstReview','firstStage'],personal}});
+    return route.fulfill({headers,json:{personal, queues:[729,146,1826,522,17], released:{count:2,size:3240}, all:{count:256,size:423016}, canRelease:true,
+      live:{size:3240,reviewed:3174,throughFirst:3094,alerts:['firstReview','firstStage']}}});
   });
   const path = '/projects/derm1m-review/';
   await page.goto(path);
@@ -1040,7 +1054,52 @@ test('member details open below actions and counts while admin details stay coll
   await expect(page.locator('.project-copy')).toBeHidden();
   await admin.click();
   await expect(page).toHaveURL('/projects/derm1m-review/?view=admin');
-  await expect(page.locator('.batch-progress')).toContainText('400 of 1,626 resolved');
+  const summary = page.locator('.batch-progress');
+  await expect(summary.getByRole('region',{name:'Released batches'})).toContainText('Released batches · 2');
+  await expect(summary.getByRole('region',{name:'All batches'})).toContainText('All batches · 256');
+  await expect(summary).not.toContainText(/Batch [0-9a-f]{2} ·/i);
+  await expect(summary).toContainText('729 of 3,240 resolved');
+  await expect(summary).toContainText('2,511 left');
+  await expect(summary.locator('strong')).toHaveText(['22.5%','0.172%']);
+  await expect(summary).toContainText('729 of 423,016 resolved');
+  await expect(summary).toContainText('422,287 left');
+  const archive = summary.getByRole('group', {name:'Photo stages across all batches'});
+  const meter = summary.getByRole('group', {name:'Photo stages across released batches'});
+  await expect(meter.locator(':scope > *')).toHaveCount(5);
+  await expect(archive.locator(':scope > *')).toHaveCount(6);
+  await expect(summary.getByRole('button',{name:/Tier 1|Unreleased/})).toHaveCount(0);
+  await expect(meter.getByRole('button')).toHaveCount(4);
+  await expect(archive.getByRole('button')).toHaveCount(4);
+  await expect(meter.locator('button.stage-complete')).toHaveAttribute('title','Complete · 729 (22.5%)');
+  const table = summary.getByRole('table', { name:'Photos by review stage' });
+  await expect(table.getByRole('rowheader')).toHaveText(['Complete','Tier 1','Tier 2','Tier 3','Admin / specialized review','Unreleased']);
+  await expect(table.locator('td:nth-child(2)')).toHaveText(['729','146','1,826','522','17','419,776']);
+  await expect(table.locator('tr:last-child td:nth-child(3)')).toHaveText('—');
+  for (const column of [3,4]) {
+    const shares = await table.locator('td:nth-child('+column+')').allTextContents();
+    const sum = shares.reduce((total, text) => total + (text === '—' ? 0 : parseFloat(text)), 0);
+    expect(sum).toBeCloseTo(100, 8);
+  }
+  expect(details).toEqual([]);
+  await meter.getByRole('button',{name:/Tier 2/}).click();
+  const breakdown = page.locator('dialog.stage-results[open]');
+  await expect(breakdown).toContainText('Tier 1 results · 1,826 photos');
+  await expect(breakdown.locator('li span:nth-child(2)')).toHaveText(['1,500','300','26']);
+  await expect(breakdown).toContainText('Ties and disagreements count as Unsure.');
+  await breakdown.getByRole('button',{name:'Close'}).click();
+  await table.getByRole('button',{name:'Tier 3 results'}).click();
+  await expect(breakdown).toContainText('Tier 2 results · 522 photos');
+  await page.keyboard.press('Escape');
+  await table.getByRole('button',{name:/Admin/}).click();
+  await expect(breakdown).toContainText('Tier 3 results · 17 photos');
+  await expect(breakdown.locator('li b')).toHaveText(['0%','0%','100%']);
+  await breakdown.getByRole('button',{name:'Close'}).click();
+  await archive.getByRole('button',{name:/Complete/}).press('Enter');
+  await expect(breakdown).toContainText('Final decisions · 729 photos');
+  await expect(breakdown.locator('li span:nth-child(2)')).toHaveText(['687','41','0','1']);
+  await expect(breakdown).toContainText('Excluded');
+  await breakdown.getByRole('button',{name:'Close'}).click();
+  expect(details).toEqual([2,3,4,0]);
   await expect(page.locator('.release-alerts')).toContainText('66 untouched');
   await expect(page.locator('.release-alerts')).toContainText('146 left in Tier 1');
   await page.getByRole('button',{name:'View invites'}).click();
@@ -1056,7 +1115,7 @@ test('member details open below actions and counts while admin details stay coll
   await checkLayout(page);
   await page.reload();
   await expect(admin).toHaveAttribute('aria-pressed','true');
-  await expect(page.locator('.batch-progress progress')).toBeVisible();
+  await expect(page.locator('.batch-progress .stage-bar')).toHaveCount(2);
   await member.click();
   await expect(page).toHaveURL(path);
   await expect(page.locator('.joined-project')).toBeVisible();
@@ -1780,7 +1839,7 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
     const send=json=>route.fulfill({headers,json});
     const input=req.postDataJSON();
     expect(input.admin).toBe(true);
-    if(input.action==='progress')return send({personal:{count:0},batch:'00',status:'open',size:10,resolved:3});
+    if(input.action==='progress')return send({personal:{count:0},resolved:3,released:{size:10,count:1},all:{size:20,count:2},live:{alerts:[]}});
     if(input.action==='leaderboard')return send({leaderboard:{...current,leaders:[{firstName:'Alex',lastName:'L.',rank:1,score:193}]}});
     if(input.action==='contestCalendar')return send(calendar);
     if(input.action==='competitionMembers')return send({members:[member],next:null});
@@ -1938,5 +1997,44 @@ test('a viewer outside the first 25 sees the gap and only their local standings 
   await expect(board.locator('.ranking-self .rank-number')).toHaveText('42');
   await expect(board.locator('.ranking-self .pending-chip')).toHaveText(/\+70/);
   await expect(board.locator('.private-points:visible')).toHaveCount(0);
+  await checkLayout(page);
+});
+
+test('admin progress handles empty, fully resolved and rolling deployments without presenting one batch as the total', async ({page})=>{
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
+  await page.addInitScript(({profile,study})=>Object.assign(window.fakeFirebase,{
+    admin:true,initialSession:true,signedIn:true,profile,projects:[study],
+  }),{profile,study});
+  let data={batch:'01',size:1614,resolved:0};
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const input=req.postDataJSON();
+    if(input.action==='leaderboard')return route.fulfill({headers,json:{leaderboard:null}});
+    expect(input).toMatchObject({admin:true,action:'progress',allReleased:true});
+    return route.fulfill({headers,json:{personal:{count:0},...data}});
+  });
+  await page.goto('/projects/derm1m-review/?view=admin');
+  const summary=page.locator('.batch-progress');
+  await expect(summary).toHaveText('Updating overall progress…');
+  await expect(summary.locator('.stage-bar')).toHaveCount(0);
+  data={released:{size:0,count:0},all:{size:3240,count:2},queues:[0,0,0,0,0],live:{alerts:[]}};
+  await page.reload();
+  await expect(summary).toContainText('No photos released yet');
+  await expect(summary.locator('.stage-bar')).toHaveCount(1);
+  await expect(summary).toContainText('0 of 3,240 resolved');
+  await expect(summary.locator('.stage-bar .stage-unreleased')).toHaveAttribute('title','Unreleased · 3,240 (100%)');
+  data={released:{size:3,count:1},all:{size:423016,count:256},queues:[1,1,0,0,1],live:{alerts:[]}};
+  await page.reload();
+  await expect(summary.locator('.stage-key td:nth-child(3)')).toHaveText(['33.34%','33.33%','0%','0%','33.33%','—']);
+  await expect(summary.locator('.stage-key td:nth-child(4)')).toHaveText(['0.0003%','0.0002%','0%','0%','0.0002%','99.9993%']);
+  await checkLayout(page);
+  data={released:{size:3240,count:2},all:{size:3240,count:2},queues:[3240,0,0,0,0],live:{alerts:['ready']},canRelease:false};
+  await page.reload();
+  await expect(summary.locator('strong')).toHaveText(['100%','100%']);
+  await expect(summary).toContainText('3,240 of 3,240 resolved');
+  await expect(summary).toContainText('0 left');
+  await expect(page.locator('.release-alerts')).toHaveText('All photos resolved');
   await checkLayout(page);
 });
