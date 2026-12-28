@@ -5,6 +5,7 @@ For each user-facing change, add or update a test in the same pull request. For 
 - site.spec.js checks public navigation, static artwork, research summaries, sign-up and collaboration links, and FAQs.
 - account.spec.js loads the actual account page with simulated Firebase responses. The separate bootstrap test loads the public SDK and the hosted configuration, then stops at the sign-in button. No Google popup, email delivery or production database is involved. Check real OAuth separately with a test account when provider settings change.
 - firestore.test.cjs uses the Firestore emulator with a demo project to exercise the repository rules.
+- application-mail/notify.test.mjs checks delivery eligibility, retries and stale decisions with a fake sender. No email credentials are needed.
 
 ## Run from the repository root
 
@@ -33,7 +34,8 @@ Install the emulator as above, then run from the repository root.
 
 ```sh
 npm ci --prefix .github/review --ignore-scripts
-npx firebase emulators:exec --only firestore --project demo-dermlab "node --test .github/review/*.test.mjs"
+npm ci --prefix .github/application-mail --ignore-scripts
+npx firebase emulators:exec --only firestore --project demo-dermlab "GCLOUD_PROJECT=demo-dermlab node --test .github/review/*.test.mjs .github/application-mail/*.test.mjs"
 ```
 
 The tests use isolated fixtures. Review service tests, Firestore rules and Website tests gate the keyless main release. The reviewed container starts with a version check. Publish definition changes under a new version. Batches pin the original definition, random seed, object generations and tier coverage.

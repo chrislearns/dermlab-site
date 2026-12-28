@@ -10,5 +10,13 @@
   },
   "firestore": {
     "rules": "firestore.rules"
-  }
+  },
+  "functions": [
+    {
+      "source": ".github/application-mail",
+      "codebase": "application-mail",
+      "runtime": "nodejs22",
+      "ignore": ["node_modules", ".git", ".env*", ".secret*", "*.test.mjs", "*.log"]
+    }
+  ]
 }

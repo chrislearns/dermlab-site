@@ -49,6 +49,14 @@ Creating a profile does not create a project application. The applicant reviews 
 
 The project page puts the receipt above the description. While the receipt is open, one listener watches that applicant’s document. A confirmed decision reloads the project and its permissions. Cached and uncommitted changes cannot grant access. Leaving the page or changing accounts removes the listener. The **My projects** list reads the status on each visit.
 
+### Application email
+
+The separate application-mail function listens for new Firestore writes. A pending attempt and its approval use distinct delivery keys. It skips superseded events and uses the current verified Firebase login address. Messages direct people to My projects without sharing the project name, answers, role, photos or private links with a mail provider. A delivery failure leaves the application and its on-site receipt intact.
+
+The notification deployment is off by default. Before enabling it, verify the sending domain and configure a send-only key scoped to that domain in the Google Cloud secret DERMLAB_APPLICATION_SENDER. The dedicated runtime identity dermlab-application-mail needs read access to the application and project, Firebase user lookup and access to that secret. Use the separate dermlab-mail-deploy identity for the keyless CI release. Neither identity needs archive access.
+
+Set DERMLAB_APPLICATION_MAIL_ENABLED to true only for a verified sender and a provisioned deployment. Run DermLab CI on main and check the function status. The flag controls releases. After activation, revoke the sending key to stop delivery immediately. Existing applications are never backfilled.
+
 ## Visibility and discovery
 
 The homepage introduces current research at #projects. Its directory link opens /account/#projects. Each active project has a stable page at /account/#project/{id}. The account home shows personal activity and accessible projects. Draft and archived records are excluded from discovery. The application method is independent of visibility.

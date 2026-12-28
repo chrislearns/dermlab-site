@@ -145,8 +145,10 @@ jobs:
         run: |
           npm ci --prefix .github/review --ignore-scripts --no-audit
           npm audit --prefix .github/review --omit=dev --audit-level=high
+          npm ci --prefix .github/application-mail --ignore-scripts --no-audit
+          npm audit --prefix .github/application-mail --omit=dev --audit-level=high
           npm install --no-save --no-package-lock --ignore-scripts firebase-tools@14.12.1 eventsource-parser@3.1.1
-          npx firebase emulators:exec --only firestore --project demo-dermlab "node --test .github/review/*.test.mjs"
+          npx firebase emulators:exec --only firestore --project demo-dermlab "GCLOUD_PROJECT=demo-dermlab node --test .github/review/*.test.mjs .github/application-mail/*.test.mjs"
       - name: Check the production container
         run: docker build .github/review
 
@@ -200,3 +202,40 @@ jobs:
             --set-env-vars "RELEASE_SHA=$GITHUB_SHA" --port 8080
           gcloud run services describe dermlab-review --region us-central1 --format=json > "$RUNNER_TEMP/service.json"
           node .github/verify-review.mjs "$RUNNER_TEMP/service.json"
+
+  publish-application-mail:
+    name: Publish application notifications
+    needs: [build, rules, review-tests]
+    if: github.ref == 'refs/heads/main' && vars.DERMLAB_APPLICATION_MAIL_ENABLED == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: dermlab-firestore
+    concurrency:
+      group: dermlab-application-mail-live
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked function dependencies and release tools
+        run: |
+          npm ci --prefix .github/application-mail --ignore-scripts --no-audit
+          npm install --no-save --no-package-lock --ignore-scripts firebase-tools@14.12.1 eventsource-parser@3.1.1
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        with:
+          workload_identity_provider: projects/11533392174/locations/global/workloadIdentityPools/dermlab-github/providers/dermlab-main
+          service_account: dermlab-mail-deploy@dermlab-223b5.iam.gserviceaccount.com
+      - name: Publish only the application event handler from current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          npx firebase deploy --only functions:application-mail:applicationReceipt --project dermlab-223b5 --non-interactive
+          test "$(gcloud functions describe applicationReceipt --gen2 --region us-central1 --project dermlab-223b5 --format='value(state)')" = ACTIVE
