@@ -1302,7 +1302,8 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await expect(guest).toBeVisible();
   const panel=guest.locator(':scope > .contest-content');
   await expect(panel.locator('.ranking-row:visible')).toHaveCount(isMobile?3:8);
-  await expect(panel.locator('h2')).toHaveText('Ends on January 31, 2027');
+  await expect(panel.locator('h2')).toHaveText('Monthly Leaderboard');
+  await expect(panel.locator('.contest-end')).toHaveText('Ends on January 31, 2027');
   await expect(panel.locator('.contest-prize')).toContainText('Dermatology Surprise Gift Box');
   await expect(panel.locator('.ranking-score').first()).toHaveText('930');
   await expect(panel.locator('.ranking-cup')).toHaveCount(2);
@@ -1568,7 +1569,8 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   });
   await page.goto('/account/#project/derm1m-review');
   const card=page.locator('.contest>.contest-content');
-  await expect(card.locator('h2')).toHaveText('Ends on January 31, 2027');
+  await expect(card.locator('h2')).toHaveText('Monthly Leaderboard');
+  await expect(card.locator('.contest-end')).toHaveText('Ends on January 31, 2027');
   await expect(card.locator('.contest-prize')).toContainText('Dermatology Surprise Gift Box*');
   const info=card.getByRole('button',{name:'Prize disclaimer'});
   const notice=page.getByRole('dialog',{name:'Prize disclaimer'});
