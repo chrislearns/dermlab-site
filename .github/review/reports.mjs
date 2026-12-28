@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { FieldPath } from 'firebase-admin/firestore';
+import { FieldPath, Timestamp } from 'firebase-admin/firestore';
 import { authorize, batchRef, guardInput, requireThat, versionRef } from './batches.mjs';
 import { replay } from './policy.mjs';
 
@@ -30,11 +30,25 @@ export async function report(ctx, input) {
         guardInput(outcome, /^(pending|overturned|credit-only|agreed|unsure|excluded)$/),
       );
   }
-  // Firestore merges equality indexes. Bound every page, including sparse time windows.
-  query = query.orderBy(FieldPath.documentId());
-  if (cursor) query = query.startAfter(identifier(cursor));
-  const page = await query.limit(50).get();
-  const rows = page.docs.map(dated).filter((v) => (!from || v.at >= from) && (!to || v.at < to));
+  // Apply the date range and newest-first order to the full result, before paging.
+  // Firestore merges each equality filter's (field, at DESC) collection index.
+  // Include the document ID to break ties without losing timestamp precision.
+  for (const boundary of [from, to]) {
+    if (boundary !== undefined && boundary !== null && boundary !== '') {
+      requireThat(Number.isSafeInteger(boundary) && boundary >= -62135596800000 &&
+        boundary < 253402300800000, 400, 'Invalid date');
+    }
+  }
+  query = query.orderBy('at', 'desc').orderBy(FieldPath.documentId(), 'desc');
+  if (cursor) {
+    const prior = await votes.doc(identifier(cursor)).get();
+    requireThat(prior.exists && prior.get('at') instanceof Timestamp, 400, 'Invalid cursor');
+    requireThat(typeof to !== 'number' || prior.get('at').toMillis() < to, 400, 'Invalid date range');
+    query = query.startAfter(prior);
+  } else if (typeof to === 'number') query = query.startAfter(Timestamp.fromMillis(to));
+  if (typeof from === 'number') query = query.endAt(Timestamp.fromMillis(from));
+  const page = await query.limit(51).get();
+  const rows = page.docs.slice(0, 50).map(dated);
   // An administrator can also be the final adjudicator. Never disclose an
   // undecided photo's earlier answers, even via a previously reversed entry.
   const pending = rows.filter((row) => !row.final || !row.active);
@@ -65,7 +79,7 @@ export async function report(ctx, input) {
   return {
     rows: rows.map((r) => ({ ...r, name: names.get(r.uid) || r.uid })),
     totals: totals || {},
-    cursor: page.size === 50 ? page.docs.at(-1).id : null,
+    cursor: page.size > 50 ? page.docs[49].id : null,
   };
 }
 
