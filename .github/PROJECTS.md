@@ -170,3 +170,17 @@ Share https://dermlab.ai/derm1m-review for the unlisted project. It opens https:
 Only register projects with approved public preview details in account/project-routes.mjs. A new project works immediately through /projects/?project={id} without publishing private metadata. The directory, registered project pages and review page are generated from the shared account and review templates so direct links and reloads work on static hosting. Run node .github/project-links.mjs whenever the templates or registry change. Commit the generated pages. Run node .github/project-links.mjs --check to verify them and assemble the deployment. Keep old aliases when changing destinations.
 
 The project card uses the public website artwork and typography. Render it locally with node .github/project-card.mjs after installing Playwright and Chromium. Keep participant information, invite codes and dataset photos out of metadata and share artwork.
+
+## Project approval mail
+
+Application decisions still commit directly under the existing Firestore rules. A failed email cannot roll back the decision. No browser can write an email job, configure the sender, or access its receipts. The public review service has no sender route or key.
+
+The release workflow builds the separate `mail` container on every pull request. Only a protected push with the repository variable `DERMLAB_MAIL_WORKER=true` deploys it. This switch controls code deployment. Sending also requires the following configuration.
+
+- Use the private Cloud Run service `dermlab-approval-mail` in us-central1 with internal ingress and IAM authentication. Its dedicated runtime needs Firestore document get/create/update and transaction permissions, Firebase Auth user lookup, enqueue on the approvals queue, access to the one sending secret, and permission to attach the queue caller. Give it no bucket access.
+- Use the Firestore event type `google.cloud.firestore.document.v1.updated`, database `(default)` in nam5 and path pattern `projects/{project}/applications/{uid}`. Route events to `/event` as the dedicated trigger identity. Grant the trigger Eventarc receive and invocation of this service.
+- Use the regional `dermlab-approvals` Cloud Tasks queue with one dispatch per second, one concurrent task and bounded retries. The task uses the trigger identity and the service origin as its audience. Verify both endpoints reject external traffic.
+- Verify the domain with the sender. Keep the domain-scoped, sending-only API key in Secret Manager as `dermlab-approval-mail`. Never put an API key in the repo, a deployment variable or a test fixture.
+- After verification, activate with the server-only document `approvalMail/settings`, setting `enabled` to true and `since` to the server activation timestamp. Old decisions are excluded. Setting `enabled` to false suppresses new and waiting notices. Pause the queue and trigger first if waiting notices must be retained.
+
+Private receipts use a digest of project, account, attempt and decision. A submitted receipt means the provider accepted the request. Use its provider ID in the sender dashboard to check delivery or bounce. Check the dashboard before any manual intervention on a `check-receipt` outcome. After an ambiguous network failure the worker stops automatic retries before the provider's 24-hour deduplication window ends. Throttled messages wait for capacity within the configured task retention period.

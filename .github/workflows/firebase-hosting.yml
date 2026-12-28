@@ -148,8 +148,10 @@ jobs:
           npm audit --prefix .github/review --omit=dev --audit-level=high
           npm install --no-save --no-package-lock --ignore-scripts firebase-tools@14.12.1 eventsource-parser@3.1.1
           npx firebase emulators:exec --only firestore --project demo-dermlab "node --test .github/review/*.test.mjs"
-      - name: Check the production container
-        run: docker build .github/review
+      - name: Check the production containers
+        run: |
+          docker build --target mail .github/review
+          docker build .github/review
 
   publish-review:
     name: Publish review service
@@ -201,3 +203,62 @@ jobs:
             --set-env-vars "RELEASE_SHA=$GITHUB_SHA" --port 8080
           gcloud run services describe dermlab-review --region us-central1 --format=json > "$RUNNER_TEMP/service.json"
           node .github/verify-review.mjs "$RUNNER_TEMP/service.json"
+
+  publish-approval-mail:
+    name: Publish private approval sender
+    needs: [publish-review]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.DERMLAB_MAIL_WORKER == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: dermlab-firestore
+    concurrency:
+      group: dermlab-mail-live
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IMAGE: us-central1-docker.pkg.dev/dermlab-223b5/dermlab/approval-mail
+      CLOUDSDK_CORE_PROJECT: dermlab-223b5
+      CLOUDSDK_RUN_REGION: us-central1
+      RUNTIME: dermlab-application-mail@dermlab-223b5.iam.gserviceaccount.com
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build the isolated sender without the website or review API
+        run: docker build --target mail --tag "$IMAGE:$GITHUB_SHA" .github/review
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        id: google
+        with:
+          workload_identity_provider: projects/11533392174/locations/global/workloadIdentityPools/dermlab-github/providers/dermlab-main
+          service_account: dermlab-review-deploy@dermlab-223b5.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Deploy and verify internal ingress and release identity
+        env:
+          CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          GH_TOKEN: ${{ github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/mail-registry
+        run: |
+          set -euo pipefail
+          echo "$CLOUDSDK_AUTH_ACCESS_TOKEN" | docker login -u oauth2accesstoken --password-stdin us-central1-docker.pkg.dev
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker logout us-central1-docker.pkg.dev
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gcloud run deploy dermlab-approval-mail --quiet --image "$IMAGE:$GITHUB_SHA" \
+            --region us-central1 --service-account "$RUNTIME" --memory 512Mi --cpu 1 \
+            --ingress internal --invoker-iam-check --concurrency 2 --max-instances 2 \
+            --min-instances 0 --timeout 40 --set-env-vars "RELEASE_SHA=$GITHUB_SHA" --port 8080
+          gcloud run services describe dermlab-approval-mail --region us-central1 --format=json > "$RUNNER_TEMP/mail.json"
+          jq -e '
+            .metadata.annotations["run.googleapis.com/ingress"] == "internal" and
+            .metadata.annotations["run.googleapis.com/invoker-iam-disabled"] != "true" and
+            .spec.template.spec.serviceAccountName == env.RUNTIME and
+            .spec.template.spec.containers[0].image == (env.IMAGE + ":" + env.GITHUB_SHA) and
+            any(.spec.template.spec.containers[0].env[]; .name == "RELEASE_SHA" and .value == env.GITHUB_SHA) and
+            .status.latestCreatedRevisionName == .status.latestReadyRevisionName and
+            (.status.latestReadyRevisionName as $ready | any(.status.traffic[]; .revisionName == $ready and .percent == 100))
+          ' "$RUNNER_TEMP/mail.json" >/dev/null
