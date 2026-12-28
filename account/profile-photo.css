@@ -1,0 +1,34 @@
+.portrait-field{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:20px;margin-top:26px;border-top:1px solid var(--rule);padding-top:20px}
+#profile .identity{border-top:0;margin-top:0;padding-top:16px}
+#photo-picker{position:relative;border-radius:50%}
+#profile-face{width:78px;height:78px;font-size:25px}
+#photo-picker:hover #profile-face{outline:2px solid var(--accent);outline-offset:3px}
+.camera{position:absolute;display:grid;place-items:center;bottom:-1px;right:-3px;width:29px;height:29px;color:#19110d;background:var(--accent);border-radius:50%;border:3px solid #090807}
+.camera svg{width:15px;height:15px;stroke-width:1.9}
+.avatar img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.avatar{position:relative;overflow:hidden;background:var(--face,#41251e);color:var(--letters,#ffd8c4);border:1px solid #ffffff28}
+.avatar img{position:absolute;inset:0}
+#account-face{height:24px;width:24px;font-size:10px;font-weight:600;letter-spacing:0}
+#account-face:before{content:attr(data-initials)}
+#tabs [href="#edit"]{gap:8px}
+.photo-title{font-size:16px;letter-spacing:-.02em;font-weight:550}
+.photo-tools{display:flex;align-items:center;gap:0 16px;flex-wrap:wrap}
+.photo-tools button{min-height:33px;font-weight:500;color:var(--ink);font-size:14px}
+.photo-tools #choose-photo,.photo-tools #retry-photo{color:#ff9d7b}
+.photo-tools button:hover{text-decoration:underline;text-underline-offset:4px}
+#photo-help,#photo-notice{font-size:13px;line-height:1.45;color:var(--muted);text-wrap:pretty}
+#photo-notice{grid-column:1/-1;margin-top:11px}
+#photo-notice:empty{display:none}
+#photo-notice[data-error]{color:#ffaf96}
+@media(max-width:520px){
+  .portrait-field{column-gap:16px;margin-top:20px;padding-top:16px}
+  #profile-face{width:64px;height:64px;font-size:21px}
+  .photo-tools{column-gap:14px}
+  .photo-tools button{min-height:36px}
+  #photo-help{font-size:12px}
+  #account-face{height:22px;width:22px}
+}
+@media(max-width:355px){
+  #profile-face{width:54px;height:54px;font-size:19px}
+  .portrait-field{column-gap:12px}
+}

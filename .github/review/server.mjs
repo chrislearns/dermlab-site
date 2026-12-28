@@ -1,3 +1,4 @@
+import { profilePhotos } from './profile-photos.mjs';
 import { createServer } from 'node:http';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -101,8 +102,8 @@ async function parse(req) {
   return input;
 }
 
-export function server(verify, perform) {
-  return createServer({ maxHeaderSize: 16384, requestTimeout: 15000 }, async (req, res) => {
+export function server(verify, perform, photoHandler) {
+  return createServer({ maxHeaderSize: 16384, requestTimeout: 60000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Vary', 'Origin');
@@ -118,20 +119,29 @@ export function server(verify, perform) {
         res.end(JSON.stringify({ ok: true, sha: process.env.RELEASE_SHA }));
         return;
       }
-      requireThat(req.url === '/review', 404, 'Unknown endpoint');
+      const photo = req.url === '/profile-photo' && !!photoHandler;
+      requireThat(photo || req.url === '/review', 404, 'Unknown endpoint');
       if (req.method === 'OPTIONS') {
-        res.setHeader('Access-Control-Allow-Methods', 'POST');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+        res.setHeader('Access-Control-Allow-Methods', photo ? 'GET, POST, DELETE' : 'POST');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          photo ? 'Authorization, Content-Type, X-Profile-Version' : 'Authorization, Content-Type',
+        );
         res.setHeader('Access-Control-Max-Age', '600');
         res.writeHead(204).end();
         return;
       }
-      requireThat(req.method === 'POST', 405, 'Use POST');
+      requireThat(
+        photo ? ['POST', 'DELETE', 'GET'].includes(req.method) : req.method === 'POST',
+        405,
+        'Unsupported method.',
+      );
       const token = /^Bearer (\S+)$/.exec(req.headers.authorization)?.[1];
       requireThat(token, 401, 'Sign in to review');
       const user = await verify(token).catch(() => {
         throw new ReviewError(401, 'Sign in again');
       });
+      if (photo) return await photoHandler(user, req, res);
       const input = await parse(req);
       background = input.action === 'prefetch' || input.action === 'preview';
       const result = await perform(user, input);
@@ -163,7 +173,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const bucket = getStorage(app).bucket(projectId + '-derm1m-archive');
   try {
     await provision(db);
-    server(authentication(getAuth(app)), createService({ db, bucket })).listen(
+    const photos = profilePhotos(db, getStorage(app).bucket(projectId + '-profile-photos'));
+    server(authentication(getAuth(app)), createService({ db, bucket }), photos).listen(
       Number(process.env.PORT || 8080),
       '0.0.0.0',
     );

@@ -28,7 +28,7 @@ export async function signInWithPopup(client, provider) {
   state.signedIn = true;
   auth.currentUser = {
     uid: 'sample', email: 'alex@example.test', emailVerified: state.verified,
-    getIdToken: async force => { state.refreshed = force; },
+    getIdToken: async force => { state.refreshed = force; return 'synthetic-test-only'; },
   };
   return notify(auth.currentUser);
 }
@@ -46,6 +46,9 @@ export async function getDocFromServer(path) {
     if (!state.admin) throw Error('Admin required');
     if (state.delayProposal) await new Promise(done => {window.finishProposalRead=done;});
     data = state.records?.[path];
+  } else if (path === 'profiles/sample/media/avatar') {
+    if (state.photoReadFails) throw Error('Photo unavailable');
+    data = state.photo && {version:state.photo.version,thumbnail:{toBase64:()=>state.photo.thumbnail}};
   } else if (collection === 'profiles') data = state.profile;
   else if (group) data = state.records?.[path];
   else {
