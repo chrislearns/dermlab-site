@@ -1,9 +1,11 @@
-import { randomUUID, randomInt, randomBytes, createCipheriv } from 'node:crypto';
+import { createHash, randomUUID, randomInt, randomBytes, createCipheriv } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { FieldValue } from 'firebase-admin/firestore';
 import {
   catalog,
   archive,
+  authorize,
+  contributions,
   requireThat,
   conflict,
   guardInput,
@@ -108,6 +110,41 @@ function publicLease(current, item) {
   return { token: current.token, until: current.until, ...lowerComments(item, current.tier) };
 }
 
+// The Firestore link is server-side configuration, never a client-supplied
+// fetch target. A tutorial is bound to one archive, project, task and file.
+function tutorialKey(ctx, task) {
+  const prefix = 'tutorials/' + ctx.root.id + '/' + ctx.ref.id + '/';
+  const base = 'gs://dermlab-223b5-derm1m-archive/' + prefix;
+  const url = task.tutorialUrl;
+  if (typeof url !== 'string' || !url.startsWith(base)) return null;
+  const file = url.slice(base.length);
+  return /^[a-f0-9]{64}\.mp4$/.test(file) ? prefix + file : null;
+}
+
+async function memberOverview(ctx) {
+  return ctx.db.runTransaction(async (tx) => {
+    const { task } = await authorize(ctx, tx);
+    return { personal: await contributions(ctx, tx), tutorialAvailable: !!tutorialKey(ctx, task) };
+  });
+}
+
+async function tutorial(ctx) {
+  const access = () =>
+    ctx.db.runTransaction(async (tx) => {
+      const { task } = await authorize(ctx, tx);
+      const path = tutorialKey(ctx, task);
+      requireThat(path, 409, 'Tutorial unavailable.');
+      return path;
+    });
+  const key = await access();
+  const [bytes] = await ctx.bucket.file(key).download();
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  requireThat(key.endsWith('/' + digest + '.mp4'), 503, 'Tutorial unavailable.');
+  // An admin may have revoked membership or replaced the tutorial mid-transfer.
+  conflict((await access()) === key);
+  return bytes;
+}
+
 async function info(ctx, input) {
   return ctx.db.runTransaction(async (tx) => {
     const s = await scope(ctx, tx, input.admin);
@@ -125,6 +162,7 @@ async function info(ctx, input) {
       tasks: ctx.tasks,
       bufferSize,
       commentsEnabled: true,
+      tutorialAvailable: !input.admin && !!tutorialKey(ctx, s.task),
       name: d.name,
       question: s.task.displayQuestion || d.question,
       presentation: d.presentation,
@@ -717,6 +755,12 @@ export function createService({ db, bucket, store = archive, projects = catalog,
     const tasks = projects[project].map(({ id, name }) => ({ id, name }));
     const ctx = { user, db, bucket, root, ref: root.collection('tasks').doc(task), store, clock, tasks };
     switch (action) {
+      case 'contributions':
+        requireThat(!input.admin);
+        return memberOverview(ctx);
+      case 'tutorial':
+        requireThat(!input.admin);
+        return tutorial(ctx);
       case 'info':
       case 'acknowledge':
         return info(ctx, input);

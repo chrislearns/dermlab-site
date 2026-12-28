@@ -8,9 +8,9 @@ import {
   getFirestore,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import { review } from './review.mjs?v=5';
-import { management } from './admin.mjs?v=4';
-import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=1';
+import { review } from './review.mjs?v=6';
+import { management } from './admin.mjs?v=5';
+import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=2';
 
 const target = reviewTarget(location.search, true);
 const { project, task, mode } = target || {};
@@ -88,7 +88,7 @@ function start() {
         signal: AbortSignal.any([
           controller.signal,
           ...(signal ? [signal] : []),
-          AbortSignal.timeout(action === 'release' ? 125000 : 25000),
+          AbortSignal.timeout(action === 'release' ? 125000 : action === 'tutorial' ? 90000 : 25000),
         ]),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...fields, action, project, task, admin }),
@@ -109,6 +109,10 @@ function start() {
         });
       }
       if (action === 'prefetch' && response.status === 204) return { previews: [] };
+      if (action === 'tutorial') {
+        if (response.headers.get('content-type') !== 'video/mp4') throw Error('Video unavailable.');
+        return response.blob();
+      }
       if (action === 'image' || action === 'browseImage') return response.blob();
       if (action === 'preview') return response.arrayBuffer();
       const result = await response.json();
@@ -132,13 +136,14 @@ function start() {
       { includeMetadataChanges: true },
       (snap) => {
         if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
-        if (!snap.exists() || (!admin && snap.data().status !== 'accepted')) deny();
+        if (!snap.exists() || (!admin && (snap.data().status !== 'accepted' || snap.data().revokedAt)))
+          deny();
       },
       deny,
     );
     if (mode === 'admin')
       dispose = management(call, new URL(reviewPath({ project, task }), location.origin).href);
-    else dispose = review(call, mode === 'adjudicate');
+    else dispose = review(call, mode === 'adjudicate', mode === 'tutorial');
   });
 }
 window.addEventListener('pagehide', () => lock('Review closed.'));

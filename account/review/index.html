@@ -6,13 +6,14 @@
 <meta name="color-scheme" content="dark">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://dermlab-223b5.firebaseapp.com; style-src 'self'; img-src 'self' blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://dermlab-223b5.firebaseapp.com; style-src 'self'; img-src 'self' blob:; media-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Derm1M Review · DermLab</title>
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="../contributions.css?v=1">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="main.mjs?v=7"></script>
+<script type="module" src="main.mjs?v=8"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -41,16 +42,31 @@
   <button type="button" id="pause" class="tool" aria-label="Pause review" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#ic-pause"/></svg><span>Pause</span></button>
  </div>
 </header>
-<section id="onboard" aria-labelledby="introTitle" hidden>
+<dialog id="onboard" aria-labelledby="introTitle" hidden>
  <article class="card">
-  <div class="counter" id="introTask"></div>
+  <div class="topline">
+   <div class="counter" id="introTask"></div>
+   <a class="close" id="exitIntro" href="/account/#project/derm1m-review" aria-label="Return to project"><svg aria-hidden="true"><use href="#ic-x"/></svg></a>
+  </div>
   <h2 id="introTitle" tabindex="-1">Before you <em>begin<span class="accent">.</span></em></h2>
-  <p id="introBody"></p>
-  <dl id="introChoices"></dl>
-  <button class="action" id="begin">Start reviewing</button>
-  <small>Reopen these instructions anytime from Controls.</small>
+  <div id="tutorialPanel" hidden>
+   <div class="tutorial-frame">
+    <video id="tutorialVideo" controls playsinline disablepictureinpicture disableremoteplayback controlslist="nodownload noremoteplayback" aria-label="Photo review tutorial" hidden></video>
+    <div id="tutorialNotice" role="status"><span id="tutorialMessage"></span><button class="pill" id="retryTutorial" hidden>Retry video</button></div>
+   </div>
+   <div class="tutorial-credit"><span>Includes surgical photos</span><span>Voice · elevenlabs.io</span></div>
+  </div>
+  <div class="intro-actions">
+   <button class="action" id="begin">Start reviewing</button>
+   <span id="introTotal"></span>
+  </div>
+  <details id="introNotes" open>
+   <summary>Review instructions</summary>
+   <p id="introBody"></p>
+   <dl id="introChoices"></dl>
+  </details>
  </article>
-</section>
+</dialog>
 <section hidden id="workspace" aria-labelledby="question">
  <figure id="stage" class="stage" aria-label="Assigned photo" aria-description="Swipe right for Yes or left for No.">
   <img id="photo" alt="Photo for review" draggable="false">
@@ -97,6 +113,7 @@
   </div>
   <div id="adminMessage" role="status"></div>
   <label id="linkFallback" hidden>Review link<input readonly id="memberLink"></label>
+  <section class="personal-counts" id="adminContributions" hidden></section>
   <section class="summary">
     <div>
       <div class="counter" id="currentBatch"></div>

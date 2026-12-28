@@ -787,6 +787,8 @@ test('a pending legacy applicant updates their role while preserving the first a
 test('accepted members and admins have separate photo review entry points', async ({ page }) => {
   const study = { ...webStudy, id: 'derm1m-review' };
   const key = 'projects/derm1m-review/applications/sample';
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review', route =>
+    route.fulfill({ headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'}, json:{ personal:{ count:0 } } }));
   await signIn(page, { profile, admin:true, projects:[study], records:{[key]:{status:'pending',qualification:profile.qualification}} });
   await page.locator('.project-link').first().click();
   await expect(page.getByRole('link', { name:'Review photos' })).toHaveCount(0);
@@ -902,16 +904,23 @@ test('admins switch views directly on the project page and members get a compact
     const headers = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
     if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
     expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    const personal = {count:146,yes:104,no:35,unsure:7,exclude:0};
+    if (req.postDataJSON().action === 'contributions') {
+      expect(req.postDataJSON()).toEqual({admin:false,action:'contributions',project:study.id,task:'relevance'});
+      return route.fulfill({headers,json:{personal,tutorialAvailable:true}});
+    }
     expect(req.postDataJSON()).toEqual({admin:true,action:'progress',project:study.id,task:'relevance'});
     requests++;
-    return route.fulfill({headers,json:{batch:'00',status:'open',size:1626,resolved:400}});
+    return route.fulfill({headers,json:{batch:'00',status:'open',size:1626,resolved:400,personal}});
   });
   const path = '/account/#project/derm1m-review';
   await page.goto(path);
   const member = page.locator('#personal-view');
   const admin = page.locator('#admin-view');
   await expect(member).toHaveText('Member');
-  await expect(page.locator('.joined-project a')).toHaveText('Review photos');
+  await expect(page.locator('.joined-project a.primary')).toHaveText('Review photos');
+  await expect(page.getByRole('link',{name:'Watch tutorial'})).toHaveAttribute('href','/account/review/?project=derm1m-review&task=relevance&mode=tutorial');
+  await expect(page.locator('.joined-project .personal-counts strong')).toHaveText(['146','104','35','7']);
   await expect(page.locator('.project-copy')).toBeHidden();
   await expect(page.locator('.joined-project')).not.toContainText('Eligible applicants');
   expect(requests).toBe(0);
@@ -921,6 +930,8 @@ test('admins switch views directly on the project page and members get a compact
   await admin.click();
   await expect(page).toHaveURL('/account/?view=admin#project/derm1m-review');
   await expect(page.locator('.batch-progress')).toContainText('400 of 1,626 resolved');
+  await expect(page.locator('.project-management .personal-counts strong')).toHaveText(['146','104','35','7']);
+  await expect(page.locator('.watch-tutorial')).toHaveCount(0);
   await expect(page.getByRole('link',{name:'Browse photos'})).toHaveAttribute('href','/account/review/?project=derm1m-review&task=relevance&mode=admin#photos');
   await expect(page.locator('.project-copy')).toBeHidden();
   await checkLayout(page);
