@@ -36,9 +36,9 @@ export function portrait(person) {
   return face;
 }
 
-async function request(user, data, signal) {
+async function request(user, data, signal, url=endpoint) {
   const token = await user.getIdToken();
-  const response = await fetch(endpoint, {
+  const response = await fetch(url, {
     method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -47,6 +47,43 @@ async function request(user, data, signal) {
   if (!response.ok) throw Object.assign(new Error('Member unavailable'), {status: response.status});
   return response.json();
 }
+
+function contestAccess(contest, save, refresh) {
+  const card=el('div','','contest-access');
+  const date=new Date(contest.endDate+'T00:00:00Z').toLocaleDateString('en-US',{dateStyle:'long',timeZone:'UTC'});
+  const label=el('strong','Leaderboard · Ends on '+date);
+  const state=el('p');
+  state.setAttribute('role','status');
+  const tools=el('div');
+  function paint() {
+    state.textContent=contest.excluded ? 'Hidden from the leaderboard and ineligible for the '+contest.prize+'.'
+      : 'Eligible for the leaderboard and the '+contest.prize+'.';
+    tools.replaceChildren(button(contest.excluded?'Restore eligibility':'Exclude from contest',confirmChange));
+  }
+  function confirmChange(){
+    state.textContent=contest.excluded?'Restore this member to the leaderboard and gift contest?':
+      'Hide this member from the leaderboard and exclude them from the gift? Their project access and reviews will stay the same.';
+    const confirm=button(contest.excluded?'Confirm restore':'Confirm exclusion',async()=>{
+      tools.replaceChildren();
+      state.textContent='Saving…';
+      try {
+        const result=await save(contest);
+        Object.assign(contest,result);
+        window.dispatchEvent(new Event('dermlab-eligibility'));
+        paint();
+      } catch {
+        state.textContent='Refresh the profile to check eligibility before trying again.';
+        tools.replaceChildren(button('Refresh profile',refresh));
+      }
+    });
+    tools.replaceChildren(confirm,button('Cancel',paint));
+    confirm.focus({preventScroll:true});
+  }
+  card.append(label,state,tools);
+  paint();
+  return card;
+}
+
 
 function details(person) {
   const result = el('div', '', 'member-details');
@@ -175,7 +212,17 @@ export function memberDirectory(api, viewer) {
       request(user, {project:project.id, member:id}, controller.signal).then(person => {
         if (!current()) return;
         if (person.id !== id) return unavailable();
-        profile.replaceChildren(details(person));
+        const panel=details(person);
+        for (const period of person.contests || []) {
+          panel.append(contestAccess(period, contest=>{
+            if (!current()) throw Error();
+            return request(user,{
+              action:'setLeaderboardExclusion',admin:true,project:project.id,task:contest.task,period:contest.id,
+              member:id,revision:contest.revision,excluded:!contest.excluded,
+            },controller.signal,'https://dermlab-review-11533392174.us-central1.run.app/review');
+          },()=>show(id,row)));
+        }
+        profile.replaceChildren(panel);
       }).catch(error => {
         if (!current()) return;
         if ([401,403,404].includes(error.status)) return unavailable();

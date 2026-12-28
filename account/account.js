@@ -1,17 +1,17 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=2';
-import { projects } from './projects.mjs?v=18';
+import { projects } from './projects.mjs?v=19';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=1';
-import { discovery } from './discovery.mjs?v=19';
+import { discovery } from './discovery.mjs?v=20';
 import { overview } from './overview.mjs?v=18';
-import { applicationReview } from './reviews.mjs?v=18';
-import { memberDirectory } from './members.mjs?v=1';
+import { applicationReview } from './reviews.mjs?v=19';
+import { memberDirectory } from './members.mjs?v=2';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
-const projectRoute = () => /^#project\/([a-z0-9][a-z0-9-]{0,79})$/.exec(location.hash)?.[1];
+const projectRoute = () => /^#project\/([a-z0-9][a-z0-9-]{0,79})(?:\/invite\/[A-Za-z0-9_-]{32})?$/.exec(location.hash)?.[1];
 import { agreementVersion, hasCurrentAgreement } from './agreement.mjs?v=12';
 import { typePicker, profileIssues } from './qualification.mjs?v=17';
 import { phoneField } from './phone.mjs?v=1';
@@ -262,7 +262,9 @@ async function initialize() {
   };
 
   function navigate(hash) {
-    history.replaceState(null, '', location.pathname + location.search + hash);
+    const resume = ['#complete','#agreement','#update-profile'].includes(hash) && returnProject.includes('/invite/')
+      ? {invite:returnProject,uid:auth.currentUser?.uid} : null;
+    history.replaceState(resume, '', location.pathname + location.search + hash);
     render();
     get('heading').focus();
   }
@@ -354,7 +356,9 @@ async function initialize() {
       get('email').value = user.email;
       loading = false;
       message.textContent = '';
-      returnProject = projectRoute() || location.hash === '#propose' ? location.hash : '';
+      const resume = history.state?.uid===user.uid && /^#project\/[a-z0-9][a-z0-9-]{0,79}\/invite\/[A-Za-z0-9_-]{32}$/.test(history.state?.invite)
+        ? history.state.invite : '';
+      returnProject = projectRoute() || location.hash === '#propose' ? location.hash : resume;
       const setup = updating ? '#update-profile' : previousReceipt ? '#agreement' : '#complete';
       navigate(savedProfile ? (location.hash === '#edit' ? '#edit' : returnProject) :
         returnProject === '#propose' ? '#propose' : setup);

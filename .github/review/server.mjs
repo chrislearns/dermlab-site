@@ -1,3 +1,4 @@
+import { resolveInvite } from './invites.mjs';
 import { profilePhotos } from './profile-photos.mjs';
 import { projectMembers } from './members.mjs';
 import { createServer } from 'node:http';
@@ -14,6 +15,11 @@ const origins = new Set(['https://dermlab.ai', 'https://www.dermlab.ai']);
 const actions = new Set([
   'info',
   'contributions',
+  'leaderboard',
+  'friendLink',
+  'referralReport',
+  'setLeaderboardExclusion',
+  'setLeaderboardDisplay',
   'tutorial',
   'tutorialProgress',
   'acknowledge',
@@ -76,7 +82,7 @@ export function authentication(auth, request = fetch) {
   };
 }
 
-async function parse(req, members = false) {
+async function parse(req, plainObject = false) {
   requireThat(req.headers['content-type']?.split(';')[0] === 'application/json', 415, 'JSON required');
   let size = 0;
   const chunks = [];
@@ -91,8 +97,8 @@ async function parse(req, members = false) {
   } catch {
     throw new ReviewError(400, 'Invalid JSON');
   }
-  if (members) {
-    requireThat(input && typeof input === 'object' && !Array.isArray(input), 400, 'Invalid member request');
+  if (plainObject) {
+    requireThat(input && typeof input === 'object' && !Array.isArray(input), 400, 'Invalid request');
     return input;
   }
   requireThat(
@@ -107,7 +113,7 @@ async function parse(req, members = false) {
   return input;
 }
 
-export function server(verify, perform, photoHandler, memberHandler) {
+export function server(verify, perform, photoHandler, memberHandler, inviteHandler) {
   return createServer({ maxHeaderSize: 16384, requestTimeout: 60000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -126,7 +132,8 @@ export function server(verify, perform, photoHandler, memberHandler) {
       }
       const photo = req.url === '/profile-photo' && !!photoHandler;
       const members = req.url === '/project-members' && !!memberHandler;
-      requireThat(photo || members || req.url === '/review', 404, 'Unknown endpoint');
+      const invite=req.url==='/project-invite' && !!inviteHandler;
+      requireThat(invite || photo || members || req.url === '/review', 404, 'Unknown endpoint');
       if (req.method === 'OPTIONS') {
         res.setHeader('Access-Control-Allow-Methods', photo ? 'GET, POST, DELETE' : 'POST');
         res.setHeader(
@@ -142,6 +149,12 @@ export function server(verify, perform, photoHandler, memberHandler) {
         405,
         'Unsupported method.',
       );
+      if (invite) {
+        requireThat(origin && origins.has(origin) && !req.headers.authorization);
+        const input = await parse(req,true);
+        res.end(JSON.stringify(await inviteHandler(input)));
+        return;
+      }
       const token = /^Bearer (\S+)$/.exec(req.headers.authorization)?.[1];
       requireThat(token, 401, 'Sign in to review');
       const user = await verify(token).catch(() => {
@@ -184,7 +197,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     await provision(db);
     const photos = profilePhotos(db, getStorage(app).bucket(projectId + '-profile-photos'));
-    server(authentication(getAuth(app)), createService({ db, bucket }), photos, projectMembers(db)).listen(
+    server(authentication(getAuth(app)), createService({ db, bucket }), photos, projectMembers(db), resolveInvite(db)).listen(
       Number(process.env.PORT || 8080),
       '0.0.0.0',
     );

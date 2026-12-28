@@ -1,4 +1,5 @@
 import { FieldPath } from 'firebase-admin/firestore';
+import { memberContests } from './leaderboards.mjs';
 import { completeAccount, requireThat } from './batches.mjs';
 
 const size = 40;
@@ -59,6 +60,7 @@ export function projectMembers(db) {
         const role = data?.qualification;
         return {
           ...summary(member, data, application),
+          contests: await memberContests(tx,root,member),
           applicationEmail: text(application.email),
           phone: text(data?.phone),
           institutionalEmail: text(role?.email),

@@ -1,5 +1,5 @@
 import { describe, eligibleType } from './qualification.mjs?v=16';
-import { portrait } from './members.mjs?v=1';
+import { portrait } from './members.mjs?v=2';
 const states = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', revoked: 'Revoked' };
 
 function node(tag, text = '', style = '') {

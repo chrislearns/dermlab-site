@@ -50,7 +50,7 @@ export function projects(db, sdk) {
     removeReviewer: (id, uid) => assignment(id, uid, 'reviewers', false),
     invite: (id, uid) => assignment(id, uid, 'invitations', true),
     cancelInvite: (id, uid) => assignment(id, uid, 'invitations', false),
-    async apply(id, user, questions = [], answers = [], displayedProfile) {
+    async apply(id, user, questions = [], answers = [], displayedProfile, referral) {
       const snapshot = await getDocFromServer(doc(db, 'profiles', user.uid));
       if (!snapshot.exists()) throw new Error('Complete your profile before applying.');
       const { firstName, lastName, institution, qualification } = snapshot.data();
@@ -63,6 +63,7 @@ export function projects(db, sdk) {
       if (!previous) {
         const current = await getDocFromServer(project(id));
         batch.set(doc(index(user.uid, 'projectApplications'), id), { name: current.data().name });
+        if (referral) batch.set(child(id,'referrals',user.uid),{code:referral,at:serverTimestamp()});
       }
       if (previous?.status === 'rejected' || (previous?.status === 'pending' && !completeQualification(previous.qualification))) {
         batch.set(doc(target, 'history', String(previous.attempt)), previous);
@@ -72,7 +73,16 @@ export function projects(db, sdk) {
         firstName, lastName, institution, qualification, email: user.email, questions, answers,
         status: 'pending', submittedAt: serverTimestamp(),
       });
-      return batch.commit();
+      try {
+        return await batch.commit();
+      } catch (error) {
+        // A retired link must not block an otherwise eligible first application.
+        if (!previous && referral && error.code==='permission-denied') {
+          if ((await getDocFromServer(target)).exists()) throw error;
+          return this.apply(id,user,questions,answers,displayedProfile);
+        }
+        throw error;
+      }
     },
     history: (id, uid, after) => page(collection(application(id, uid), 'history'), [], after),
     getApplication: (id, uid) => getDocFromServer(application(id, uid)),

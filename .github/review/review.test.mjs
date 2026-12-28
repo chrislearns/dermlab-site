@@ -1,3 +1,4 @@
+import { periods, contests, memberContests } from './leaderboards.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -30,7 +31,9 @@ async function fixture(samplePercent = [0, 0], size = 1, bucket) {
       })),
     preview: async () => Buffer.from('fixture'),
   };
-  const run = createService({ db, projects, store, bucket, clock: () => now });
+  const schedule = periods([{project, task:'relevance', startsAt:'2000-01-01T00:00:00Z',
+    endsBefore:'2100-01-01T00:00:00Z', prize:'Example gift'}]);
+  const run = createService({ db, projects, store, bucket, schedule, clock: () => now });
   const uid = (name) => project + '-' + name;
   const application = (name) => root.collection('applications').doc(uid(name));
   const profile = (name) => db.collection('profiles').doc(uid(name));
@@ -74,6 +77,7 @@ async function fixture(samplePercent = [0, 0], size = 1, bucket) {
   const undo = (name, vote, requestId = randomUUID()) => submit(name, 'undo', { vote, requestId });
   return {
     call,
+    schedule,
     admin,
     submit,
     ack,
@@ -169,6 +173,8 @@ test('two simultaneous votes after the first Yes give two credits, one decision,
   assert.equal(rows.filter((v) => v.counted).length, 2);
   const late = rows.find((v) => !v.counted);
   assert.equal(late.outcome, 'credit-only');
+  const board = (await f.call('a','leaderboard')).leaderboard;
+  assert.deepEqual(board.leaders.map(row=>row.score),[1,1,1]);
   assert.ok((await f.admin('history', { vote: late.id })).verified);
   const totals = await f.admin('reconcile', { uid: late.uid });
   assert.equal(totals.counts.creditOnly, 1);
@@ -208,7 +214,12 @@ test('same-tier overturns link all four actions and undo reverses totals and exc
   assert.equal((await f.lease('a')).token, undefined);
   await f.vote('b', 'no');
   await f.vote('c', 'no');
+  const listed = async () => (await f.call('a','leaderboard')).leaderboard.leaders.some(r=>r.you);
+  assert.equal(await listed(),false);
+  assert.equal((await f.call('a','leaderboard')).leaderboard.personal.pending,1);
   const last = await f.vote('d', 'no');
+  assert.equal(await listed(),false);
+  assert.equal((await f.call('a','leaderboard')).leaderboard.personal.pending,0);
   const [row] = (await f.admin('report', { uid: f.uid('a'), outcome: 'sameTier', batch: '00', from: 1 }))
     .rows;
   const history = await f.admin('history', { vote: row.id });
@@ -225,6 +236,9 @@ test('same-tier overturns link all four actions and undo reverses totals and exc
   await f.undo('d', last.vote);
   assert.equal((await exclusion.get()).data().active, false);
   assert.equal((await f.call('a', 'info')).totals.overturned, 0);
+  assert.equal(await listed(), false);
+  assert.equal((await f.call('a','leaderboard')).leaderboard.personal.pending,1);
+  assert.equal((await f.call('d','leaderboard')).leaderboard.leaders.some(row=>row.you),false);
   assert.ok((await f.admin('reconcile', { uid: f.uid('d') })).matches);
 });
 
@@ -239,7 +253,9 @@ test('a sampled decision locks when a resident responds, even if it remains unse
   await rejects(f.submit('b', 'undo', { token: photo.token, vote: b.vote, requestId: randomUUID() }), 409);
   await f.vote('attending', 'unsure');
   assert.deepEqual((await f.admin('dashboard')).queues, [0, 0, 0, 0, 1]);
+  assert.equal((await f.call('b','leaderboard')).leaderboard.personal.pending,1);
   await f.vote('admin', 'no');
+  assert.equal((await f.call('b','leaderboard')).leaderboard.leaders.some(r=>r.you),true);
   assert.equal((await f.admin('report', { outcome: 'higherTier' })).rows.length, 2);
   const audit = await f.admin('history', { vote: b.vote });
   assert.equal(audit.actions.length, 5);
@@ -1156,4 +1172,172 @@ test('task prerequisites guard existing leases, direct calls and adjudication, l
   assert.equal((await f.call('a', 'info')).requirements.ready, false);
   await rejects(progress('a', second, 24000, true), 409);
   await rejects(f.submit('a', 'next', { batch: '01' }), 409);
+});
+
+test('leaderboard periods include the entire final Eastern day and switch without cross-period credit', async () => {
+  const f=await fixture();
+  const winter = contests[0];
+  assert.equal(winter.from,Date.parse('2026-12-01T05:00Z'));
+  assert.equal(winter.until,Date.parse('2027-02-01T05:00Z'));
+  assert.equal(winter.endDate,'2027-01-31');
+  assert.throws(()=>periods([winter,winter]));
+  const schedule=periods([{...winter,project:f.project},
+    {...winter,project:f.project,startsAt:winter.endsBefore,endsBefore:'2027-03-01T00:00:00-05:00'}]);
+  let now=winter.from-1;
+  const run=createService({db,projects:f.projects,schedule,clock:()=>now,store:f.store});
+  const fetch=()=>run({email:'test@example.test',uid:f.uid('a'),email_verified:true},
+    {project:f.project,task:'relevance',action:'leaderboard'});
+  assert.deepEqual(await fetch(),{leaderboard:null});
+  now=winter.from;
+  assert.deepEqual((await fetch()).leaderboard.leaders,[]);
+  now=winter.until-1;
+  const batch=db.batch();
+  for (const [i,at] of [winter.from-1,winter.from,winter.until-1,winter.until].entries()) {
+    batch.set(f.ref.collection('votes').doc('v'+i),{batch:'00',photo:'p'+i,at:new Date(at),active:true,uid:f.uid('a'),final:'yes',decisionActions:['v'+i]});
+  }
+  const votes=f.ref.collection('votes');
+  batch.set(votes.doc('zearly'),{batch:'00',photo:'later',at:new Date(winter.until-1000),active:true,uid:f.uid('a'),final:null,answer:'unsure'});
+  await batch.commit();
+  // A January Unsure and a later credit are both validated by February's decision.
+  const wait=await fetch();
+  assert.deepEqual(wait.leaderboard.personal,{score:2,pending:1,excluded:false});
+  now=winter.until;
+  assert.equal((await fetch()).leaderboard.leaders[0].score,1);
+  const end={final:'yes',decisionActions:['zearly','close']};
+  const done=db.batch();
+  done.update(votes.doc('zearly'),end);
+  done.set(votes.doc('close'),{batch:'00',photo:'later',at:new Date(winter.until+1),active:true,uid:f.uid('b'),...end});
+  done.set(votes.doc('late'),{batch:'00',photo:'later',at:new Date(winter.until+2),active:true,uid:f.uid('c'),counted:false});
+  await done.commit();
+  const completed=(await fetch()).leaderboard;
+  assert.deepEqual(completed.personal,{score:2,pending:0,excluded:false});
+  assert.deepEqual(completed.leaders.map(r=>r.score),[2,1,1]);
+  assert.equal((await fetch()).leaderboard.endDate,'2027-02-28');
+  const past=await run({email:'test@example.test',uid:f.uid('admin'),email_verified:true},
+    {project:f.project,task:'relevance',action:'leaderboard',admin:true,period:schedule[0].id});
+  assert.equal(past.leaderboard.ended,true);
+  assert.equal(past.leaderboard.leaders[0].score,2);
+  assert.equal(past.leaderboard.periods.length,2);
+});
+
+test('leaderboard backfills identical timestamps once, limits disclosure and replaces excluded or revoked leaders',async()=>{
+  const f=await fixture();
+  const sub=f.ref.collection('votes');
+  const stamp=new Date(Date.now()-5000);
+  const root=f.ref.parent.parent;
+  const batch=db.batch();
+  const add=(key,who,extra={})=>batch.create(sub.doc(key),{batch:'00',photo:key,final:'yes',decisionActions:[key],at:stamp,active:true,uid:f.uid(who),...extra});
+  for(let i=0;i<366;i++)add('vote'+i,'a');
+  add('withdrawn','a',{active:false});
+  add('overturned','a',{outcome:'overturned',sameTier:true,higherTier:true});
+  add('higher-tier','a',{outcome:'overturned',sameTier:false,higherTier:true});
+  add('late','a',{counted:false,photo:'vote0',decisionActions:[],final:null,outcome:'credit-only'});
+  add('unsure','a',{outcome:'unsure'});
+  batch.update(f.profile('a'),{firstName:'Anna Marie',lastName:'Smith'});
+  batch.set(f.profile('a').collection('media').doc('avatar'),{thumbnail:Buffer.from('sample'),version:'hidden'});
+  for(let i=0;i<12;i++){
+    const name='r'+i;
+    batch.set(f.application(name),{status:'accepted',qualification:{type:'resident'},decidedAt:stamp});
+    batch.set(f.profile(name),{firstName:'New'+i,lastName:'Reviewer'});
+    add('other'+i,name);
+  }
+  await batch.commit();
+  const open=()=>f.call('a','leaderboard').then(r=>r.leaderboard.leaders);
+  const list=await open();
+  assert.deepEqual(await open(),list);
+  assert.equal(list.length,10);
+  assert.deepEqual(list[0],{firstName:'Anna',lastName:'S.',thumbnail:Buffer.from('sample').toString('base64'),
+    score:369,rank:1,you:true});
+  assert.deepEqual(list.slice(1).map(r=>r.rank),Array(9).fill(2));
+  assert.doesNotMatch(JSON.stringify(list),/Smith|Marie|@|hidden|phone|institution|uid|answer|email/);
+  const state=()=>db.runTransaction(tx=>memberContests(tx,root,f.uid('a'),Date.now(),f.schedule));
+  const [p]=await state();
+  const request={member:f.uid('a'),period:p.id,revision:0,excluded:true};
+  await rejects(f.call('b','setLeaderboardExclusion',{...request,admin:true}));
+  await rejects(f.call('b','leaderboard',{period:p.id}),400);
+  await rejects(f.admin('setLeaderboardExclusion',{...request,period:'previous'}),409);
+  await rejects(f.admin('setLeaderboardExclusion',{...request,member:f.uid('outsider')}),404);
+  await f.admin('setLeaderboardExclusion',request);
+  assert.equal((await state())[0].excluded,true);
+  const removed=await open();
+  assert.equal(removed.length,10);
+  assert.equal(removed[0].score,1);
+  assert.equal(removed.some(r=>r.you),false);
+  await rejects(f.admin('setLeaderboardExclusion',request),409);
+  await f.admin('setLeaderboardExclusion',{...request,revision:1,excluded:false});
+  assert.equal((await open())[0].score,369);
+  const changes=await f.ref.collection('leaderboards').doc(p.id).collection('changes').get();
+  assert.equal(changes.size,2);
+  assert.ok(changes.docs.every(doc=>doc.get('changedBy')===f.uid('admin')));
+  await f.application('a').update({status:'revoked'});
+  await rejects(open());
+  assert.equal((await f.call('b','leaderboard')).leaderboard.leaders[0].score,1);
+  await rejects(f.call('stranger','leaderboard'));
+});
+
+test('leaderboard presentation is admin-only, versioned, contest-scoped and independent of credit',async()=>{
+  const f=await fixture();
+  await f.release();
+  await f.vote('a','yes');
+  await f.vote('b','yes');
+  const board=async()=> (await f.call('a','leaderboard')).leaderboard;
+  const admin=async()=> (await f.admin('leaderboard')).leaderboard;
+  const before=await board();
+  assert.deepEqual(before.trophyRanks,[1,2]);
+  assert.equal(before.leaders[0].member,undefined);
+  const config=await admin();
+  assert.ok(config.leaders[0].member);
+  const data={period:config.id,prize:'New gift',trophyRanks:[1,2,3],appearanceRevision:0};
+  await rejects(f.call('a','leaderboard',{admin:true}));
+  await rejects(f.call('a','setLeaderboardDisplay',{...data,admin:true}));
+  for(const trophyRanks of [[0],[11],[1,1],['2']])
+    await rejects(f.admin('setLeaderboardDisplay',{...data,trophyRanks}),400);
+  await rejects(f.admin('setLeaderboardDisplay',{...data,period:'stale'}),409);
+  await f.admin('setLeaderboardDisplay',data);
+  await rejects(f.admin('setLeaderboardDisplay',data),409);
+  const after=await board();
+  assert.deepEqual(after.leaders,before.leaders);
+  assert.deepEqual(after.trophyRanks,[1,2,3]);
+  assert.equal(after.prize,'New gift');
+  assert.equal(after.appearanceRevision,undefined);
+  assert.equal((await admin()).appearanceRevision,1);
+});
+
+test('share links are unique, scoped, revocable, and separate from application decisions',async()=>{
+  const {resolveInvite}=await import('./invites.mjs');
+  const f=await fixture();
+  const root=f.ref.parent.parent;
+  await root.update({privacy:'unlisted',applicationMethod:'apply'});
+  await f.profile('a').update({firstName:'Ana Maria',lastName:'Hernandez'});
+  await f.application('a').update({firstName:'Ana Maria',lastName:'Hernandez'});
+  const publicView=resolveInvite(db);
+  const issue=()=>f.call('a','friendLink');
+  const {code}=await issue();
+  assert.match(code,/^[a-zA-Z0-9_-]{32}$/);
+  assert.equal((await issue()).code,code);
+  assert.notEqual((await f.call('b','friendLink')).code,code);
+  const request={project:f.project,code};
+  await rejects(f.call('other','friendLink'));
+  await rejects(f.call('b','referralReport',{admin:true}));
+  await rejects(publicView({...request,code:'bad'}),400);
+  assert.deepEqual(await publicView({...request,project:randomUUID()}),{inviter:null});
+  assert.deepEqual(await publicView(request),{inviter:'Ana H.'});
+  await publicView(request);
+  await root.collection('referrals').doc(f.uid('c')).set({code,at:new Date()});
+  await f.application('c').update({firstName:'Max',lastName:'Lee',status:'pending'});
+  const read=async()=> (await f.admin('referralReport',{inviter:f.uid('a')})).rows[0];
+  const row=await read();
+  assert.equal(row.opens,2);
+  assert.deepEqual(row.applicants,[{name:'Max Lee',status:'pending'}]);
+  assert.equal(JSON.stringify(row).includes(code),false);
+  await f.application('c').update({status:'accepted'});
+  assert.equal((await read()).applicants[0].status,'accepted');
+  await root.update({privacy:'private'});
+  assert.deepEqual(await publicView(request),{inviter:null});
+  await rejects(issue(),409);
+  await root.update({privacy:'unlisted'});
+  await f.application('a').update({status:'revoked'});
+  await rejects(issue());
+  assert.deepEqual(await publicView(request),{inviter:null});
+  assert.equal((await read()).opens,2);
 });

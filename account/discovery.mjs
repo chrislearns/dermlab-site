@@ -1,3 +1,5 @@
+import { inviteCode, invitation, welcome } from './invites.mjs?v=1';
+import { showLeaderboard } from './leaderboard.mjs?v=1';
 import { showContributions } from './contributions.mjs?v=1';
 import { reviewPath, screening } from './review-link.mjs?v=2';
 import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=17';
@@ -258,6 +260,8 @@ function application(box, p, account, api, current, watch) {
   form.append(el('h2', 'Your application'),
     el('p', 'Review your details, then select “Submit application” to send them to the project team.'),
     el('p', [profile.firstName + ' ' + profile.lastName, profile.institution, user.email, describe(profile.qualification)].join('\n')));
+  if (p.referral && !p.outcome)
+    form.append(el('p', 'Project admins will see that '+p.referral.name+' invited you.', 'referral-note'));
   const answers = p.questions.map((question, i) => {
     const label = el('label', question);
     const field = el('textarea');
@@ -292,7 +296,7 @@ function application(box, p, account, api, current, watch) {
     submit.disabled = cancel.disabled = true;
     submit.textContent = 'Submitting…';
     try {
-      await api.apply(p.id, user, p.questions, values, profile);
+      await api.apply(p.id, user, p.questions, values, profile, p.referral?.code);
       if (!current()) return;
       form.remove();
       box.hidden = false;
@@ -312,12 +316,12 @@ function application(box, p, account, api, current, watch) {
 
 async function landing(api, id, account, host, current, title, signIn, openReview, watch, members) {
   const uid = account?.user.uid;
-  const [snapshot, submission, invitation, review] = await Promise.all([
-    api.get(id), uid && api.getApplication(id, uid), uid && api.invited(id, uid), uid && api.reviewing(id, uid),
+  const [snapshot, submission, directInvitation, review, referral] = await Promise.all([
+    api.get(id), uid && api.getApplication(id, uid), uid && api.invited(id, uid), uid && api.reviewing(id, uid), invitation(id),
   ]);
   if (!current()) return;
   const p = { ...snapshot.data(), id, outcome: submission?.data()?.status,
-    invited: invitation?.exists(), reviewer: review?.exists() };
+    invited: directInvitation?.exists(), reviewer: review?.exists(), referral };
   if (p.status !== 'active' || (p.privacy === 'private' && !account?.admin && !p.invited && !p.reviewer && p.outcome !== 'accepted')) {
     throw new Error('Unavailable');
   }
@@ -373,6 +377,8 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
     actions.append(roster, button('Review applications', () => openReview(p), 'text'));
     if (!p.reviewer && p.outcome !== 'accepted') details.append(box);
     host.replaceChildren(management, details);
+    if (p.id === screening.project)
+      return showLeaderboard(host,account.user,screening,current,null,member=>members(p,member));
   } else if (p.outcome === 'accepted' || p.reviewer) {
     box.classList.add('joined-project');
     if (p.id === screening.project && p.outcome === 'accepted') {
@@ -396,7 +402,16 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
     details.open = p.outcome === 'accepted';
     details.append(el('summary', 'Project details'), overview);
     host.replaceChildren(box, details);
-  } else host.replaceChildren(box, overview);
+    if (p.id === screening.project && p.outcome === 'accepted') {
+      return showLeaderboard(host,account.user,screening,current,
+        (changed,failed) => api.watchApplication(id,uid,changed,failed));
+    }
+  } else {
+    host.replaceChildren(box, overview);
+    if (!p.outcome && p.referral) host.prepend(welcome(p.referral));
+    else if (!p.outcome && inviteCode())
+      host.prepend(el('p', 'We couldn’t verify this invite. You can still view the project below.', 'invite-welcome'));
+  }
 }
 
 // Account changes invalidate all outstanding reads and application callbacks.
@@ -410,7 +425,7 @@ export function discovery(api, signIn, openReview, members) {
     document.title = name + ' · DermLab';
   }
   return async function show(screen, id, account, force = false) {
-    const next = [screen, id, account?.user.uid, id && account?.admin].join('/');
+    const next = [screen, id, account?.user.uid, id && account?.admin, id && inviteCode()].join('/');
     if (!force && next === key) {
       if (pageTitle) title(pageTitle);
       return;
@@ -437,7 +452,12 @@ export function discovery(api, signIn, openReview, members) {
     if (host.hidden) { searchState = {}; return; }
     host.append(el('p', id ? 'Loading project…' : 'Loading projects…'));
     try {
-      if (id) return await landing(api, id, account, host, current, title, signIn, openReview, watch, members);
+      if (id) {
+        const dispose = await landing(api, id, account, host, current, title, signIn, openReview, watch, members);
+        if (dispose && current()) stopWatching = dispose;
+        else dispose?.();
+        return;
+      }
       const mine = account ? await activity(api, account.user.uid, current) : [];
       if (!current()) return;
       host.replaceChildren();
