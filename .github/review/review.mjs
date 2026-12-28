@@ -918,7 +918,7 @@ export function createService({ db, bucket, store = archive, projects = catalog,
       case 'adminComment':
         return inspect(ctx, input);
       case 'dashboard':
-        return dashboard(ctx, input.focus);
+        return dashboard(ctx, input.focus, input.allReleased);
       case 'configure':
       case 'pause':
       case 'resume':

@@ -41,13 +41,11 @@
   .compact-own{display:flex}
   .pending-chip{min-height:33px}
   .pending-chip:after{content:"";position:absolute;inset:-5px -2px}
-  .ranking-self .ranking-name small:has(+span){font-size:10px}
   .ranking-self:has(.pending-chip){gap:7px}
   .score-pair{gap:6px}
   .contest>.contest-content .ranking-self .pending-wrap{z-index:3}
 }
 @media(max-width:460px){
-  .ranking-self:has(.pending-chip) .ranking-name small{display:none}
   .ranking-self:has(.pending-chip) .ranking-name{gap:3px}
   .ranking-self:has(.pending-chip) .ranking-name span:first-child{color:#ffbc9f}
 }

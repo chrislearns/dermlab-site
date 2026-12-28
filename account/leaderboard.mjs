@@ -141,7 +141,16 @@ function ranking(board, openMember, help, expanded = false, guest = false) {
   const list = el('ol', 'ranking-list');
   list.setAttribute('aria-label', 'Validated points');
   const top = leaders.slice(0, 25);
+  const preview = top.slice(0, 3);
   const nearby = guest ? [] : (board.nearby || []).slice(0, 5);
+  // The private comparison sits between real rows without taking one of
+  // the 25 official places or changing the trophy and prize positions.
+  const ownRow = !guest && board.comparison;
+  if (ownRow?.you) {
+    const { offset } = ownRow;
+    if (offset < 25) top.splice(offset, 0, ownRow);
+    else nearby.splice(offset - 25, 0, ownRow);
+  }
   const displayed = top.concat(nearby);
   for (const [index, person] of displayed.entries()) {
     if (index === top.length) {
@@ -151,18 +160,30 @@ function ranking(board, openMember, help, expanded = false, guest = false) {
     }
     const name = guest ? '' : [person.firstName, person.lastName].filter(Boolean).join(' ');
     const row = el('li', 'ranking-row');
-    row.dataset.rank = person.rank;
-    row.value = person.rank;
+    const comparison = person === ownRow;
+    if (comparison) {
+      row.classList.add('ranking-comparison');
+      row.title = 'Unranked · Visible only to you';
+    } else {
+      row.dataset.rank = person.rank;
+      row.value = person.rank;
+    }
+    if (comparison ? index < 3 : preview.includes(person)) row.classList.add('ranking-preview');
     const label = el('div', 'ranking-name');
     if (guest) {
       const placeholder = el('span', 'guest-name');
       placeholder.setAttribute('aria-hidden', 'true');
       label.append(placeholder);
     } else label.append(el('span', '', name));
-    if (person.rank === 1) label.append(crown());
+    if (!comparison && person.rank === 1) label.append(crown());
     const place = el('span', 'ranking-position');
-    if (trophyRanks.includes(person.rank)) place.append(trophy(person.rank));
-    place.append(el('span', 'rank-number', person.rank));
+    if (comparison) {
+      place.setAttribute('role', 'img');
+      place.setAttribute('aria-label', 'Unranked');
+    } else {
+      if (trophyRanks.includes(person.rank)) place.append(trophy(person.rank));
+      place.append(el('span', 'rank-number', person.rank));
+    }
     if (openMember && person.member) {
       const open = el('button', 'open-ranked-member', '');
       open.type = 'button';
@@ -170,22 +191,22 @@ function ranking(board, openMember, help, expanded = false, guest = false) {
       open.onclick = () => openMember(person.member);
       label.append(open);
     }
-    if (person.you) {
+    if (!guest && person.you) {
       row.classList.add('ranking-self');
-      label.append(el('small', '', 'You'));
+      label.append(el('small', 'you-chip', 'You'));
     }
     const score = el('strong', 'ranking-score', person.score.toLocaleString());
     const group = el('div', 'score-pair');
-    if (person.rank >= 1 && person.rank <= 3) group.append(gift());
+    if (!comparison && person.rank >= 1 && person.rank <= 3) group.append(gift());
     group.append(score);
-    if (person.you && board.personal && !openMember) group.append(pendingScore(board.personal, help));
+    if (!guest && person.you && board.personal && !openMember) group.append(pendingScore(board.personal, help));
     row.append(place, guest ? publicPortrait(person.blurred) : portrait(person), label, group);
     list.append(row);
   }
-  if (leaders.length) box.append(labels, list);
+  if (displayed.length) box.append(labels, list);
   else
     box.append(el('p', 'contest-empty', 'The first scores will appear when photos reach a final decision.'));
-  if (board.personal && !openMember) {
+  if (!guest && board.personal && !openMember) {
     const i = displayed.findIndex((item) => item.you);
     if (i < 0 || (i >= 3 && !expanded)) {
       const own = el('div', 'private-points' + (i >= 3 ? ' compact-own' : ''));
@@ -194,7 +215,7 @@ function ranking(board, openMember, help, expanded = false, guest = false) {
         el('strong', 'ranking-score', board.personal.score.toLocaleString()),
         pendingScore(board.personal, help),
       );
-      own.append(el('span', '', board.personal.excluded ? 'Your points · Unranked' : 'Your points'), pair);
+      own.append(el('small', 'you-chip', 'You'), pair);
       box.append(own);
     }
   }
@@ -306,7 +327,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
   }
   function paint(board) {
     const help = (n) => pendingHelp(host, n, invite, board.pointsPerPhoto ?? 1);
-    const more = board.leaders.length > 0;
+    const more = board.leaders.length > 0 || !!board.comparison;
     expand.textContent = board.leaders.length >= 25 ? 'View top 25' : 'View leaderboard';
     panel.replaceChildren(heading(board, notice), ranking(board, openMember, help));
     if (!more && modal.open) modal.close();

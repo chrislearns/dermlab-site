@@ -334,7 +334,8 @@ export async function manage(ctx, input) {
       log(ctx, tx, action, { batch });
     });
   }
-  return dashboard(ctx, ['pause', 'resume'].includes(action) ? batch : undefined);
+  const focus = !input.allReleased && ['pause', 'resume'].includes(action) ? batch : undefined;
+  return dashboard(ctx, focus, input.allReleased);
 }
 
 // Count distinct photos in one consistent snapshot. Undo restores the original
@@ -366,7 +367,80 @@ export function progressAlerts(size, reviewed, throughFirst, status) {
   return alerts;
 }
 
-export async function dashboard(ctx, focus) {
+export async function eachBatch(docs, read) {
+  for (let i = 0; i < docs.length; i += 8) {
+    await Promise.all(docs.slice(i, i + 8).map(read));
+  }
+}
+
+// The two bars share one snapshot. Staged photos stay in the unreleased
+// portion of the inventory until the release transaction commits.
+export async function projectProgress(tx, task, counts, releases) {
+  const sizes = Object.values(counts);
+  const all = { count: sizes.length, size: sizes.reduce((sum, size) => sum + size, 0) };
+  const released = { count: releases.length, size: 0 };
+  const queues = [0, 0, 0, 0, 0];
+  const live = { size: 0, reviewed: 0, throughFirst: 0 };
+  const unfinished = [];
+  let openAdmin = 0;
+  for (const doc of releases) {
+    const { size, status } = doc.data();
+    released.size += size;
+    if (status === 'complete') queues[0] += size;
+    else unfinished.push(doc);
+  }
+  await eachBatch(unfinished, async doc => {
+    const batch = doc.data();
+    const totals = await releaseProgress(tx, doc.ref, batch, true);
+    totals.queues.forEach((count, tier) => { queues[tier] += count; });
+    // Paused photos are still released but can't affect the live queue alert.
+    if (batch.status === 'paused') return;
+    openAdmin += totals.queues[4];
+    live.size += batch.size;
+    live.reviewed += totals.reviewed;
+    live.throughFirst += totals.throughFirst;
+  });
+  live.alerts = released.size && !unfinished.length ? ['ready']
+    : progressAlerts(live.size, live.reviewed, live.throughFirst, 'open');
+  const canRelease = !task.staging && released.count < all.count;
+  conflict(released.size <= all.size);
+  return { released, all, queues, live, canRelease, openAdmin };
+}
+
+const inventoryQuery = ctx => ctx.ref.collection('batches')
+  .select('status', 'version', 'size', 'staged', 'extraTiers', 'initialStep');
+
+function batchList(ctx, docs) {
+  const states = new Map(docs.map(doc => {
+    const { initialStep, ...metadata } = doc.data();
+    return [doc.id, metadata];
+  }));
+  return Object.entries(ctx.store.counts).sort()
+    .map(([id, size]) => ({ id, size, status: 'unreleased', ...states.get(id) }));
+}
+
+// Read inventory, controls and all counters at the same point in time.
+// Only administrative changes target a particular release.
+async function activity(ctx) {
+  return ctx.db.runTransaction(async tx => {
+    const { task } = await authorize(ctx, tx, true);
+    const [personal, inventory] = await Promise.all([contributions(ctx, tx), tx.get(inventoryQuery(ctx))]);
+    const released = inventory.docs.filter(doc => ['open', 'paused', 'complete'].includes(doc.get('status')));
+    const summary = await projectProgress(tx, task, ctx.store.counts, released);
+    const { activeVersion, current, staging, extraTiers = [] } = task;
+    return {
+      ...summary, personal, batches: batchList(ctx, inventory.docs), tasks: ctx.tasks,
+      activeVersion, current, staging, extraTiers, browseEnabled: true, parallelReleases: true,
+    };
+  }, { readOnly: true });
+}
+
+export async function dashboard(ctx, focus, allReleased) {
+  if (allReleased === true) {
+    requireThat(focus === undefined, 400, 'Select one progress view.');
+    return activity(ctx);
+  }
+  // Older clients still request a particular release.
   const { task, personal } = await ctx.db.runTransaction(async (tx) => {
     const { task } = await authorize(ctx, tx, true);
     return { task, personal: await contributions(ctx, tx) };
@@ -383,14 +457,7 @@ export async function dashboard(ctx, focus) {
       return releaseProgress(tx, currentRef, batch, true);
     }, { readOnly: true }));
   }
-  const docs = await ctx.ref
-    .collection('batches')
-    .select('status', 'version', 'size', 'staged', 'extraTiers')
-    .get();
-  const states = new Map(docs.docs.map((s) => [s.id, s.data()]));
-  const batches = Object.entries(ctx.store.counts)
-    .sort()
-    .map(([id, size]) => ({ id, size, status: 'unreleased', ...states.get(id) }));
+  const batches = batchList(ctx, (await inventoryQuery(ctx).get()).docs);
   const { activeVersion, current, staging, extraTiers = [] } = task;
   return {
     batches,

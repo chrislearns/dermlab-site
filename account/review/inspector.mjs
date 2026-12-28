@@ -94,11 +94,15 @@ export function inspector(call) {
     if (document.hidden) return close();
     controller = new AbortController();
     const { signal } = controller;
-    const query = { batch: batch.value, filter: filter.value };
+    const query = batch.value
+      ? { batch: batch.value, filter: filter.value }
+      : { allReleased: true, filter: filter.value };
     message.textContent = 'Loading photo…';
     try {
       if (position >= photos.length) {
-        const page = await call('browse', { ...query, after: photos.at(-1)?.slot }, signal);
+        const last = photos.at(-1);
+        const after = query.allReleased && last ? { batch: last.batch, slot: last.slot } : last?.slot;
+        const page = await call('browse', { ...query, after }, signal);
         if (signal.aborted) return;
         photos.push(...page.photos);
         hasMore = page.more;
@@ -109,7 +113,7 @@ export function inspector(call) {
       }
       index = Math.min(position, photos.length - 1);
       const entry = photos[index];
-      selected = { ...query, slot: entry.slot, sequence: entry.sequence };
+      selected = { batch: entry.batch ?? query.batch, filter: query.filter, slot: entry.slot, sequence: entry.sequence };
       const [blob] = await Promise.all([call('browseImage', selected, signal), loadNotes(signal)]);
       if (signal.aborted) return;
       url = URL.createObjectURL(blob);
@@ -118,7 +122,9 @@ export function inspector(call) {
       if (signal.aborted) return;
       get('photoState').textContent =
         outcomes[entry.final] || (entry.untouched ? 'Tier 1 · Not reviewed' : stages[entry.tier]);
-      get('photoNumber').textContent = 'Photo ' + (entry.slot + 1).toLocaleString();
+      get('photoNumber').textContent =
+        (query.allReleased ? 'Batch ' + entry.batch.toUpperCase() + ' · ' : '') +
+        'Photo ' + (entry.slot + 1).toLocaleString();
       prev.disabled = index === 0;
       next.disabled = !hasMore && index + 1 === photos.length;
       message.textContent = '';
@@ -148,7 +154,11 @@ export function inspector(call) {
     const released = data.batches.filter((b) => ['open', 'paused', 'complete'].includes(b.status));
     batch.replaceChildren(...released.map((b) => new Option(b.id.toUpperCase() + ' · ' + b.status, b.id)));
     active = data.current || released.at(-1)?.id;
-    if (linked && data.browseEnabled && active) {
+    if (released.length > 1 && data.openAdmin !== undefined) {
+      batch.prepend(new Option('All released batches', ''));
+      active = '';
+    }
+    if (linked && data.browseEnabled && released.length) {
       linked = false;
       open();
     }

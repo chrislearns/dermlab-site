@@ -292,10 +292,12 @@ async function topRows(ctx, tx, board, viewer) {
   const rows = [], nearby = [];
   const pageSize = 40;
   const candidates = board.collection('participants').where('score', '>', 0).orderBy('score', 'desc');
-  let last, previousScore, rank, position = 0, ownPosition = 0;
+  let last, previousScore, rank, ownSection, position = 0, remaining = radius;
   do {
     const page = await tx.get((last ? candidates.startAfter(last) : candidates).limit(pageSize));
-    const ranked = page.docs.filter((doc) => !doc.data().excluded);
+    // Only the authenticated viewer may see their excluded row. It uses the
+    // same stable sort order but never advances a rank or fills a prize slot.
+    const ranked = page.docs.filter(doc => !doc.get('excluded') || doc.id === viewer);
     if (ranked.length) {
       const memberships = await tx.getAll(
         ...ranked.map((doc) => ctx.root.collection('applications').doc(doc.id)),
@@ -303,25 +305,27 @@ async function topRows(ctx, tx, board, viewer) {
       );
       for (const [i, doc] of ranked.entries()) {
         if (!accepted(memberships[i].data())) continue;
-        position++;
-        const score = doc.get('score');
-        if (score !== previousScore) rank = position;
-        previousScore = score;
-        if (doc.id === viewer) ownPosition = position;
-        if (position <= topCount) {
-          rows.push({ doc, rank });
-          if (position === topCount && (!viewer || ownPosition)) return rows;
+        const section = position < topCount ? rows : nearby;
+        if (doc.get('excluded')) {
+          section.push({ doc });
         } else {
-          nearby.push({ doc, rank });
-          if (!ownPosition && nearby.length > radius) nearby.shift();
-          if (ownPosition && position === ownPosition + radius) break;
+          position++;
+          const score = doc.get('score');
+          if (score !== previousScore) rank = position;
+          previousScore = score;
+          section.push({ doc, rank });
         }
+        if (doc.id === viewer) ownSection = section;
+        else if (section === nearby) {
+          if (!ownSection && nearby.length > radius) nearby.shift();
+          if (ownSection && --remaining === 0) return rows.concat(nearby);
+        }
+        if (position === topCount && (!viewer || ownSection === rows)) return rows;
       }
     }
-    if (ownPosition > topCount && position >= ownPosition + radius) break;
     last = page.size === pageSize && page.docs.at(-1);
   } while (last);
-  return ownPosition > topCount ? rows.concat(nearby) : rows;
+  return ownSection === nearby ? rows.concat(nearby) : rows;
 }
 
 async function standings(ctx, board, p, admin) {
@@ -338,8 +342,8 @@ async function standings(ctx, board, p, admin) {
       // An edit therefore affects the entire period without rewriting votes, ranks or undo events.
       const { pointsPerPhoto } = p;
       const [own, waiting] = await tx.getAll(entry(board, ctx.user.uid), ...(!admin ? [pending(ctx, ctx.user.uid)] : []));
-      const ranked = own.get('score') > 0 && !own.get('excluded');
-      const rows = await topRows(ctx, tx, board, ranked ? ctx.user.uid : undefined);
+      const rows = await topRows(ctx, tx, board, own.get('score') > 0 ? ctx.user.uid : undefined);
+      let comparison;
       const leaders = [];
       if (rows.length) {
         const profiles = rows.map(({doc}) => ctx.db.collection('profiles').doc(doc.id));
@@ -355,15 +359,17 @@ async function standings(ctx, board, p, admin) {
           const initial = Array.from(person?.lastName?.trim() || '')[0];
           const photo = photos[i].get('thumbnail');
           const score = row.get('score') * pointsPerPhoto;
-          leaders.push({
+          const entryData = {
             ...(admin ? { member: row.id } : {}),
-            rank,
             firstName: first.includes('@') ? 'Reviewer' : first,
             lastName: initial ? initial.toUpperCase() + '.' : '',
             thumbnail: Buffer.isBuffer(photo) ? photo.toString('base64') : null,
             score,
             you: row.id === ctx.user.uid,
-          });
+          };
+          // Offset in the trimmed display, independent of the official ranks.
+          if (rank === undefined && entryData.you) comparison = { ...entryData, offset: i };
+          else if (rank !== undefined) leaders.push({ ...entryData, rank });
         }
       }
       const { prize, winners, trophyRanks, appearanceRevision } = config(p, (await tx.get(board)).data());
@@ -382,6 +388,7 @@ async function standings(ctx, board, p, admin) {
         prize,
         trophyRanks,
         leaders: leaders.slice(0, topCount),
+        ...(comparison ? { comparison } : {}),
         ...(leaders.length > topCount ? { nearby:leaders.slice(topCount) } : {}),
         endsAt: p.until,
         ...(!admin ? { personal } : {}),

@@ -137,6 +137,10 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
         if (state.switchBatch && state.votes.length === 1) return json({...lease,batch:'01'});
         return json(state.votes.length === 3 ? { cursor: null } : lease);
       case 'browse':
+        if (input.allReleased) {
+          const id = input.after ? '01' : '00';
+          return json({ photos: [{ batch:id, slot:5, tier:2, sequence:1 }], more: !input.after });
+        }
         return json({
           photos:
             input.filter === 'no'
@@ -153,7 +157,7 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
       case 'comments': {
         const rows =
           input.slot === 5 ? [{ tier: 1, kind: 'vote', at: 1, text: 'Check <em>the edges</em>' }] : [];
-        if (state.saved?.slot === input.slot)
+        if (state.saved?.slot === input.slot && state.saved.batch === input.batch)
           rows.unshift({ tier: 4, kind: 'admin', at: 2, text: state.saved.comment });
         return json({ rows, after: null });
       }
@@ -236,6 +240,8 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
       case 'resume':
       case 'release':
       case 'dashboard':
+        expect(input.allReleased).toBe(true);
+        expect(input.focus).toBeUndefined();
         if (state.multiple) {
           const batches = state.multiple;
           if (input.action === 'release') {
@@ -244,9 +250,12 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
           }
           if (['pause','resume'].includes(input.action))
             batches.find(b => b.id === input.batch).status = input.action === 'pause' ? 'paused' : 'open';
-          return json({batches, parallelReleases:true, activeVersion:1, current:state.latest || '00',
-            viewed:input.focus || input.batch || state.latest || '00', queues:[700,842,81,3,0],
-            extraTiers:[], releaseStatus:{reviewed:1526,throughFirst:784,alerts:['firstReview']}});
+          const released = batches.filter(b => ['open','complete','paused'].includes(b.status));
+          const size = released.reduce((sum,b)=>sum+b.size,0);
+          return json({batches, parallelReleases:true, browseEnabled:true, activeVersion:1, current:state.latest || '00',
+            released:{count:released.length,size}, all:{count:3,size:4782}, openAdmin:0, canRelease:true,
+            queues:[700,size-784,81,3,0], extraTiers:[],
+            live:{size,reviewed:1526,throughFirst:784,alerts:released.length===1 ? ['firstReview'] : []}});
         }
         if (input.action === 'configure') {
           if (input.extraTiers) state.extraTiers = input.extraTiers;
@@ -259,7 +268,11 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
           personal: { count: 10, yes: 5, no: 2, unsure: 2, exclude: 1 },
           activeVersion: 1,
           current: state.status === 'unreleased' ? null : '00',
-          queues: [1, 1619, 2, 3, 1],
+          released: state.status === 'unreleased' ? {count:0,size:0} : {count:1,size:1626},
+          all: {count:1,size:1626},
+          openAdmin: state.status === 'open' ? 1 : 0,
+          live: {alerts:[]},
+          queues: state.status === 'unreleased' ? [0,0,0,0,0] : [1, 1619, 2, 3, 1],
           extraTiers: state.extraTiers,
         });
       default:
@@ -483,8 +496,10 @@ test('batch release requires confirmation, controls work and admins can verify o
   await page.locator('#release').click();
   await page.locator('#confirmId').fill('00');
   await page.locator('#confirm').click();
+  await page.locator('#coverage summary').click();
   await page.getByRole('button', { name: 'Pause batch' }).click();
   expect(state.events.find((event) => event.action === 'release')).not.toHaveProperty('preventRepeats');
+  await expect(page.getByRole('link', { name: 'Resolve cases' })).toBeHidden();
   await page.getByRole('button', { name: 'Resume batch' }).click();
   await expect(page.getByRole('link', { name: 'Resolve cases' })).toBeVisible();
   await page.locator('[name=outcome]').selectOption('sameTier');
@@ -866,7 +881,7 @@ test('source captions follow the displayed photo and clear on pause or return to
   await expect(caption).toBeVisible();
 });
 
-test('an admin can confirm the next release above the current progress and switch between open batches',async({page})=>{
+test('Review activity combines every release while pause and resume still target one batch',async({page})=>{
   const state=await visit(page,'admin');
   await expect(page.locator('#batchTitle')).toContainText('resolved');
   state.multiple = [{ id:'00',size:1626,status:'open' },{ id:'01',size:1614,status:'unreleased' },{ id:'02',size:1542,status:'unreleased' }];
@@ -890,11 +905,22 @@ test('an admin can confirm the next release above the current progress and switc
   await expect(page.locator('#adminMessage')).toContainText('Batch 01 released');
   expect(state.events.filter(e=>e.action==='release')).toMatchObject([{batch:'01',confirm:'01',alongside:'00'}]);
   await expect(page.locator('#batch')).toHaveValue('02');
+  await expect(page.locator('#currentBatch')).toHaveText('All released batches');
+  await expect(page.locator('#batchTitle')).toHaveText('700 of 3,240 resolved');
+  await expect(page.locator('#inventory')).toHaveText('2,540 left · 2 batches released · 4,782 total photos');
+  await expect(page.locator('#queues strong')).toHaveText(['700', '2,456', '81', '3', '0']);
+  await expect(page.locator('#resolvedProgress')).toHaveAttribute('max','3240');
+  await expect(page.locator('#releaseAlerts')).toBeHidden();
+  await expect(page.locator('#viewBatch')).toBeHidden();
+  await page.locator('#coverage summary').click();
   await expect(page.locator('#viewBatch')).toHaveValue('01');
   await page.locator('#viewBatch').selectOption('00');
-  await expect(page.locator('#currentBatch')).toContainText('Batch 00 · open');
+  await expect(page.locator('#viewBatch option:checked')).toHaveText('Batch 00 · open');
   await page.getByRole('button',{name:'Pause batch'}).click();
-  await expect(page.locator('#currentBatch')).toContainText('Batch 00 · paused');
+  await expect(page.locator('#viewBatch option:checked')).toHaveText('Batch 00 · paused');
+  await expect(page.locator('#batchTitle')).toHaveText('700 of 3,240 resolved');
+  expect(state.events.some(e => e.focus)).toBe(false);
+  expect(state.events.filter(e => e.action==='report').every(e=>!e.batch)).toBe(true);
   expect(state.multiple.map(b=>b.status)).toEqual(['paused','open','unreleased']);
   await checkLayout(page);
 });
@@ -911,5 +937,35 @@ test('a reviewer switches releases silently and undo is sent to the last voted p
   await expect.poll(()=>state.events.filter(e=>e.action==='undo').map(e=>e.batch)).toEqual(['00']);
   await expect.poll(()=>state.events.filter(e=>e.action==='image').map(e=>e.batch)).toEqual(['00','01','00']);
   expect(state.events.filter(e=>e.action==='next').every(e=>e.acrossBatches)).toBe(true);
+  await checkLayout(page);
+});
+
+test('project-wide status browsing crosses batch boundaries and scopes photo comments to their real batch', async ({page})=>{
+  const state = await visit(page, 'admin');
+  await expect(page.locator('#batchTitle')).toContainText('resolved');
+  state.multiple = [{ id:'00',size:1626,status:'paused' },{ id:'01',size:1614,status:'open' },{ id:'02',size:1542,status:'unreleased' }];
+  await page.locator('#refresh').click();
+  await expect(page.locator('#batchTitle')).toHaveText('700 of 3,240 resolved');
+  await page.locator('#queues button').filter({hasText:'Tier 2'}).click();
+  await expect(page.locator('#photoNumber')).toHaveText('Batch 00 · Photo 6');
+  await expect(page.locator('#photoBatch option:checked')).toHaveText('All released batches');
+  await expect(page.locator('#photoBatch option')).toHaveCount(3);
+  await page.locator('#nextPhoto').click();
+  await expect(page.locator('#photoNumber')).toHaveText('Batch 01 · Photo 6');
+  expect(state.events.filter(e => e.action==='browse').at(-1)).toMatchObject({
+    after:{batch:'00',slot:5}, allReleased:true, filter:'tier2'
+  });
+  await page.locator('#adminComment').fill('Second only');
+  await page.locator('#addAdminComment button').click();
+  await expect(page.locator('#photoComments')).toContainText('Second only');
+  expect(state.saved).toMatchObject({batch:'01',slot:5,sequence:1,filter:'tier2'});
+  await page.locator('#priorPhoto').click();
+  await expect(page.locator('#photoNumber')).toHaveText('Batch 00 · Photo 6');
+  await expect(page.locator('#photoComments')).not.toContainText('Second only');
+  await page.locator('#photoBatch').selectOption('01');
+  await expect(page.locator('#photoNumber')).toHaveText('Photo 6');
+  await expect(page.locator('#photoComments')).toContainText('Second only');
+  await expect(page.locator('#resolvedProgress')).toHaveAttribute('max','3240');
+  expect(state.events.some(e=>['vote','next','release','acknowledge'].includes(e.action))).toBe(false);
   await checkLayout(page);
 });

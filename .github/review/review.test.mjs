@@ -1689,7 +1689,15 @@ test('standings show the first 25 and at most two eligible people either side of
   assert.deepEqual(data.nearby.map(p=>p.rank),[40,41,42,43,44]);
   assert.deepEqual(data.nearby.map(p=>p.you),[false,false,true,false,false]);
   assert.doesNotMatch(JSON.stringify(data.nearby),/Hidden|member|Name36|pending|email/);
-  assert.equal((await read('b')).nearby,undefined);
+  const first=await read('b');
+  assert.equal(first.nearby,undefined);
+  assert.equal(first.comparison.offset,0);
+  assert.equal(first.comparison.score,999);
+  assert(first.comparison.you);
+  assert(!('rank' in first.comparison));
+  assert.deepEqual(first.leaders,data.leaders);
+  assert(!data.comparison);
+  assert(!(await f.admin('leaderboard')).leaderboard.comparison);
   assert.equal((await read('d')).nearby,undefined);
   await participant('a').update({score:745});
   const edge=await read();
@@ -1704,12 +1712,39 @@ test('standings show the first 25 and at most two eligible people either side of
   await participant('p53').update({score:480});
   assert.deepEqual((await read()).nearby.map(p=>p.rank),[52,54,55]);
   await participant('a').update({excluded:true});
-  assert.equal((await read()).nearby,undefined);
+  const last = await read();
+  assert.equal(last.comparison.offset,27);
+  assert.equal(last.comparison.score,1);
+  assert.deepEqual(last.nearby.map(p=>p.rank),[52,54]);
+  await participant('a').update({score:585});
+  const between = await read();
+  assert.deepEqual(between.nearby.map(p=>p.rank),[40,41,42,43]);
+  assert.equal(between.comparison.offset,27);
+  assert(!('rank' in between.comparison));
+  assert.equal(between.leaders.length,25);
+  assert.equal(between.nearby.some(row=>row.you),false);
+  assert.doesNotMatch(JSON.stringify(between.comparison),/member|uid|pending|email/);
+  await participant('a').update({score:745});
+  const edgePrivate=await read();
+  assert.equal(edgePrivate.comparison.offset,25);
+  assert.deepEqual(edgePrivate.nearby.map(p=>p.rank),[26,27]);
+  await participant('a').update({score:755});
+  const insidePrivate=await read();
+  assert.equal(insidePrivate.comparison.offset,24);
+  assert.deepEqual(insidePrivate.leaders,first.leaders);
+  assert.equal(insidePrivate.nearby,undefined);
+  await participant('a').update({score:480});
+  const tie=await read();
+  assert.deepEqual(tie.nearby.map(p=>p.rank),[52,52,54]);
+  assert.equal(tie.comparison.offset,27);
+  await participant('a').update({score:0});
+  assert.equal((await read()).comparison,undefined);
   await f.ref.parent.parent.update({privacy:'unlisted'});
   const guest=leaderboardPreview(db,{project:f.project,schedule:f.schedule});
   const visible=(await guest({project:f.project,task:'relevance'})).leaderboard;
   assert.equal(visible.leaders.length,25);
   assert.equal(visible.nearby,undefined);
+  assert.equal(visible.comparison,undefined);
   assert.doesNotMatch(JSON.stringify(visible),/firstName|lastName|Name1|pending|member|you/);
 });
 
@@ -1981,4 +2016,106 @@ test('stage breakdown follows the immediately preceding tier across parallel rel
   await f.vote('attending','no');
   assert.deepEqual(await results(3), { yes:0, no:0, unsure:0, excluded:0 });
   assert.deepEqual(await results(4), { yes:0, no:0, unsure:1, excluded:0 });
+});
+
+test('Review activity and photo pages cover all released batches while controls stay batch-specific', async () => {
+  const f = await fixture([0, 0], 20);
+  const scope = { allReleased: true };
+  const browse = { ...scope, filter: 'tier1' };
+  const overview = () => f.admin('dashboard', scope);
+  for (const [action, input] of [['dashboard', scope], ['browse', browse]]) {
+    await rejects(f.call('a', action, { ...input, admin: true }));
+  }
+  await rejects(f.admin('dashboard', { ...scope, focus:'00' }), 400);
+  await rejects(f.admin('browse', { ...browse, batch:'01' }), 400);
+  await rejects(f.admin('browse', { ...browse, filter:'bogus' }), 400);
+  assert.deepEqual((await overview()).released, { count: 0, size: 0 });
+  assert.deepEqual(await f.admin('browse', browse), { photos: [], more: false });
+  await f.release();
+  const inventory = f.store.inventory;
+  f.store.inventory = async () => { throw Error('interrupted'); };
+  const options = { batch:'01', confirm:'01', alongside:'00', ...scope };
+  await assert.rejects(f.admin('release', options), /interrupted/);
+  assert.equal((await overview()).staging, '01');
+  assert.equal((await overview()).released.size, 20);
+  assert.equal((await f.admin('browse', browse)).more, false);
+  await rejects(f.admin('browse', { ...browse, after: { batch:'01', slot:0 } }));
+  f.store.inventory = inventory;
+  const result = await f.admin('release', options);
+  assert.deepEqual(result.released, { count: 2, size: 21 });
+  assert.deepEqual(result.queues, [0, 21, 0, 0, 0]);
+  assert.equal(result.live.size, 21);
+  const paused = await f.admin('pause', { ...scope, batch:'00' });
+  assert.equal(paused.live.size, 1);
+  assert.deepEqual(paused.queues, result.queues);
+  assert.deepEqual(paused.batches.map(b => b.status), ['paused','open']);
+  const page = await f.admin('browse', browse);
+  assert.equal(page.photos.length, 20);
+  assert(page.more);
+  const next = await f.admin('browse', { ...browse, after: { batch:'00', slot:page.photos.at(-1).slot } });
+  assert.deepEqual(next.photos.map(p => [p.batch, p.slot]), [['01', 0]]);
+  assert(!next.more);
+  assert.doesNotMatch(JSON.stringify([page,next]), /generation|key|uid|votes|\.jpg/);
+  await rejects(f.admin('browse', { ...browse, after: { batch:'01', slot:1 } }),400);
+  await rejects(f.admin('browse', { ...browse, after: 12 }),400);
+  const other = { batch:'01', filter:'tier1', slot:0, sequence:0 };
+  await f.admin('adminComment', { ...other, comment:'Second batch', requestId:randomUUID() });
+  const comments = await f.admin('browse', { ...scope, filter:'comments' });
+  assert.equal(comments.photos.length, 1);
+  assert.equal(comments.photos[0].batch, '01');
+  assert.equal((await f.admin('comments',{ ...other, batch:'00' })).rows.length, 0);
+  assert.equal((await f.admin('comments',other)).rows[0].text, 'Second batch');
+  assert.equal((await f.ref.collection('votes').get()).size,0);
+  const resumed = await f.admin('resume', { ...scope, batch:'00' });
+  assert.equal(resumed.live.size, 21);
+  await db.collection('projectAdmins').doc(f.uid('admin')).delete();
+  await rejects(f.admin('browse', { ...browse, after: { batch:'00', slot:0 } }));
+  await rejects(overview());
+});
+
+test('private comparisons leave all prizes and tie ranks untouched for both member and admin views', async () => {
+  const f = await fixture();
+  const board = f.ref.collection('leaderboards').doc(f.schedule[0].id);
+  const participant = name => board.collection('participants').doc(f.uid(name));
+  await f.application('admin').set({ status:'accepted', decidedAt:new Date(), qualification:{type:'attending'} });
+  for (const [name, score] of [['admin',90],['a',100],['b',80],['c',80],['d',70]])
+    await participant(name).set({ score, excluded:name === 'admin' });
+  const admin = (await f.admin('leaderboard')).leaderboard;
+  assert.deepEqual(admin.leaders.map(p => p.rank),[1,2,2,4]);
+  assert.equal(admin.comparison.offset,1);
+  assert.equal(admin.comparison.member, f.uid('admin'));
+  assert.equal(admin.comparison.you, true);
+  assert(!('rank' in admin.comparison));
+  const viewer = (await f.call('admin','leaderboard',{admin:false})).leaderboard;
+  assert.equal(viewer.comparison.score, viewer.personal.score);
+  assert.equal(viewer.comparison.offset,1);
+  assert(!('member' in viewer.comparison));
+  const other = (await f.call('a','leaderboard')).leaderboard;
+  assert.equal(other.comparison, undefined);
+  assert.deepEqual(other.leaders.map(p => p.score), [100,80,80,70]);
+  assert.deepEqual(other.leaders.map(p => p.you), [true,false,false,false]);
+  await f.application('admin').update({revokedAt:new Date()});
+  assert.equal((await f.admin('leaderboard')).leaderboard.comparison,undefined);
+  await rejects(f.call('admin','leaderboard',{admin:false}));
+});
+
+test('sparse filters find photos beyond a page of complete batches without counting staging', async () => {
+  const f = await fixture();
+  const seed = db.batch();
+  for (let i = 0; i <= 17; i++) {
+    const id = i.toString(16).padStart(2,'0');
+    f.store.counts[id] = 1;
+    const batch = f.ref.collection('batches').doc(id);
+    seed.set(batch, i === 17 ? {status:'staging',size:1} : {status:'complete',size:1,openedAt:new Date()});
+    if (i >= 16) seed.set(batch.collection('items').doc('example'), {
+      slot:0, tier:0, state:{final:'no'}, hasComments:true, sequence:3,
+    });
+  }
+  await seed.commit();
+  const stats = await f.admin('dashboard', { allReleased:true });
+  assert.deepEqual(stats.queues, [17,0,0,0,0]);
+  assert.equal(stats.all.size,18);
+  const photos = await f.admin('browse', {allReleased:true,filter:'comments'});
+  assert.equal(photos.more,false);
+  assert.deepEqual(photos.photos.map(p=>p.batch),['10']);
 });

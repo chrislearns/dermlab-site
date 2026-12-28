@@ -1588,7 +1588,8 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   await expect(card.locator('.ranking-row[data-rank="1"] .member-avatar')).toHaveCSS('outline-style','solid');
   await expect(card.locator('.ranking-name span + .leader-crown')).toHaveCount(1);
   await expect(card.locator('.ranking-gift + .ranking-score')).toHaveCount(3);
-  await expect(card.locator('.ranking-self small')).toHaveText('You');
+  await expect(card.locator('.ranking-self .you-chip')).toBeVisible();
+  await expect(card.locator('.ranking-self .you-chip')).toHaveText('You');
   await expect(card.locator('.ranking-score').first()).toHaveText('325');
   await expect(card.locator('.member-avatar img')).toHaveCount(1);
   await expect(page.locator('.personal-counts strong').first()).toHaveText('456');
@@ -1986,7 +1987,7 @@ test('a viewer outside the first 25 sees the gap and only their local standings 
   if(isMobile){
     await expect(preview.locator('.ranking-row:visible')).toHaveCount(3);
     await expect(preview.locator('.ranking-gap')).toBeHidden();
-    await expect(preview.locator('.compact-own')).toBeVisible();
+    await expect(preview.locator('.compact-own .you-chip')).toBeVisible();
     await preview.getByRole('button',{name:'View top 25'}).tap();
   }
   const board=isMobile?page.getByRole('dialog',{name:'Top 25 reviewers'}):preview;
@@ -1995,6 +1996,7 @@ test('a viewer outside the first 25 sees the gap and only their local standings 
   await expect(board.locator('.ranking-gap ~ .ranking-row .rank-number')).toHaveText(['40','41','42','43','44']);
   await expect(board.locator('.ranking-self')).toHaveCount(1);
   await expect(board.locator('.ranking-self .rank-number')).toHaveText('42');
+  await expect(board.locator('.ranking-self .you-chip')).toBeVisible();
   await expect(board.locator('.ranking-self .pending-chip')).toHaveText(/\+70/);
   await expect(board.locator('.private-points:visible')).toHaveCount(0);
   await checkLayout(page);
@@ -2097,4 +2099,52 @@ test('admins can filter the complete member roster by onboarding, reviews or a c
   await expect(dialog).toBeHidden();
   await expect(dialog).toBeEmpty();
   expect((await readState(page)).writes).toHaveLength(0);
+});
+
+test('excluded viewers see their own unnumbered comparison without displacing the top three or top 25', async ({page,isMobile})=>{
+  const study = {...webStudy,id:'derm1m-review',name:'Derm1M Review'};
+  const path = 'projects/'+study.id+'/applications/sample';
+  await page.addInitScript(({profile,study,path})=>Object.assign(window.fakeFirebase,{
+    signedIn:true,initialSession:true,profile,projects:[study],records:{[path]:{status:'accepted',qualification:profile.qualification}},
+  }),{profile,study,path});
+  const row = rank => ({rank,firstName:'Sample'+rank,lastName:'A.',score:900-rank*10});
+  const leaderboard = {
+    leaders:Array.from({length:25},(_,i)=>row(i+1)),
+    comparison:{firstName:'Alex',lastName:'G.',score:885,offset:1,you:true},
+    personal:{score:885,pending:70,excluded:true}, endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box',
+  };
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    if(req.postDataJSON().action==='contributions')return route.fulfill({headers,json:{personal:{count:55},tutorialAvailable:true}});
+    return route.fulfill({headers,json:{leaderboard}});
+  });
+  await page.goto('/account/#project/derm1m-review');
+  const preview = page.locator('.contest>.contest-content');
+  const self = preview.locator('.ranking-self');
+  await expect(self.locator('.you-chip')).toBeVisible();
+  await expect(self.locator('.you-chip')).toHaveText('You');
+  await expect(preview.locator('.ranking-row:nth-child(2)')).toHaveClass(/ranking-comparison/);
+  await expect(self.locator('.rank-number,.ranking-gift,.ranking-cup,.leader-crown')).toHaveCount(0);
+  await expect(self).not.toHaveAttribute('data-rank',/.+/);
+  await expect(self.locator('.ranking-score')).toHaveText('885');
+  await expect(self.locator('.pending-chip')).toContainText('+70');
+  await expect(preview.locator('.ranking-row[data-rank]:visible')).toHaveCount(isMobile ? 3 : 25);
+  await expect(preview.locator('.ranking-row[data-rank="3"] .ranking-gift')).toBeVisible();
+  await expect(preview.locator('.ranking-row[data-rank="2"] .ranking-cup')).toBeVisible();
+  await expect(preview.locator('.you-chip:visible')).toHaveCount(1);
+  leaderboard.nearby = [40,41,42,43].map(row);
+  leaderboard.comparison.offset = 27;
+  leaderboard.personal.score = leaderboard.comparison.score = 485;
+  await page.reload();
+  if(isMobile){
+    await expect(preview.locator('.compact-own .you-chip')).toBeVisible();
+    await preview.getByRole('button',{name:'View top 25'}).tap();
+  }
+  const board = isMobile ? page.getByRole('dialog',{name:'Top 25 reviewers'}) : preview;
+  await expect(board.locator('.ranking-gap ~ .ranking-row .ranking-score')).toHaveText(['500','490','485','480','470']);
+  await expect(board.locator('.ranking-self .you-chip')).toBeVisible();
+  await expect(board.locator('.ranking-self .rank-number')).toHaveCount(0);
+  await checkLayout(page);
 });
