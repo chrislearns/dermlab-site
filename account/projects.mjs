@@ -76,6 +76,11 @@ export function projects(db, sdk) {
     },
     history: (id, uid, after) => page(collection(application(id, uid), 'history'), [], after),
     getApplication: (id, uid) => getDocFromServer(application(id, uid)),
+    watchApplication(id, uid, changed, failed) {
+      return sdk.onSnapshot(application(id, uid), { includeMetadataChanges: true }, snapshot => {
+        if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) changed(snapshot.data());
+      }, failed);
+    },
     applications: (id, status = 'pending', after) =>
       page(collection(project(id), 'applications'), [where('status', '==', status)], after),
     // Include the attempt shown to the reviewer. Rules forbid changing it on a decision.

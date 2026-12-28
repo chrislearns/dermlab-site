@@ -52,7 +52,10 @@ function row(p) {
     caption.append(synopsisCopy(p.synopsis, true));
   } else caption.textContent = plainCopy(p.description);
   item.append(top, el('strong', p.name), caption);
-  if (!p.unavailable && p.applicationMethod !== 'closed' && audience(p))
+  if (!p.unavailable && p.outcome === 'pending' && !p.reviewer) {
+    item.append(el('small', p.needsUpdate ? 'Open your application to check your role.' :
+      'Application received. No further action is needed.', 'receipt-summary'));
+  } else if (!p.unavailable && !p.outcome && p.applicationMethod !== 'closed' && audience(p))
     item.append(el('small', 'Eligible · ' + audience(p), 'eligible-list'));
   if (p.startDate && !p.unavailable) item.append(el('span', scheduleLabel(p), 'card-date'));
   return item;
@@ -79,7 +82,8 @@ async function activity(api, uid, current) {
   for (let i = 0; current() && i < entries.length; i += 10) {
     const batch = await Promise.all(entries.slice(i, i + 10).map(async entry => {
       const { id, projectApplications, projectInvitations, projectReviews } = entry;
-      const outcome = projectApplications && (await api.getApplication(id, uid)).data()?.status;
+      const application = projectApplications && (await api.getApplication(id, uid)).data();
+      const outcome = application?.status;
       let project;
       try {
         project = (await api.get(id)).data();
@@ -89,7 +93,8 @@ async function activity(api, uid, current) {
       if (project?.status !== 'active') {
         return outcome && { id, outcome, name: projectApplications.name, unavailable: true };
       }
-      return { ...project, id, outcome, invited: !!projectInvitations, reviewer: !!projectReviews };
+      return { ...project, id, outcome, invited: !!projectInvitations, reviewer: !!projectReviews,
+        needsUpdate: outcome === 'pending' && !completeQualification(application.qualification) };
     }));
     results.push(...batch.filter(Boolean));
   }
@@ -223,11 +228,35 @@ function browse(host, mine, signedIn, searchState, api, current) {
   paint();
 }
 
-function application(box, p, account, api, current) {
+function receipt(box, project, submittedAt, watch) {
+  box.classList.add('application-receipt');
+  const heading = el('h2', 'Application received!');
+  const check = el('span', '', 'receipt-check');
+  check.setAttribute('aria-hidden', 'true');
+  heading.prepend(check);
+  const stamp = el('time');
+  const status = el('div', '', 'receipt-status');
+  status.append(el('span', 'Pending review', 'chip accent'), stamp);
+  const description = el('p', 'You’ve applied to ' + project.name + '. Our team will review your application. No further action is needed.');
+  const home = link('View my projects', '/account/#home', 'primary');
+  box.replaceChildren(heading, description, status, home);
+  box.setAttribute('role', 'region');
+  box.setAttribute('aria-label', 'Application submitted');
+  function showTime(value) {
+    const date = value?.toDate?.();
+    if (!date || !Number.isFinite(date.getTime())) return;
+    stamp.dateTime = date.toISOString();
+    stamp.textContent = 'Submitted ' + date.toLocaleString('en-US', {dateStyle:'medium', timeStyle:'short'});
+  }
+  showTime(submittedAt);
+  watch(project.id, application => showTime(application.submittedAt));
+}
+
+function application(box, p, account, api, current, watch) {
   const { user, profile } = account;
   const form = el('form', '', 'application-box');
   form.append(el('h2', 'Your application'),
-    el('p', 'Project reviewers will receive your profile and any answers below.'),
+    el('p', 'Review your details, then select “Submit application” to send them to the project team.'),
     el('p', [profile.firstName + ' ' + profile.lastName, profile.institution, user.email, describe(profile.qualification)].join('\n')));
   const answers = p.questions.map((question, i) => {
     const label = el('label', question);
@@ -261,23 +290,27 @@ function application(box, p, account, api, current) {
     }
     error.textContent = '';
     submit.disabled = cancel.disabled = true;
+    submit.textContent = 'Submitting…';
     try {
       await api.apply(p.id, user, p.questions, values, profile);
       if (!current()) return;
       form.remove();
       box.hidden = false;
-      box.replaceChildren(el('h2', 'Pending review'), el('p', 'Application submitted. You can track it in My projects.'));
+      document.getElementById('message').textContent = '';
+      receipt(box, p, null, watch);
       box.tabIndex = -1;
       box.focus();
+      box.scrollIntoView({ block: 'nearest' });
     } catch {
       if (!current()) return;
       error.textContent = 'Could not submit. Your profile, the questions or eligibility may have changed. Refresh the page or try again.';
+      submit.textContent = 'Submit application';
       submit.disabled = cancel.disabled = false;
     }
   };
 }
 
-async function landing(api, id, account, host, current, title, signIn, openReview) {
+async function landing(api, id, account, host, current, title, signIn, openReview, watch) {
   const uid = account?.user.uid;
   const [snapshot, submission, invitation, review] = await Promise.all([
     api.get(id), uid && api.getApplication(id, uid), uid && api.invited(id, uid), uid && api.reviewing(id, uid),
@@ -292,17 +325,20 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
   const box = el('div', '', 'application-box');
   box.append(el('h2', outcomes[p.outcome] || (p.reviewer ? 'Reviewer' : intake(p))));
   const legacy = p.outcome === 'pending' && !completeQualification(submission.data().qualification);
-  if (!p.reviewer && p.outcome !== 'accepted' && p.applicationMethod !== 'closed') box.append(el('p', 'Eligible applicants · ' + audience(p)));
   if (p.reviewer) {
     box.append(button('Review applications', () => openReview(p)));
+  } else if (p.outcome === 'pending' && !legacy) {
+    receipt(box, p, submission.data().submittedAt, watch);
   } else if ((legacy && eligible({...p, outcome:null})) || eligible(p)) {
+    box.append(el('p', 'Eligible applicants · ' + audience(p)));
     if (legacy) box.append(el('p', 'Update your application with your current role before review.'));
     if (account && !eligibleType(p, account.profile.qualification)) {
       box.append(el('p', 'Your current user type is outside this project’s eligibility criteria.'));
     } else {
-    box.append(el('p', 'Applications are reviewed by the project team.'));
-    box.append(account ? button(legacy ? 'Update application' : p.outcome ? 'Apply again' : 'Apply to join', () => application(box, p, account, api, current))
-      : button('Sign in to apply', signIn));
+      if (!legacy && !p.outcome) box.append(el('p', account ? 'You haven’t applied yet. Review your details and submit your application to join.' :
+        'Sign in or create an account, then submit your application.'));
+      box.append(account ? button(legacy ? 'Update application' : p.outcome ? 'Apply again' : 'Apply to join',
+        () => application(box, p, account, api, current, watch)) : button('Sign in to apply', signIn));
     }
   } else if (p.outcome === 'rejected') box.append(el('p', 'Reapplication is currently unavailable.'));
   if (p.id === 'derm1m-review' && p.outcome === 'accepted') {
@@ -351,20 +387,21 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
         applications.className = 'text';
         actions.append(applications);
       }
-      box.replaceChildren(actions);
+      box.replaceChildren(el('h2', 'Application approved'), actions);
       taskSummary(account.user, box, current, false, tutorial);
     }
     const details = el('details', '', 'project-info');
     details.open = p.outcome === 'accepted';
     details.append(el('summary', 'Project details'), overview);
     host.replaceChildren(box, details);
-  } else host.replaceChildren(overview, box);
+  } else host.replaceChildren(box, overview);
 }
 
 // Account changes invalidate all outstanding reads and application callbacks.
 export function discovery(api, signIn, openReview) {
   const host = document.getElementById('home');
   let key, generation = 0, pageTitle, searchState = {};
+  let stopWatching;
   function title(name) {
     pageTitle = name;
     document.getElementById('title').textContent = name;
@@ -378,6 +415,19 @@ export function discovery(api, signIn, openReview) {
     }
     const token = ++generation;
     const current = () => token === generation;
+    stopWatching?.();
+    stopWatching = undefined;
+    // Only listen to a pending application on its own page. Reload permissions on a decision.
+    function watch(project, pending) {
+      stopWatching = api.watchApplication(project, account.user.uid, data => {
+        if (!current()) return;
+        if (data?.status === 'pending') pending(data);
+        else show(screen, id, account, true);
+      }, () => {
+        // Keep the acknowledged submission visible through a connection failure.
+        if (current()) host.querySelector('.application-receipt')?.append(el('p', 'Refresh to check for a decision.'));
+      });
+    }
     key = next;
     pageTitle = '';
     host.replaceChildren();
@@ -385,7 +435,7 @@ export function discovery(api, signIn, openReview) {
     if (host.hidden) { searchState = {}; return; }
     host.append(el('p', id ? 'Loading project…' : 'Loading projects…'));
     try {
-      if (id) return await landing(api, id, account, host, current, title, signIn, openReview);
+      if (id) return await landing(api, id, account, host, current, title, signIn, openReview, watch);
       const mine = account ? await activity(api, account.user.uid, current) : [];
       if (!current()) return;
       host.replaceChildren();

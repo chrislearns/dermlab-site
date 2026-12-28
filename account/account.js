@@ -1,10 +1,10 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=2';
-import { projects } from './projects.mjs?v=17';
+import { projects } from './projects.mjs?v=18';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=1';
-import { discovery } from './discovery.mjs?v=17';
+import { discovery } from './discovery.mjs?v=18';
 import { overview } from './overview.mjs?v=17';
 import { applicationReview } from './reviews.mjs?v=17';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
@@ -176,13 +176,16 @@ async function initialize() {
     get('receipt').hidden = !editing && !(enrolling && receipt);
     get('change').hidden = !editing;
     get('back').hidden = !editing;
-    save.textContent = editing ? 'Save changes' : updating ? 'Save profile' : previousReceipt ? 'Accept and continue' : 'Create account';
+    const fromProject = returnProject.startsWith('#project/');
+    save.textContent = editing ? 'Save changes' : updating ? 'Save profile' : previousReceipt ? 'Accept and continue' :
+      fromProject ? 'Create account and continue' : 'Create account';
     get('intro').textContent = screen === 'signin' && proposing ?
       'Sign in or create a profile with Google to send a short research idea to DermLab admins.' :
       screen === 'signin' ? (returnReview ? 'Sign in to continue to Derm1M Review.' : 'Sign in to DermLab to pick up where you left off.') :
       signup ? 'All backgrounds are welcome. Use Google to create your profile, then apply to projects that match your experience.' :
       enrolling && previousReceipt ? 'Version ' + agreementVersion + ' requires you to follow the rules for every dataset you access. Check your profile and accept the updated agreement to continue.' :
       enrolling && updating ? 'Complete the missing details and save your profile to continue.' :
+      enrolling && fromProject ? 'First, create your DermLab account. Then review and submit your project application.' :
       enrolling ? 'Confirm your details and role to continue.' : '';
     if (!editing && dialog.open) dialog.close();
     if (wasEditing && !editing && !saving) avatar.clearDraft();
@@ -369,6 +372,7 @@ async function initialize() {
     }
     const values = readProfile();
     const active = revision;
+    const joining = !receipt && !previousReceipt && !updating && returnProject.startsWith('#project/');
     message.textContent = '';
     saving = true;
     refreshForm();
@@ -404,7 +408,7 @@ async function initialize() {
       if (returnReview) return location.replace(reviewPath(returnReview));
       navigate(returnProject);
       returnProject = '';
-      message.textContent = 'Profile saved.';
+      message.textContent = joining ? 'Account created.' : 'Profile saved.';
     } catch {
       if (active !== revision) return;
       message.textContent = 'Could not save your profile. Try again.';
