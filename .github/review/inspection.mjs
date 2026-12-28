@@ -5,7 +5,8 @@ import {
   conflict,
   contributions,
   releaseProgress,
-  progressAlerts,
+  projectProgress,
+  eachBatch,
   guardInput,
   requireThat,
   timestamp,
@@ -47,45 +48,6 @@ export function lowerComments(item, tier) {
 const releasedBatches = (ctx, tx) => tx.get(ctx.ref.collection('batches')
   .where('status', 'in', ['open', 'paused', 'complete'])
   .select('size', 'status', 'initialStep'));
-
-async function eachBatch(docs, read) {
-  for (let i = 0; i < docs.length; i += 8) {
-    await Promise.all(docs.slice(i, i + 8).map(read));
-  }
-}
-
-// The two bars share one snapshot. Staged photos stay in the unreleased
-// portion of the inventory until the release transaction commits.
-async function projectProgress(ctx, tx, task) {
-  const releases = await releasedBatches(ctx, tx);
-  const sizes = Object.values(ctx.store.counts);
-  const all = { count: sizes.length, size: sizes.reduce((sum, size) => sum + size, 0) };
-  const released = { count: releases.size, size: 0 };
-  const queues = [0, 0, 0, 0, 0];
-  const live = { size: 0, reviewed: 0, throughFirst: 0 };
-  const unfinished = [];
-  for (const doc of releases.docs) {
-    const { size, status } = doc.data();
-    released.size += size;
-    if (status === 'complete') queues[0] += size;
-    else unfinished.push(doc);
-  }
-  await eachBatch(unfinished, async doc => {
-    const batch = doc.data();
-    const totals = await releaseProgress(tx, doc.ref, batch, true);
-    totals.queues.forEach((count, tier) => { queues[tier] += count; });
-    // Paused photos are still released but can't affect the live queue alert.
-    if (batch.status === 'paused') return;
-    live.size += batch.size;
-    live.reviewed += totals.reviewed;
-    live.throughFirst += totals.throughFirst;
-  });
-  live.alerts = released.size && !unfinished.length ? ['ready']
-    : progressAlerts(live.size, live.reviewed, live.throughFirst, 'open');
-  const canRelease = !task.staging && released.count < all.count;
-  conflict(released.size <= all.size);
-  return { released, all, queues, live, canRelease };
-}
 
 // Cache only aggregates for a completed batch at its exact Firestore version.
 // Undo atomically reopens the batch, so a correction invalidates this entry.
@@ -137,7 +99,8 @@ async function progress(ctx, { focus, allReleased, stage }) {
     const personal = await contributions(ctx, tx);
     if (allReleased === true) {
       requireThat(focus === undefined, 400, 'Select one progress view.');
-      return { personal, ...await projectProgress(ctx, tx, task) };
+      const { openAdmin, ...summary } = await projectProgress(tx, task, ctx.store.counts, (await releasedBatches(ctx, tx)).docs);
+      return { personal, ...summary };
     }
     if (!task.current) return { batch: null, personal };
     const ref = batchRef(ctx, focus ?? task.current);
@@ -170,39 +133,81 @@ async function bySlot(tx, items, size, slot) {
   return snap.docs[0];
 }
 
-async function access(ctx, tx, input) {
-  await authorize(ctx, tx, true);
-  const ref = batchRef(ctx, input.batch);
-  const batch = (await tx.get(ref)).data();
-  requireThat(batch?.openedAt && ['open', 'paused', 'complete'].includes(batch.status));
+function photoFilter(input) {
   requireThat(
     typeof input.filter === 'string' && Object.hasOwn(filters, input.filter),
     400,
     'Choose a photo status.',
   );
-  return { items: ref.collection('items'), size: batch.size, filter: filters[input.filter] };
+  return filters[input.filter];
+}
+
+async function access(ctx, tx, input) {
+  await authorize(ctx, tx, true);
+  const ref = batchRef(ctx, input.batch);
+  const batch = (await tx.get(ref)).data();
+  requireThat(batch?.openedAt && ['open', 'paused', 'complete'].includes(batch.status));
+  return { items: ref.collection('items'), size: batch.size, filter: photoFilter(input) };
+}
+
+const pageSize = 20;
+async function photoPage(tx, items, filter, cursor, limit) {
+  let query = filter ? items.where(filter[0], '==', filter[1]) : items;
+  query = query.orderBy(FieldPath.documentId());
+  if (cursor) query = query.startAfter(cursor);
+  const page = await tx.get(query.limit(limit).select('slot', 'tier', 'state', 'sequence', 'hasComments'));
+  return page.docs.map(doc => {
+    const { slot, tier, state, sequence, hasComments } = doc.data();
+    return { slot, tier, sequence, final: state.final || null, untouched: state.step === 'start', hasComments: !!hasComments };
+  });
+}
+
+// Batch IDs and item document IDs form a stable order. Keep the item key
+// private by resolving the last public (batch, slot) pair on the server.
+async function browseReleased(ctx, tx, input) {
+  await authorize(ctx, tx, true);
+  requireThat(input.batch === undefined, 400, 'Select one photo view.');
+  const filter = photoFilter(input);
+  const photos = [];
+  const add = async (ref, cursor) => {
+    const rows = await photoPage(tx, ref.collection('items'), filter, cursor, pageSize + 1 - photos.length);
+    for (const row of rows) photos.push({ ...row, batch: ref.id });
+  };
+  const unfinished = ['untouched', 'tier1', 'tier2', 'tier3', 'admin'].includes(input.filter);
+  const statuses = unfinished ? ['open', 'paused'] : ['open', 'paused', 'complete'];
+  let batches = ctx.ref.collection('batches').where('status', 'in', statuses)
+    .orderBy(FieldPath.documentId()).select('openedAt').limit(8);
+  if (input.after != null) {
+    const ref = batchRef(ctx, input.after.batch);
+    const batch = (await tx.get(ref)).data();
+    requireThat(batch?.openedAt && ['open', 'paused', 'complete'].includes(batch.status));
+    await add(ref, await bySlot(tx, ref.collection('items'), batch.size, input.after.slot));
+    batches = batches.startAfter(ref.id);
+  }
+  while (photos.length <= pageSize) {
+    const page = await tx.get(batches);
+    for (const doc of page.docs) {
+      if (!doc.get('openedAt')) continue;
+      await add(batchRef(ctx, doc.id));
+      if (photos.length > pageSize) break;
+    }
+    if (page.size < 8) break;
+    batches = batches.startAfter(page.docs.at(-1).id);
+  }
+  return photos;
 }
 
 async function browse(ctx, input) {
-  return ctx.db.runTransaction(async (tx) => {
-    const { items, size, filter } = await access(ctx, tx, input);
-    let query = filter ? items.where(filter[0], '==', filter[1]) : items;
-    query = query.orderBy(FieldPath.documentId());
-    if (input.after != null) query = query.startAfter(await bySlot(tx, items, size, input.after));
-    const page = await tx.get(query.limit(21).select('slot', 'tier', 'state', 'sequence', 'hasComments'));
-    const photos = page.docs.slice(0, 20).map((doc) => {
-      const { slot, tier, state, sequence, hasComments } = doc.data();
-      return {
-        slot,
-        tier,
-        sequence,
-        final: state.final || null,
-        untouched: state.step === 'start',
-        hasComments: !!hasComments,
-      };
-    });
-    return { photos, more: page.size > 20 };
-  });
+  return ctx.db.runTransaction(async tx => {
+    let photos;
+    if (input.allReleased === true) photos = await browseReleased(ctx, tx, input);
+    else {
+      const { items, size, filter } = await access(ctx, tx, input);
+      const cursor = input.after == null ? null : await bySlot(tx, items, size, input.after);
+      photos = await photoPage(tx, items, filter, cursor, pageSize + 1);
+    }
+    return { photos: photos.slice(0, pageSize), more: photos.length > pageSize };
+  }, { readOnly: true });
 }
 
 // A position is scoped to a released batch. Never send storage names, object

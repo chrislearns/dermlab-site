@@ -55,9 +55,11 @@ The browser bundle in account/libphonenumber.mjs uses libphonenumber-js 1.13.19 
 
 ## Review leaderboards
 
-An approved reviewer sees the active contest on the project page. Desktop shows up to ten people. On a phone, tap the first three to see the rest. The heading gives the inclusive end date. The first Derm1M contest runs from December 1, 2026 through January 31, 2027 in Eastern time. Members see first names, last initials, thumbnails or initials, scores and shared ranks. They cannot use the board to open other members' profiles.
+An approved reviewer sees the active contest on the project page. Desktop shows the first 25 eligible reviewers. On a phone, tap the top three to expand the standings. A **You** chip identifies your own row. If you fall below the first 25, the expanded list includes up to two neighbors on each side of you. The heading gives the inclusive end date. The first Derm1M contest runs from December 1, 2026 through January 31, 2027 in Eastern time. Members see first names, last initials, thumbnails or initials, scores and shared ranks. They cannot use the board to open other members' profiles.
 
 In the admin project view, choose **Leaderboard settings** to edit the prize and select trophy ranks. A trophy is a visual award. Open a ranked profile or use **View members** to exclude a member from both the leaderboard and prize, or to restore eligibility. Both operations preserve project access and review counts. Admin changes use revision checks and record the actor, time and change in that period's private history. Admins can access previous periods when the member view moves on.
+
+An excluded reviewer with validated points sees a private row where their score fits. It has no rank, crown, trophy or gift. Other viewers never receive that comparison. The row does not take a place in the top 25 or change the ranks of eligible reviewers, including ties.
 
 ### Scoring and scheduling
 
@@ -85,7 +87,9 @@ Country is required independently of the phone prefix. A US location also requir
 
 A red badge leads admins from the project switch through the application queue. The count excludes an application the admin cannot decide themselves. It refreshes on return, after decisions and every 45 seconds while the page is visible. Queries are limited to 50 entries and show the count as a lower bound at that threshold.
 
-Admin-only release alerts appear at 90% of distinct photos with an active review, and separately at 90% resolved or beyond Tier 1. The indicators follow live state, so an undo or new release can clear them. Admins in member mode see a notification dot on the Admin switch. The admin project page and review dashboard show the details. A completed set is ready for the next manual release. The existing confirmation and single-active-batch controls stay in force.
+Admin-only release alerts appear at 90% of distinct photos with an active review, and separately at 90% resolved or beyond Tier 1. The indicators follow live state, so an undo or new release can clear them. Admins in member mode see a notification dot on the Admin switch. The admin project page and review dashboard show the details. A completed set is ready for the next manual release. Confirm each release by its ID.
+
+**Review activity** combines open, paused and completed batches. The summary and photo browser cover all released photos, while the full inventory count includes the unreleased remainder. The status buttons open the combined photo browser. Photos, notes and histories keep their own batch and slot. Only open batches drive live release alerts and the Resolve cases link. Use **Manage released batches** to pause or resume one batch without changing the summary.
 
 ## Applicant status
 

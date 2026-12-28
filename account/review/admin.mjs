@@ -1,6 +1,6 @@
 import { releaseAlerts } from '../release-alerts.mjs?v=2';
 import { showContributions } from '../contributions.mjs?v=1';
-import { inspector } from './inspector.mjs?v=1';
+import { inspector } from './inspector.mjs?v=2';
 
 const get = (id) => document.getElementById(id);
 const node = (tag, text, style) => {
@@ -95,69 +95,90 @@ export function management(call, memberLink) {
     get('releaseHint').hidden = !reason;
     release.textContent = selection?.status === 'staging' ? 'Continue release' : 'Release batch';
   }
-  function display(snapshot) {
+  const resolveUrl = new URL(location.href);
+  resolveUrl.hash = '';
+  resolveUrl.searchParams.set('mode', 'adjudicate');
+  get('resolveCases').href = resolveUrl.href;
+  get('browseAll').onclick = () => gallery.open();
+
+  async function activity(action = 'dashboard', fields = {}) {
+    const snapshot = await call(action, { ...fields, allReleased: true });
+    // The static site can arrive before the service. Never relabel the old
+    // single-batch totals as project-wide during a rolling deployment.
+    if (!snapshot.released) Object.assign(snapshot, await call('progress', { allReleased: true }));
+    if (!snapshot.released || !snapshot.all || !snapshot.queues) throw Error('Updating review activity. Please refresh.');
+    return snapshot;
+  }
+
+  function showProgress(snapshot) {
+    const { released, all, queues, live, canRelease } = snapshot;
     showContributions(get('adminContributions'), snapshot.personal);
+    const countLabel = count(released.count) + (released.count === 1 ? ' batch released' : ' batches released');
+    get('batchTitle').textContent = released.size
+      ? count(queues[0]) + ' of ' + count(released.size) + ' resolved'
+      : 'No batch released';
+    get('inventory').textContent = [
+      released.size ? count(released.size - queues[0]) + ' left' : '',
+      countLabel,
+      count(all.size) + ' total photos',
+    ].filter(Boolean).join(' · ');
+    const progress = get('resolvedProgress');
+    progress.hidden = !released.size;
+    progress.max = released.size || 1;
+    progress.value = queues[0];
+    get('browseAll').hidden = !released.size || !snapshot.browseEnabled;
+    get('resolveCases').hidden = !(snapshot.openAdmin ?? (live?.size && queues[4]));
+    const host = get('queues');
+    if (!released.size) host.replaceChildren();
+    else {
+      if (!host.childElementCount) {
+        ['resolved', 'tier1', 'tier2', 'tier3', 'admin'].forEach((status, i) => {
+          const control = button('', () => gallery.open(status), 'queue-status');
+          control.append(node('strong'), roles[i]);
+          host.append(control);
+        });
+      }
+      queues.forEach((number, i) => {
+        const control = host.children[i];
+        control.firstChild.textContent = count(number);
+        control.disabled = !snapshot.browseEnabled;
+      });
+    }
+    releaseAlerts(get('releaseAlerts'), snapshot.staging ? null : live, canRelease);
+  }
+
+  // Selecting a batch here only chooses the target for Pause / Resume.
+  // It never changes the activity counters, gallery, or contribution list.
+  function batchControls() {
+    const batch = data.batches.find(b => b.id === viewed.value);
+    const toggle = get('toggleBatch');
+    toggle.hidden = !batch || batch.status === 'complete' || !!data.staging;
+    toggle.disabled = changedTiers();
+    get('activeTiers').textContent = batch ? describeTiers(batch.extraTiers) : '';
+    if (toggle.hidden) return;
+    const pause = batch.status === 'open';
+    toggle.textContent = pause ? 'Pause batch' : 'Resume batch';
+    toggle.onclick = () => run(async () => {
+      display(await activity(pause ? 'pause' : 'resume', { batch: batch.id }), batch.id);
+    });
+  }
+
+  function display(snapshot, selectedId = viewed.value) {
     data = { extraTiers: [], ...snapshot };
     get('admin').hidden = false;
     get('status').textContent = 'Derm1M Review · v' + data.activeVersion;
-    const active = data.batches.find((b) => b.id === (data.viewed || data.current));
-    const released = data.batches.filter(b => ['open','paused','complete'].includes(b.status));
+    showProgress(data);
+    const released = data.batches.filter(b => ['open', 'paused', 'complete'].includes(b.status));
     viewed.replaceChildren(...released.map(b => new Option('Batch ' + b.id.toUpperCase() + ' · ' + b.status, b.id)));
-    get('viewBatchLabel').hidden = released.length < 2;
-    if (active) viewed.value = active.id;
-    const staging = data.batches.find((b) => b.id === data.staging);
-    releaseAlerts(get('releaseAlerts'),active && !staging && {...data.releaseStatus,size:active.size},
-      data.batches.some(b=>b.status==='unreleased'));
-    const completed = data.batches.filter((b) => b.status === 'complete').length;
-    const total = data.batches.reduce((sum, b) => sum + b.size, 0);
-    get('currentBatch').textContent = staging
-      ? 'Preparing batch ' + staging.id
-      : active
-        ? 'Batch ' + active.id.toUpperCase() + ' · ' + active.status
-        : 'Photo batches';
-    get('batchTitle').textContent = staging
-      ? count(staging.staged) + ' of ' + count(staging.size) + ' staged'
-      : active
-        ? count(data.queues[0]) + ' of ' + count(active.size) + ' resolved'
-        : 'No batch released';
-    get('inventory').textContent =
-      count(total) + ' photos · ' + completed + ' of ' + data.batches.length + ' batches complete';
-    const queues = get('queues');
-    const actions = get('batchActions');
-    queues.replaceChildren();
-    actions.replaceChildren();
-    const progress = get('resolvedProgress');
-    progress.hidden = !active || !!staging;
-    if (active && !staging) {
-      progress.max = active.size;
-      progress.value = data.queues[0];
-      if (data.browseEnabled) actions.append(button('Browse photos', () => gallery.open(), 'action'));
-      data.queues.forEach((number, i) => {
-        const status = ['resolved', 'tier1', 'tier2', 'tier3', 'admin'][i];
-        const value = data.browseEnabled
-          ? button('', () => gallery.open(status), 'queue-status')
-          : node('div');
-        value.append(node('strong', count(number)), roles[i]);
-        queues.append(value);
-      });
-      if (active.status !== 'complete') {
-        const pause = active.status === 'open';
-        actions.append(
-          button(pause ? 'Pause batch' : 'Resume batch', () =>
-            run(async () => {
-              display(await call(pause ? 'pause' : 'resume', { batch: active.id }));
-            }),
-          ),
-        );
-        if (pause && data.queues[4]) {
-          const link = node('a', 'Resolve cases');
-          const url = new URL(location.href);
-          url.searchParams.set('mode', 'adjudicate');
-          link.href = url.href;
-          actions.append(link);
-        }
-      }
+    get('coverage').hidden = !released.length;
+    if (released.length) {
+      viewed.value = released.some(b => b.id === selectedId) ? selectedId : data.current || released.at(-1).id;
     }
+    const staging = data.batches.find(b => b.id === data.staging);
+    get('stagingStatus').hidden = !staging;
+    get('stagingStatus').textContent = staging
+      ? 'Preparing batch ' + staging.id.toUpperCase() + ' · ' + count(staging.staged) + ' of ' + count(staging.size) + ' staged'
+      : '';
     const selected = list.value;
     const previous = get('filterBatch').value;
     list.replaceChildren();
@@ -165,13 +186,12 @@ export function management(call, memberLink) {
     for (const b of data.batches) {
       if (data.staging ? b.id === data.staging : b.status === 'unreleased')
         list.add(new Option(b.id.toUpperCase() + ' · ' + count(b.size) + ' photos', b.id));
-      get('filterBatch').add(new Option(b.id.toUpperCase(), b.id));
+      if (['open', 'paused', 'complete'].includes(b.status))
+        get('filterBatch').add(new Option(b.id.toUpperCase(), b.id));
     }
     if (Array.from(list.options).some(o => o.value === selected)) list.value = selected;
     list.disabled = list.options.length < 2;
     get('filterBatch').value = previous;
-    get('coverage').hidden = get('activeTiers').hidden = !active && !staging;
-    get('activeTiers').textContent = describeTiers((staging || active)?.extraTiers);
     for (const choice of choices) {
       choice.checked = data.extraTiers.includes(choice.value);
       choice.disabled = !!data.staging;
@@ -179,8 +199,8 @@ export function management(call, memberLink) {
     saveTiers.disabled = true;
     get('tierStatus').textContent = data.staging ? 'Tier settings are locked during staging.' : '';
     selectBatch();
-    viewed.disabled = !!data.staging;
-    gallery.configure({ ...data, current: active?.id });
+    batchControls();
+    gallery.configure(data);
   }
   get('copyReview').onclick = async () => {
     const fallback = get('linkFallback');
@@ -200,20 +220,16 @@ export function management(call, memberLink) {
     choice.onchange = () => {
       const dirty = changedTiers();
       saveTiers.disabled = !dirty;
-      viewed.disabled = dirty || !!data.staging;
+      get('toggleBatch').disabled = dirty;
       get('tierStatus').textContent = dirty ? 'Save your changes before releasing a batch.' : '';
       selectBatch();
     };
   saveTiers.onclick = () =>
     run(async () => {
-      display(await call('configure', { extraTiers: selectedTiers(), previousTiers: data.extraTiers }));
+      display(await activity('configure', { extraTiers: selectedTiers(), previousTiers: data.extraTiers }));
       get('tierStatus').textContent = 'Saved for future batches.';
     });
-  viewed.onchange = () => run(async () => {
-    const focus = viewed.value;
-    viewed.value = data.viewed || data.current;
-    display(await call('dashboard', { focus }));
-  });
+  viewed.onchange = batchControls;
   list.onchange = selectBatch;
   release.onclick = () => {
     if (release.disabled) return;
@@ -240,12 +256,13 @@ export function management(call, memberLink) {
     run(async () => {
       message.textContent = 'Checking the inventory and preparing assignments…';
       display(
-        await call('release', {
+        await activity('release', {
           batch: selection.id,
           confirm: typed,
           ...(data.current && data.parallelReleases ? { alongside: data.current } : {}),
           extraTiers: data.extraTiers,
         }),
+        typed,
       );
       message.textContent = 'Batch ' + typed.toUpperCase() + ' released.';
     });
@@ -373,29 +390,33 @@ export function management(call, memberLink) {
   get('more').onclick = () => run(() => report(true));
   get('refresh').onclick = () =>
     run(async () => {
-      display(await call('dashboard'));
+      display(await activity());
       await report();
     });
   get('admin').hidden = false;
   get('refresh').click();
-  let pending=false,closed=false;
-  async function checkRelease(){
-    if (closed || pending || document.hidden || !data?.current || data.staging) return;
-    pending=true;
-    const prior=data;
-    try{
-      const focus = data.viewed && data.viewed !== data.current ? data.viewed : undefined;
-      const progress=await call('progress', { focus });
-      if (closed || prior!==data) return;
-      if (progress.batch!==(focus || data.current) || progress.status!==data.batches.find(b=>b.id===progress.batch)?.status){
-        if (!confirm.open && !changedTiers()) get('refresh').click();
-        return;
-      }
-      releaseAlerts(get('releaseAlerts'),progress,data.batches.some(b=>b.status==='unreleased'));
-    }catch{if(!closed && prior===data)releaseAlerts(get('releaseAlerts'),null)}
-    finally{pending=false}
+  let pending = false, closed = false;
+  async function checkRelease() {
+    if (closed || busy || pending || document.hidden || !data) return;
+    pending = true;
+    const prior = data;
+    try {
+      const latest = await activity();
+      if (closed || busy || prior !== data) return;
+      if (confirm.open || changedTiers() || !get('photoBrowser').hidden) showProgress(latest);
+      else display(latest);
+    } catch {
+      if (!closed && prior === data) releaseAlerts(get('releaseAlerts'), null);
+    } finally {
+      pending = false;
+    }
   }
-  const timer=setInterval(checkRelease,60000);
-  document.addEventListener('visibilitychange',checkRelease);
-  return ()=>{closed=true;clearInterval(timer);document.removeEventListener('visibilitychange',checkRelease);gallery.dispose()};
+  const timer = setInterval(checkRelease, 60000);
+  document.addEventListener('visibilitychange', checkRelease);
+  return () => {
+    closed = true;
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', checkRelease);
+    gallery.dispose();
+  };
 }

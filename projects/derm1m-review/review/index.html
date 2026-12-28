@@ -26,11 +26,11 @@
   <meta name="twitter:image" content="https://dermlab.ai/assets/derm1m-review-v1.jpg">
   <meta name="twitter:image:alt" content="Derm1M Review at DermLab">
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="/account/review/style.css?v=11">
+<link rel="stylesheet" href="/account/review/style.css?v=12">
 <link rel="stylesheet" href="/account/contributions.css?v=1">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="/account/review/main.mjs?v=18"></script>
+<script type="module" src="/account/review/main.mjs?v=19"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -141,21 +141,31 @@
   <div class="options" id="releasePanel">
     <label>Next batch<select id="batch"></select></label>
     <button id="release" type="button" class="action" aria-describedby="releaseHint" disabled>Release batch</button>
+    <p id="stagingStatus" hidden></p>
     <p id="releaseHint" aria-live="polite" hidden></p>
   </div>
   <section class="personal-counts" id="adminContributions" hidden></section>
   <section class="summary">
-    <label id="viewBatchLabel" hidden>View released batch<select id="viewBatch"></select></label>
-    <div>
-      <div class="counter" id="currentBatch"></div>
+    <div class="activity-heading">
+      <div class="counter" id="currentBatch">All released batches</div>
       <h2 id="batchTitle"></h2>
       <p id="inventory"></p>
     </div>
-    <div id="releaseAlerts" class="release-alerts" role="status" hidden></div>
-    <div class="row" id="batchActions"></div>
-    <progress id="resolvedProgress" aria-label="Batch completion" hidden></progress>
+    <div class="row" id="batchActions">
+      <button class="action" id="browseAll" type="button" hidden>Browse photos</button>
+      <a id="resolveCases" hidden>Resolve cases</a>
+    </div>
+    <progress id="resolvedProgress" aria-label="Completion across all released batches" hidden></progress>
     <div id="queues"></div>
-    <details id="coverage" hidden><summary>Active review tiers</summary><p id="activeTiers" hidden></p></details>
+    <div id="releaseAlerts" class="release-alerts" role="status" hidden></div>
+    <details id="coverage" hidden>
+      <summary>Manage released batches</summary>
+      <div class="batch-controls">
+        <label>Manage batch<select id="viewBatch"></select></label>
+        <button class="pill" id="toggleBatch" type="button" hidden></button>
+      </div>
+      <p id="activeTiers"></p>
+    </details>
   </section>
   <section id="photoBrowser" hidden aria-label="Browse photos">
     <div class="browse-tools">
