@@ -13,6 +13,7 @@ const actions = new Set([
   'info',
   'contributions',
   'tutorial',
+  'tutorialProgress',
   'acknowledge',
   'next',
   'image',
@@ -136,8 +137,10 @@ export function server(verify, perform) {
       const result = await perform(user, input);
       if (input.action === 'tutorial') {
         res.setHeader('Content-Type', 'video/mp4');
-        res.setHeader('Content-Length', result.length);
-        res.end(result);
+        res.setHeader('Access-Control-Expose-Headers', 'X-Tutorial-Playback');
+        res.setHeader('X-Tutorial-Playback', JSON.stringify(result.playback));
+        res.setHeader('Content-Length', result.bytes.length);
+        res.end(result.bytes);
       } else if (['image', 'browseImage', 'preview'].includes(input.action)) {
         res.setHeader('Content-Type', input.action === 'preview' ? 'application/octet-stream' : 'image/webp');
         res.end(result);

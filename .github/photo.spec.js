@@ -13,6 +13,8 @@ async function visit(page, mode = '', status = 'open', hash = '') {
     votes: [],
     events: [],
     acknowledged: mode === 'tutorial',
+    watched: mode === 'tutorial',
+    saved: 0,
     admin: mode === 'admin',
     extraTiers: [],
   };
@@ -56,16 +58,45 @@ async function visit(page, mode = '', status = 'open', hash = '') {
       case 'tutorial':
         expect(input.admin).toBe(false);
         return route.fulfill({
-          headers,
+          headers: {
+            ...headers,
+            'Access-Control-Expose-Headers': 'X-Tutorial-Playback',
+            'X-Tutorial-Playback': JSON.stringify(
+              state.watched
+                ? { complete: true }
+                : {
+                    token: 'fixture',
+                    durationMs: 3000,
+                    intervalMs: 700,
+                    watchedMs: state.saved,
+                    maxRate: 2,
+                  },
+            ),
+          },
           contentType: 'video/mp4',
-          body: Buffer.from('invalid video'),
+          // Three seconds of a solid color, no clinical images.
+          body:
+            hash === '#watch'
+              ? readFileSync(path.join(__dirname, 'tutorial-test.mp4'))
+              : Buffer.from('invalid video'),
         });
+      case 'tutorialProgress':
+        expect(input.token).toBe('fixture');
+        expect(input.watchedMs).toBeGreaterThan(state.saved);
+        state.saved = input.watchedMs;
+        if (input.ended) {
+          expect(input.watchedMs).toBe(3000);
+          await state.holdCompletion;
+          state.watched = true;
+        }
+        return json({ complete: state.watched, watchedMs: state.saved });
       case 'info':
         return json({
           ...task,
           ...defaults,
           question: screeningQuestion,
-          tutorialAvailable: mode === 'tutorial' || hash === '#intro',
+          tutorialAvailable: mode === 'tutorial' || hash === '#intro' || hash === '#watch',
+          requirements: { ready: state.watched || (hash !== '#intro' && hash !== '#watch') },
           commentsEnabled: true,
           bufferSize: state.preview ? 5 : undefined,
           acknowledged: state.acknowledged,
@@ -242,14 +273,51 @@ test('a returning member can watch the task tutorial without leasing a photo or 
   expect(state.votes).toHaveLength(0);
 });
 
-test('first-time tutorial stays optional and submission still requires starting the task', async ({
+test('unavailable required video keeps the queue closed even if the start control is edited', async ({
   page,
 }) => {
   const state = await visit(page, '', 'open', '#intro');
   await expect(page.locator('dialog[open] #tutorialPanel')).toBeVisible();
   await expect.poll(() => state.events.filter((x) => x.action === 'tutorial').length).toBe(1);
-  expect(state.events.some((x) => x.action === 'next')).toBe(false);
-  await page.locator('#begin').click();
+  await expect(page.locator('#retryTutorial')).toBeVisible();
+  await expect(page.locator('#begin')).toBeDisabled();
+  await page.locator('#begin').evaluate((button) => {
+    button.disabled = false;
+    button.click();
+  });
+  await expect(page.locator('#begin')).toBeDisabled();
+  expect(state.events.map((e) => e.action)).toEqual(['info', 'tutorial']);
+  await checkLayout(page);
+});
+
+test('review requires continuous playback, server confirmation and an explicit start', async ({ page }) => {
+  const state = await visit(page, '', 'open', '#watch');
+  const video = page.locator('#tutorialVideo');
+  const start = page.locator('#begin');
+  let confirm;
+  state.holdCompletion = new Promise((resolve) => {
+    confirm = resolve;
+  });
+  await expect(start).toBeDisabled();
+  await expect(video).toBeVisible();
+  await page.waitForFunction(() => document.querySelector('video').readyState >= 2, {}, { timeout: 4400 });
+  await video.evaluate((v) => {
+    v.currentTime = v.duration;
+  });
+  await expect.poll(() => video.evaluate((v) => v.currentTime)).toBeLessThan(0.1);
+  expect(state.saved).toBe(0);
+  await video.evaluate(async (v) => {
+    v.muted = true;
+    await v.play();
+  });
+  await expect.poll(() => state.saved).toBeGreaterThan(0);
+  await expect(page.locator('#watchStatus')).toHaveText('Saving completion…', { timeout: 8500 });
+  await expect(start).toBeDisabled();
+  confirm();
+  await expect(start).toBeEnabled();
+  await expect(page.locator('#watchStatus')).toHaveText('Tutorial complete');
+  expect(state.events.some((e) => ['next', 'image', 'acknowledge'].includes(e.action))).toBe(false);
+  await start.click();
   await expect(page.locator('#yes')).toBeEnabled();
   expect(state.events.filter((x) => x.action === 'acknowledge')).toHaveLength(1);
   expect(state.votes).toHaveLength(0);

@@ -8,7 +8,7 @@
 <link rel="preload" href="assets/sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/display.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/0.webp" as="image">
-<link rel="stylesheet" href="style.css?v=5"><script src="lab.js?v=5" defer></script>
+<link rel="stylesheet" href="style.css?v=6"><script src="lab.js?v=5" defer></script>
 </head>
 <body>
 <svg aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -37,7 +37,7 @@
     <p>Clinicians, students, researchers and engineers work side by side to improve skin image datasets and test AI models.</p>
     <div class="actions">
       <a class="primary" href="#projects">Explore projects <svg class="down" aria-hidden="true"><use href="#arrow"/></svg></a>
-      <button class="propose" data-panel="collaborate">Propose a collaboration <svg aria-hidden="true"><use href="#out"/></svg></button>
+      <a class="propose" href="/account/#propose">Propose a collaboration <svg aria-hidden="true"><use href="#out"/></svg></a>
     </div>
   </div>
 </section>
@@ -99,7 +99,7 @@
 </main>
 <footer>
   <a class="wordmark" href="#home"><img src="assets/mark.svg" alt="">DermLab</a>
-  <button data-panel="collaborate">Propose a collaboration ↗</button>
+  <a href="/account/#propose">Propose a collaboration ↗</a>
   <a href="#home">Back to top ↑</a>
 </footer>
 
@@ -131,14 +131,6 @@
   <h3>Sharing the evidence</h3>
   <p>We’re working on studies and manuscripts. We want other teams to understand how we selected the data, what we measured and where the findings may fall short.</p>
   <a class="primary" href="/account/">View member projects <svg aria-hidden="true"><use href="#out"/></svg></a>
-</template>
-<template id="collaborate">
-  <div class="micro">Work with us</div>
-  <h2>Propose a <em>collaboration</em></h2>
-  <p>Have a research question, an evaluation idea or a dataset you’re authorized to work with? Tell us what you’d like to investigate and how we could work together.</p>
-  <h3>Send a short introduction</h3>
-  <p>Use the contact form on DRM’s website and mention DermLab. Describe the idea in general terms. Please leave out patient information, images and private data.</p>
-  <a class="primary" href="https://www.drm.skin/" target="_blank" rel="noopener noreferrer">Contact DRM <svg aria-hidden="true"><use href="#out"/></svg></a>
 </template>
 <dialog id="drawer" aria-labelledby="detailTitle">
   <div class="sheet">

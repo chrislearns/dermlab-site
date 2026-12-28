@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import { advance, replay, task, hash, prefix, sampleDraw } from './policy.mjs';
 import { preview, inventory, counts } from './images.mjs';
+import { movieDuration } from './requirements.mjs';
 import { authentication, server } from './server.mjs';
 
 const sample = (a = 0, b = 0) => ({ seed: 'fixture', samplePercent: [a, b] });
@@ -126,7 +127,11 @@ test('HTTP checks origin, Firebase verification, revocation, request size and no
           : { users: [{ localId: 'test', email: claims.email, emailVerified: true, validSince }] },
       ),
   );
-  const app = server(auth, async () => Buffer.from('fixture'));
+  const app = server(auth, async (_user, input) =>
+    input.action === 'tutorial'
+      ? { bytes: Buffer.from('fixture'), playback: { token: 'scoped' } }
+      : Buffer.from('fixture'),
+  );
   await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
   t.after(() => app.close());
   const url = 'http://127.0.0.1:' + app.address().port + '/review';
@@ -154,8 +159,34 @@ test('HTTP checks origin, Firebase verification, revocation, request size and no
   const video = await send({}, body);
   assert.equal(video.headers.get('content-type'), 'video/mp4');
   assert.equal(video.headers.get('cache-control'), 'private, no-store');
+  assert.equal(video.headers.get('access-control-expose-headers'), 'X-Tutorial-Playback');
+  assert.equal(JSON.parse(video.headers.get('x-tutorial-playback')).token, 'scoped');
   assert.equal(await video.text(), 'fixture');
   validSince = 13;
   assert.equal((await send({}, body)).status, 401);
   assert.equal((await send()).status, 401);
+});
+
+test('movie runtime comes from the movie header, including large boxes and wide timestamps', () => {
+  const makeBox = (tag, body, extended = false) => {
+    const h = Buffer.alloc(extended ? 16 : 8);
+    h.writeUInt32BE(extended ? 1 : body.length + 8);
+    h.write(tag, 4);
+    if (extended) h.writeBigUInt64BE(BigInt(body.length + 16), 8);
+    return Buffer.concat([h, body]);
+  };
+  const header = Buffer.alloc(112);
+  header[0] = 1;
+  header.writeUInt32BE(90000, 20);
+  header.writeBigUInt64BE(12775680n, 24);
+  const wrap = () => makeBox('moov', makeBox('mvhd', header), true);
+  const video = wrap();
+  assert.equal(movieDuration(video), 141952);
+  assert.equal(movieDuration(video.subarray(0, 31)), null);
+  assert.equal(movieDuration(Buffer.concat([video, video])), null);
+  assert.equal(movieDuration(makeBox('mdat', video)), null);
+  header.writeUInt32BE(0, 20);
+  assert.equal(movieDuration(wrap()), null);
+  header[0] = 3;
+  assert.equal(movieDuration(wrap()), null);
 });

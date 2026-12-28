@@ -500,7 +500,8 @@ test('legacy pending attempts require a signed profile, an exact archive and a f
 test('task assignments, decisions, counters and archives are server-only, including for client admins', async () => {
   for (const db of [env.unauthenticatedContext().firestore(), user('legacy'), user('admin')]) {
     for (const path of ['', '/versions/1', '/votes/test', '/batches/00/items/photo', '/batches/00/queue/0',
-      '/batches/00/participants/legacy', '/totals/legacy', '/exclusions/photo']) {
+      '/batches/00/participants/legacy', '/totals/legacy', '/exclusions/photo',
+      '/acknowledgements/legacy', '/tutorialProgress/legacy/versions/demo']) {
       const target = doc(db, 'projects/derm1m-review/tasks/relevance' + path);
       await assertFails(getDoc(target));
       await assertFails(setDoc(target, { status: 'open' }));
@@ -568,4 +569,118 @@ test('reauthorization preserves the exact earlier signature and requires a new s
   await assertFails(upgrade(previous));
   await updateDoc(own,{institution:'New Lab',updatedAt:serverTimestamp()});
   assert.deepEqual((await getDoc(own)).data().agreement,current);
+});
+
+test('independent applications require an explicit reviewer check before acceptance', async () => {
+  const id = 'technical-study';
+  await admin.create(projectData(id));
+  await admin.update(id, {...open, eligibleUserTypes:['ai_engineer']});
+  const {db,who,api} = await applicant('builder');
+  await updateDoc(ref(db, who.uid), {institution:'Independent', qualification:{type:'ai_engineer'}, updatedAt:serverTimestamp()});
+  await api.apply(id, who);
+  await assertFails(admin.decide(id,who.uid,identity('admin'),'accepted',1));
+  await assertFails(api.decide(id,who.uid,who,'accepted',1,true));
+  await assertSucceeds(admin.decide(id,who.uid,identity('admin'),'accepted',1,true));
+  assert.equal((await api.getApplication(id,who.uid)).data().independentReview, true);
+});
+
+test('collaboration proposals are atomic, profile-bound and private with per-admin read receipts', async () => {
+  const { proposals } = await import('../account/proposals.mjs');
+  const { randomUUID } = require('node:crypto');
+  const {db,who} = await applicant('proposer');
+  const send = proposals(db,sdk);
+  const id = randomUUID();
+  const index = 'collaborationProposals';
+  const key = index + '/' + id;
+  const body = key + '/private/submission';
+  const title = 'Joint study';
+  const message = 'We can compare methods.\nWhat would be useful?';
+  const header = {title,submittedAt:serverTimestamp()};
+  const author = {uid:who.uid,email:who.email,firstName:'Alex',lastName:'Lee',institution:'Lab',role:'attending',message};
+  const a = user('admin');
+  await env.withSecurityRulesDisabled(async context => {
+    const seed=context.firestore();
+    await setDoc(doc(seed,'projectAdmins','coadmin'),{createdAt:serverTimestamp()});
+    await setDoc(ref(seed,'coadmin'),profile());
+    await setDoc(ref(seed,'old-member'),{...profile(),agreement:{version:1,acceptedAt:serverTimestamp()}});
+  });
+  await assertFails(setDoc(doc(db,key),header));
+  await assertFails(setDoc(doc(db,body),author));
+  for (const changes of [{email:'other@example.test'},{firstName:'Morgan'},{role:'admin'},{uid:'another'},
+      {institution:'Other'},{message:'  \n'},{message:'x'.repeat(901)},{attachment:'forbidden'}]) {
+    const batch=sdk.writeBatch(db);
+    batch.set(doc(db,key),header);
+    batch.set(doc(db,body),{...author,...changes});
+    await assertFails(batch.commit());
+  }
+  for(const title of ['  ', 'x'.repeat(101)]) await assertFails(send.submit(id,who,profile(),title,message));
+  for(const uid of ['old-member','unregistered'])
+    await assertFails(proposals(user(uid),sdk).submit(id,identity(uid),profile(),title,message));
+  await assertFails(proposals(user(who.uid,false),sdk).submit(id,who,profile(),title,message));
+  await assertFails(proposals(env.unauthenticatedContext().firestore(),sdk).submit(id,who,profile(),title,message));
+  await assertSucceeds(send.submit(id,who,profile(),title,message));
+  await assertFails(send.submit(id,who,profile(),title,message));
+  const inbox=proposals(a,sdk);
+  const second=proposals(user('coadmin'),sdk);
+  for (const peer of [db,user('reviewer'),user('admin',false),env.unauthenticatedContext().firestore()]) {
+    await assertFails(getDoc(doc(peer,key)));
+    await assertFails(getDoc(doc(peer,body)));
+    await assertFails(getDocs(query(collection(peer,index),limit(20))));
+    await assertFails(sdk.getCountFromServer(collection(peer,index)));
+    await assertFails(proposals(peer,sdk).markRead('admin',id));
+  }
+  await assertFails(getDocs(collection(a,key+'/private')));
+  await assertFails(updateDoc(doc(a,body),{message:'replacement'}));
+  await assertFails(deleteDoc(doc(a,key)));
+  assert.deepEqual(await inbox.read(id),author);
+  const list = (await inbox.page('admin')).rows;
+  assert.equal(list.length,1);
+  assert.equal(list[0].unread,true);
+  assert.equal(list[0].message,undefined);
+  assert.equal(list[0].email,undefined);
+  await assertFails(inbox.markRead('admin', randomUUID()));
+  await assertFails(inbox.markRead('coadmin', id));
+  await assertFails(setDoc(doc(a,'projectAdmins/admin/readProposals/'+id),{readAt:new Date(0)}));
+  await assertSucceeds(inbox.markRead('admin', id));
+  assert.equal((await inbox.page('admin')).rows[0].unread,false);
+  assert.equal((await second.page('coadmin')).rows[0].unread,true);
+  await assertFails(second.page('admin'));
+  const notifications = [];
+  let stop;
+  await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('No live notification')),7000);
+    stop=second.watch('coadmin',(unread,total)=>{
+      notifications.push(unread);
+      if(total===1&&unread===1&&notifications.length===1)second.markRead('coadmin',id).catch(reject);
+      if(total===1&&unread===0){clearTimeout(timer);resolve();}
+    },()=>{});
+  }).finally(()=>stop?.());
+  assert.deepEqual([...new Set(notifications)],[1,0]);
+});
+
+test('unlisted active projects allow one guest lookup, signed-in discovery, and no anonymous enumeration', async () => {
+  const id='link-only';
+  const db=env.unauthenticatedContext().firestore();
+  const guest=service(db);
+  await admin.create(projectData(id));
+  await admin.update(id,{ privacy:'unlisted' });
+  await assertFails(guest.get(id));
+  await admin.update(id,{...open,privacy:'unlisted'});
+  assert.equal((await guest.get(id)).data().privacy, 'unlisted');
+  assert.ok(!(await guest.discover(undefined,false)).docs.some(d=>d.id===id));
+  await assertFails(getDocs(query(collection(db,'projects'),sdk.where('privacy','==','unlisted'),
+    sdk.where('status','==','active'),limit(1))));
+  await assertFails(guest.discover());
+  await assertFails(guest.getApplication(id,'reader'));
+  await assertFails(guest.applications(id));
+  await assertFails(getDoc(doc(db,'projects',id,'tasks','relevance')));
+  const {api,who}=await applicant('signed-user');
+  assert.ok((await api.discover()).docs.some(d=>d.id===id));
+  await assertFails(guest.apply(id,who));
+  await api.apply(id,who);
+  assert.equal((await api.getApplication(id,who.uid)).data().status,'pending');
+  await assertFails(guest.getApplication(id,who.uid));
+  await admin.update(id,{status:'archived'});
+  await assertFails(guest.get(id));
+  assert.ok(!(await api.discover()).docs.some(d=>d.id===id));
 });

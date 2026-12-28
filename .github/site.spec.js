@@ -75,17 +75,9 @@ test('visitors can explore current work, view a project directory or join', asyn
   await page.keyboard.press('Escape');
 });
 test('collaboration controls and FAQs describe actual access and release status', async ({ page }) => {
-  const buttons = page.getByRole('button', { name: /Propose a collaboration/ });
-  await expect(buttons).toHaveCount(2);
-  for (const button of await buttons.all()) {
-    await button.click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toHaveAccessibleName('Propose a collaboration');
-    await expect(dialog).toContainText('leave out patient information');
-    await expect(dialog.getByRole('link')).toHaveAttribute('href','https://www.drm.skin/');
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-  }
+  const links = page.getByRole('link', {name:/Propose a collaboration/});
+  await expect(links).toHaveCount(2);
+  for(const link of await links.all()) await expect(link).toHaveAttribute('href','/account/#propose');
   await expect(page.locator('#about')).toContainText('Anyone interested');
   await expect(page.locator('#about')).toContainText('privacy, permissions and licenses');
   await expect(page.locator('#about')).toContainText('haven’t released model weights');

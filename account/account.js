@@ -1,10 +1,11 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=2';
-import { projects } from './projects.mjs?v=16';
-import { discovery } from './discovery.mjs?v=16';
-import { overview } from './overview.mjs?v=16';
-import { applicationReview } from './reviews.mjs?v=16';
+import { projects } from './projects.mjs?v=17';
+import { collaboration } from './collaboration.mjs?v=1';
+import { discovery } from './discovery.mjs?v=17';
+import { overview } from './overview.mjs?v=17';
+import { applicationReview } from './reviews.mjs?v=17';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
@@ -30,6 +31,7 @@ async function initialize() {
   const { doc, getDocFromServer, getFirestore, serverTimestamp, setDoc, onSnapshot } = firestore;
   const database = getFirestore(app);
   const api = projects(database, firestore);
+  const showCollaboration = collaboration(database, firestore);
   const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications);
   const showProjects = overview(api, project => {
     if (isAdmin && adminView && auth.currentUser) reviews.open(project, auth.currentUser);
@@ -103,17 +105,20 @@ async function initialize() {
     const signup = !user && location.hash === '#signup';
     const id = !loading && (!user || savedProfile) && projectRoute();
     const directory = !loading && !user && location.hash === '#projects';
-    const home = !!savedProfile && !id && location.hash !== '#edit';
+    const proposing = location.hash === '#propose' && !returnReview;
+    const home = !!savedProfile && !id && location.hash !== '#edit' && !proposing;
     const editing = !!savedProfile && location.hash === '#edit';
     const enrolling = !!user && !loading && !savedProfile && user.emailVerified && !!user.email && get('retry').hidden;
     const adminHome = home && adminView;
     const wasEditing = document.body.dataset.screen === 'edit';
     const screen = loading ? 'loading' : id ? 'project' : directory ? 'directory' : !user ? (signup ? 'signup' : 'signin') :
-      adminHome ? 'admin' : home ? 'home' : editing ? 'edit' : enrolling ? 'complete' : 'problem';
+      savedProfile && proposing ? 'propose' : adminHome ? 'admin' : home ? 'home' : editing ? 'edit' : enrolling ? 'complete' : 'problem';
     document.body.dataset.screen = screen;
+    document.body.classList.toggle('proposing', proposing);
     const titles = {
       loading: ['DermLab', ''],
-      signin: ['Welcome', 'back.'],
+      signin: proposing ? ['Propose a', 'collaboration.'] : ['Welcome', 'back.'],
+      propose: ['Propose a', 'collaboration.'],
       signup: ['Join', 'DermLab.'],
       complete: updating ? ['Update your', 'profile.'] : previousReceipt ? ['Updated', 'agreement.'] : ['Join', 'DermLab.'],
       home: ['My', 'projects.'],
@@ -126,12 +131,12 @@ async function initialize() {
     const [title, accent] = titles[screen];
     get('title').textContent = title;
     get('accent').textContent = accent.replace(/\.$/, '');
-    get('context').textContent = id ? 'Research project' : directory ? 'Public directory' : adminView ? 'Project administration' : home ? 'Welcome, ' + savedProfile.firstName :
+    get('context').textContent = proposing && !enrolling ? 'Work with DermLab' : id ? 'Research project' : directory ? 'Public directory' : adminView ? 'Project administration' : home ? 'Welcome, ' + savedProfile.firstName :
       editing ? 'Account settings' : enrolling ? (updating || previousReceipt ? 'Account settings' : 'Create account') : 'Dermatology Research Lab';
     document.querySelector('.shell').classList.toggle('details', editing || enrolling);
     const current = home ? '#home' : editing ? '#edit' : signup ? '#signup' : '#signin';
     get('tabs').hidden = loading || (!!user && !savedProfile);
-    get('views').hidden = !savedProfile || !isAdmin;
+    get('views').hidden = !savedProfile || !isAdmin || proposing;
     get('personal-view').lastChild.textContent = id ? 'Member' : 'Personal';
     get('project-return').hidden = !id;
     get('project-return').href = user ? '#home' : '#projects';
@@ -142,7 +147,7 @@ async function initialize() {
     get('tabs').querySelector('[href="#edit"]').textContent = isAdmin ? 'Profile' : 'Edit profile';
     for (const link of get('tabs').children) {
       link.hidden = ['#home', '#edit'].includes(link.hash) !== !!savedProfile;
-      if (!id && !directory && link.hash === current) link.setAttribute('aria-current', 'page');
+      if (!id && !directory && !proposing && link.hash === current) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
     const photo = signup || enrolling ? 1 : savedProfile || directory || id ? 2 : 0;
@@ -153,10 +158,13 @@ async function initialize() {
     get('auth-options').hidden = !authScreen;
     get('public-projects').hidden = !authScreen;
     signIn.hidden = loading || !!user;
-    get('new-member').hidden = signup;
+    get('new-member').hidden = signup || proposing;
     get('returning').hidden = !signup;
     showDiscovery(screen, id || '', savedProfile ? { user, profile: savedProfile, admin: isAdmin && adminView } : null);
     showProjects(adminHome);
+    get('admin-actions').hidden = !adminHome;
+    showCollaboration(screen === 'propose' ? {user, profile:savedProfile} : undefined,
+      adminHome && isAdmin ? user.uid : undefined);
     get('role-note').hidden = !editing || !adminView;
     profile.hidden = !(editing || enrolling);
     get('consent').hidden = get('agree').disabled = !enrolling || !!receipt;
@@ -164,7 +172,9 @@ async function initialize() {
     get('change').hidden = !editing;
     get('back').hidden = !editing;
     save.textContent = editing ? 'Save changes' : updating ? 'Save profile' : previousReceipt ? 'Accept and continue' : 'Create account';
-    get('intro').textContent = screen === 'signin' ? (returnReview ? 'Sign in to continue to Derm1M Review.' : 'Sign in to DermLab to pick up where you left off.') :
+    get('intro').textContent = screen === 'signin' && proposing ?
+      'Sign in or create a profile with Google to send a short research idea to DermLab admins.' :
+      screen === 'signin' ? (returnReview ? 'Sign in to continue to Derm1M Review.' : 'Sign in to DermLab to pick up where you left off.') :
       signup ? 'All backgrounds are welcome. Use Google to create your profile, then apply to projects that match your experience.' :
       enrolling && previousReceipt ? 'Version ' + agreementVersion + ' requires you to follow the rules for every dataset you access. Check your profile and accept the updated agreement to continue.' :
       enrolling && updating ? 'Complete the missing details and save your profile to continue.' :
@@ -242,7 +252,7 @@ async function initialize() {
     if (loading) return;
     if (auth.currentUser && !savedProfile) {
       if (!profile.hidden) {
-        const route = updating ? '#update-profile' : previousReceipt ? '#agreement' : '#complete';
+        const route = returnProject === '#propose' ? '#propose' : updating ? '#update-profile' : previousReceipt ? '#agreement' : '#complete';
         history.replaceState(null, '', location.pathname + location.search + route);
       }
       return;
@@ -292,7 +302,7 @@ async function initialize() {
     if (!user) {
       message.textContent = '';
       returnProject = '';
-      navigate(initial && (projectRoute() || ['#signup', '#projects'].includes(location.hash)) ? location.hash : '');
+      navigate(initial && (projectRoute() || ['#signup', '#projects', '#propose'].includes(location.hash)) ? location.hash : '');
       return;
     }
     if (!user.emailVerified || !user.email) {
@@ -321,9 +331,10 @@ async function initialize() {
       get('email').value = user.email;
       loading = false;
       message.textContent = '';
-      returnProject = projectRoute() ? location.hash : '';
+      returnProject = projectRoute() || location.hash === '#propose' ? location.hash : '';
       const setup = updating ? '#update-profile' : previousReceipt ? '#agreement' : '#complete';
-      navigate(savedProfile ? (location.hash === '#edit' ? '#edit' : returnProject) : setup);
+      navigate(savedProfile ? (location.hash === '#edit' ? '#edit' : returnProject) :
+        returnProject === '#propose' ? '#propose' : setup);
       if (updating) validateProfile(false);
       if (savedProfile) returnProject = '';
     } catch {

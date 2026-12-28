@@ -1,3 +1,4 @@
+import { evaluateRequirements } from './requirements.mjs';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -138,7 +139,7 @@ export async function contributions(ctx, tx) {
   return { count, yes, no, unsure, exclude };
 }
 
-export async function scope(ctx, tx, admin = false) {
+export async function scope(ctx, tx, admin = false, onboarding = false) {
   const { task, role } = await authorize(ctx, tx, admin);
   const ref = task.current && batchRef(ctx, task.current);
   const batch = ref && (await tx.get(ref)).data();
@@ -148,6 +149,8 @@ export async function scope(ctx, tx, admin = false) {
   const definition = pinned.data();
   const tiers = eligibleTiers(definition, batch || task, role);
   const acknowledged = ack.data();
+  const requirements = evaluateRequirements(ctx, task, acknowledged);
+  if (!onboarding) requireThat(requirements.ready, 409, 'Complete the current tutorial before reviewing.');
   return {
     task,
     batch,
@@ -156,8 +159,12 @@ export async function scope(ctx, tx, admin = false) {
     role,
     tiers,
     receipt,
+    receiptData: acknowledged,
+    requirements,
     acknowledged:
-      acknowledged?.version === version && acknowledged.revision === definition.onboarding.revision,
+      requirements.ready &&
+      acknowledged?.version === version &&
+      acknowledged.revision === definition.onboarding.revision,
   };
 }
 

@@ -457,6 +457,11 @@ test('admins choose audience, project state and recruitment separately', async (
   await page.locator('#project-save').click();
   await expect(page.locator('#project-list')).toContainText('Anyone · Applications open');
   expect((await readState(page)).writes[1].data).toMatchObject({privacy:'anyone',applicationMethod:'apply'});
+  await page.getByRole('button',{name:'Edit project'}).click();
+  await page.locator('#project-privacy').selectOption('unlisted');
+  await page.locator('#project-save').click();
+  await expect(page.locator('#project-list')).toContainText('Unlisted · Applications open');
+  expect((await readState(page)).writes[2].data.privacy).toBe('unlisted');
 });
 
 test('project cards separate activity and discovery with readable status and responsive columns', async ({ page, isMobile }) => {
@@ -892,7 +897,7 @@ test('a signed-in user missing several fields must save the update page before e
   expect((await readState(page)).profile.qualification.month).toBe(6);
 });
 
-test('admins switch views directly on the project page and members get a compact landing page', async ({ page }) => {
+test('member details open below actions and counts while admin details stay collapsed', async ({ page }) => {
   const study = { ...webStudy, name:'Derm1M Review', id:'derm1m-review' };
   await page.addInitScript(({ profile, study }) => Object.assign(window.fakeFirebase, {
     admin:true, initialSession:true, signedIn:true, profile, projects:[study],
@@ -921,12 +926,18 @@ test('admins switch views directly on the project page and members get a compact
   await expect(page.locator('.joined-project a.primary')).toHaveText('Review photos');
   await expect(page.getByRole('link',{name:'Watch tutorial'})).toHaveAttribute('href','/account/review/?project=derm1m-review&task=relevance&mode=tutorial');
   await expect(page.locator('.joined-project .personal-counts strong')).toHaveText(['146','104','35','7']);
-  await expect(page.locator('.project-copy')).toBeHidden();
+  await expect(page.locator('.project-copy')).toBeVisible();
+  const position = await page.locator('.project-info').evaluate(details => {
+    const top = details.getBoundingClientRect().top;
+    return ['.project-actions','.personal-counts'].every(selector =>
+      document.querySelector('.joined-project ' + selector).getBoundingClientRect().bottom <= top);
+  });
+  expect(position).toBe(true);
   await expect(page.locator('.joined-project')).not.toContainText('Eligible applicants');
   expect(requests).toBe(0);
   await checkLayout(page);
   await page.locator('.project-info summary').click();
-  await expect(page.locator('.project-copy')).toBeVisible();
+  await expect(page.locator('.project-copy')).toBeHidden();
   await admin.click();
   await expect(page).toHaveURL('/account/?view=admin#project/derm1m-review');
   await expect(page.locator('.batch-progress')).toContainText('400 of 1,626 resolved');
@@ -941,6 +952,7 @@ test('admins switch views directly on the project page and members get a compact
   await member.click();
   await expect(page).toHaveURL(path);
   await expect(page.locator('.joined-project')).toBeVisible();
+  await expect(page.locator('.project-copy')).toBeVisible();
   await expect(page.locator('.project-management')).toHaveCount(0);
   await admin.click();
   await expect(page.locator('.project-management')).toBeVisible();
@@ -1000,5 +1012,110 @@ test('Derm1M only offers clinical eligibility even as the role list grows', asyn
   await expect(page.locator('#project-types input:checked')).toHaveCount(3);
   for (const value of ['ai_researcher', 'ai_engineer', 'other', 'undergraduate'])
     await expect(page.locator('#project-types [value=' + value + ']')).toBeDisabled();
+  await checkLayout(page);
+});
+
+test('the homepage proposal link survives authentication, onboarding and a failed submission',async({page})=>{
+  await page.goto('/');
+  await page.locator('.intro a[href="/account/#propose"]').click();
+  await expect(page.locator('#intro')).toContainText('short research idea');
+  await expect(page.locator('#proposal-form')).toBeHidden();
+  await page.locator('#sign-in').click();
+  await page.locator('#firstName').fill('Alex');
+  await page.locator('#lastName').fill('Lee');
+  await page.locator('#userType').selectOption('ai_engineer');
+  await page.locator('#independent').check();
+  await page.locator('#agree').check();
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#proposal-form')).toBeVisible();
+  await expect(page.locator('#proposal-contact')).toHaveText('alex@example.test');
+  await expect(page.locator('#proposal-inbox')).toBeHidden();
+  await checkLayout(page);
+  await page.locator('#proposal-title').fill('Test collaboration');
+  await page.locator('#proposal-message').fill('  ');
+  await page.locator('#proposal-send').click();
+  await expect(page.locator('#proposal-feedback')).toContainText('description');
+  await page.locator('#proposal-message').fill('Study proposal');
+  await update(page,{writeFails:true});
+  await page.locator('#proposal-send').click();
+  await expect(page.locator('#proposal-feedback')).toContainText('try again');
+  await expect(page.locator('#proposal-message')).toHaveValue('Study proposal');
+  await update(page,{writeFails:false});
+  await page.locator('#proposal-send').click();
+  await expect(page.locator('#proposal-sent')).toBeVisible();
+  const writes = (await readState(page)).writes.slice(1);
+  expect(writes).toHaveLength(2);
+  expect(writes[0].path).toMatch(/^collaborationProposals\/[a-f\d-]{36}$/);
+  expect(writes[1].path).toBe(writes[0].path+'/private/submission');
+  expect(writes[1].data).toMatchObject({uid:'sample',role:'ai_engineer', email:'alex@example.test',message:'Study proposal'});
+  await page.locator('#proposal-sent a').click();
+  await expect(page.locator('#heading')).toHaveText('My projects');
+});
+
+test('each admin sees a live unread count and only opening a message marks it read', async ({page})=>{
+  const first='collaborationProposals/project1';
+  const records = { [first]:{title:'<b>Study</b>'},
+    [first+'/private/submission']:{...applicant,role:'ai_engineer',message:'Hello <img src=x>!'} };
+  await signIn(page,{admin:true,profile,records});
+  const inbox = page.locator('#proposal-inbox');
+  await expect(inbox).toBeHidden();
+  await page.locator('#admin-view').click();
+  await expect(inbox).toContainText('1 unread');
+  await page.evaluate(()=>{
+    window.fakeFirebase.records['collaborationProposals/project2']={title:'Next project'};
+    window.refreshInbox();
+  });
+  await expect(inbox).toContainText('2 unread');
+  await inbox.click();
+  const panel = page.locator('#proposal-dialog');
+  await expect(panel.locator('summary')).toHaveCount(2);
+  expect((await readState(page)).writes).toHaveLength(0);
+  expect((await readState(page)).reads).not.toContain(first+'/private/submission');
+  await panel.locator('summary').first().click();
+  await expect(panel).toContainText('sam@example.test');
+  await expect(panel).toContainText('Hello <img src=x>!');
+  await expect(panel.locator('b,img')).toHaveCount(0);
+  await expect(inbox).toContainText('1 unread');
+  expect((await readState(page)).writes).toEqual([{path:'projectAdmins/sample/readProposals/project1',data:{readAt:'server-time'}}]);
+  await page.locator('#proposal-close').click();
+  await inbox.click();
+  await expect(panel.locator('.idea-unread:visible')).toHaveCount(1);
+  await page.evaluate(()=>{ window.fakeFirebase.admin=false;window.refreshRole(); });
+  await expect(inbox).toBeHidden();
+  await expect(panel).toBeHidden();
+  await expect(panel.locator('details')).toHaveCount(0);
+  await checkLayout(page);
+});
+
+test('independent project applicants get an additional required review', async ({page})=>{
+  const key='projects/signed/applications/sam';
+  await adminQueue(page,{[key]:{...applicant,institution:'Independent',qualification:{type:'ai_researcher'}}},
+    {projects:[{...signedStudy,eligibleUserTypes:['ai_researcher']}]});
+  const dialog=reviewDialog(page);
+  await dialog.locator('summary').click();
+  await expect(dialog).toContainText('Independent contributor');
+  await choose(page,'Accept');
+  await expect(dialog.getByRole('button',{name:'Confirm acceptance'})).toBeDisabled();
+  await dialog.getByRole('checkbox').check();
+  await choose(page,'Confirm acceptance');
+  await expect(dialog).toContainText('was accepted');
+  expect((await readState(page)).writes[0].data.independentReview).toBe(true);
+});
+
+test('unlisted Derm1M can be shared with guests and appears in signed-in discovery only', async ({ page }) => {
+  const study = {...webStudy, id:'derm1m-review', name:'Derm1M Review', privacy:'unlisted'};
+  await page.addInitScript(({profile,study}) => Object.assign(window.fakeFirebase, {profile, projects:[study]}), {profile,study});
+  await page.goto('/account/#projects');
+  await expect(page.locator('#home')).toContainText('No public projects');
+  await expect(page.locator('.project-link')).toHaveCount(0);
+  await page.goto('/account/#project/derm1m-review');
+  await expect(page.locator('#heading')).toHaveText(study.name);
+  await expect(page.locator('.project-copy')).toBeVisible();
+  await expect(page.locator('.project-meta')).toContainText('Unlisted');
+  await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Sign in to apply'}).click();
+  await expect(page.getByRole('button',{name:'Apply to join'})).toBeVisible();
+  await page.goto('/account/#home');
+  await expect(page.locator('.project-link')).toContainText(study.name);
   await checkLayout(page);
 });

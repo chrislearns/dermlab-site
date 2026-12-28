@@ -51,9 +51,10 @@ The homepage introduces current research at #projects. Its directory link opens 
 | --- | --- | --- |
 | Private | private | Invited users, accepted members and authorized staff |
 | Signed-in users | public | Verified accounts, preserving the original stored value |
+| Unlisted | unlisted | Anyone with the project link, plus the signed-in directory |
 | Anyone | anyone | Visitors and signed-in users |
 
-Anyone makes every field on the project document readable on the open web, including question prompts. Keep confidential information in separate protected documents. No audience grants permission to read another person's application. Applying always requires verified identity and a completed profile.
+Anyone and Unlisted make every field on the project document readable by direct link, including question prompts. Only Anyone appears in the signed-out directory. An unlisted address can be shared or guessed. Keep confidential information in separate protected documents. No audience grants permission to read another person's application. Applying always requires verified identity and a completed profile.
 
 Create and remove assignments using the SDK methods. Application creation and assignment changes atomically write the corresponding account pointer. Each read rechecks the canonical project and application documents. Pointers confer no roles. For existing installations, backfill preexisting applications and assignments before relying on personal history. There were none in DermLab at rollout.
 
@@ -89,3 +90,17 @@ Self-approval is an operator-only boolean on the verified user's existing projec
 The verified login and institutional address are separate. Check affiliation before accepting a member. Attending physicians provide an institutional address. Residents, medical students and undergraduates also supply their expected graduation month and year. Other requires a short role description. Every recruiting project names its eligible user types. Derm1M permits medical students, residents and attending physicians.
 
 The application records the role submitted at that attempt. Changing a profile cannot promote a member. An operator must review role changes before granting a new tier. Keep signed pages immutable. The profile stores the latest accepted version and server timestamp. An upgrade atomically copies the previous receipt into profiles/{uid}/agreementHistory/{version} and records a new signature. An older version blocks entry at sign-in and at the review service. For each revision add a numbered document, update the checkbox, agreement.mjs, currentAgreement() and the review authorization check together, then run the migration tests.
+
+Technical and research contributors use their verified sign-in email. An independent applicant needs an additional, recorded check of experience and project eligibility before acceptance. Clinical review eligibility stays separate.
+
+## Collaboration proposals
+
+The homepage links to `/account/#propose`. Signed-in contributors with a complete profile can send a title and short message to administrators. The title and timestamp live in `collaborationProposals/{id}`. The private submission document holds the profile snapshot, verified contact and message. Firestore requires both documents in the same write. Administrators open individual proposals from Admin Home. Each administrator has a separate unread count and read receipts.
+
+## Review prerequisites
+
+Set the task’s `tutorialUrl` to its private, content-addressed MP4 under `tutorials/{project}/{task}/{sha256}.mp4`. The attachment automatically requires full playback. The service verifies the bytes and reads the movie runtime. A new video requires a new viewing. A new batch reuses the same completion. Old acknowledgments alone cannot establish viewing.
+
+`requirements.mjs` evaluates each task rule against server-owned evidence in the review transaction. Add future rules to the registry and the task’s `reviewRequirements` map. Unknown rules block review. Rule setup and progress are separate from pinned consensus policy.
+
+The player measures continuously played ranges and pauses when hidden. The service accepts bounded checkpoints from one active session per account, task and video. It enforces elapsed time at up to 2× playback. The final checkpoint writes a dated receipt with the video hash, duration and rule revision. These checks establish playback progress. They cannot prove attention. Admin browsing remains separate from adjudication.

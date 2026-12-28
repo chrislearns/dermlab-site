@@ -49,3 +49,7 @@ An unreleased batch has no assignments. Release requires an explicit confirmed I
 Each 64-photo queue page stores server-only availability hints. Staging, assignment, decisions and undo write those hints atomically with their photos. The service skips pages the reviewer has already answered and rechecks the chosen photo inside the transaction. Undo clears the answer for that photo. The full-batch test covers concurrent assignments, expiry and reassignment of the last unanswered photo, a fully answered batch, an empty higher tier and direct client isolation.
 
 Audit the private source join locally with `python3 .github/review/audit_pairs.py /path/to/derm1m`. A final No activates a reversible exclusion keyed by the revision and photo digest. Match every filename through the pinned private index before applying exclusions. Never commit the source files or individual labels.
+
+## Project access and onboarding
+
+The browser suite uses a three-second solid-color MP4 to exercise the native player, forward seeks, interrupted loading, server confirmation and explicit start. The service suite checks old acknowledgments, stale sessions, cross-account isolation, playback speed, media changes and completion across batches. The rules tests cover private progress and receipts, guest links without anonymous listing, independent applicant checks and per-admin proposal notifications. Use demo accounts and synthetic fixtures for these checks.

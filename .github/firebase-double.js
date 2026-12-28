@@ -42,13 +42,17 @@ export async function getDocFromServer(path) {
   if (state.readFails) throw new Error('Read failed');
   const [collection, id, group] = path.split('/');
   let data;
-  if (collection === 'profiles') data = state.profile;
+  if (collection === 'collaborationProposals') {
+    if (!state.admin) throw Error('Admin required');
+    if (state.delayProposal) await new Promise(done => {window.finishProposalRead=done;});
+    data = state.records?.[path];
+  } else if (collection === 'profiles') data = state.profile;
   else if (group) data = state.records?.[path];
   else {
     data = state.projects?.find(item => item.id === id);
     const granted = ['invitations', 'reviewers'].some(group => state.records?.[path + '/' + group + '/sample']) ||
       state.records?.[path + '/applications/sample']?.status === 'accepted';
-    if (!state.admin && (data?.status !== 'active' || (data.privacy !== 'anyone' &&
+    if (!state.admin && (data?.status !== 'active' || (!['anyone','unlisted'].includes(data.privacy) &&
       (!state.signedIn || (data.privacy === 'private' && !granted))))) throw { code: 'permission-denied' };
   }
   return { id, exists: () => Boolean(data), data: () => data };
@@ -56,7 +60,12 @@ export async function getDocFromServer(path) {
 export async function setDoc(path, data) {
   if (state.writeFails) throw new Error('Write failed');
   state.writes.push({ path, data });
-  if (path.startsWith('projects/')) {
+  if (path.startsWith('projectAdmins/sample/readProposals/')) {
+    if (!state.admin) throw Error('Admin required');
+    state.records ??= {};
+    state.records[path] = data;
+    window.refreshInbox?.();
+  } else if (path.startsWith('projects/')) {
     if (!state.admin) throw new Error('Not authorized');
     state.projects.unshift({ ...data, id: path.split('/')[1] });
   } else state.profile = data;
@@ -69,7 +78,21 @@ export async function reload(user) {
   if (state.confirmed) user.email = state.confirmed;
 }
 
+const notifications = new Set();
+window.refreshInbox = () => { for (const refresh of notifications) refresh(); };
+const entries = name => Object.entries(state.records || {})
+  .filter(([key]) => key.startsWith(name+'/') && !key.slice(name.length+1).includes('/'));
+export const documentId = () => 'proposalIds';
+export const orderBy = field => ({ order:field });
+export const getCountFromServer = async name => ({data:()=>({count:entries(name).length})});
 export function onSnapshot(path, options, change, fail) {
+  if (typeof path !== 'string') {
+    if (!state.admin || path.count!==1) throw Error('Unauthorized listener');
+    const refresh=()=>change({metadata:{fromCache:false,hasPendingWrites:false}});
+    notifications.add(refresh);
+    queueMicrotask(refresh);
+    return ()=>notifications.delete(refresh);
+  }
   if (path.startsWith('projects/')) {
     const refresh = () => change({
       metadata: { fromCache: false, hasPendingWrites: false },
@@ -114,8 +137,13 @@ export function writeBatch() {
 export const limit = count => ({ count });
 export const startAfter = snapshot => ({ first: snapshot.index + 1 });
 export const query = (name, ...constraints) => Object.assign({ name, first: 0 }, ...constraints);
-export async function getDocsFromServer({ name, first, count, privacy, status }) {
+export async function getDocsFromServer({ name, first, count, privacy, status, proposalIds }) {
   state.reads.push(name);
+  if (name==='collaborationProposals'||name.endsWith('/readProposals')) {
+    if (!state.admin || count!==20) throw Error('Invalid inbox request');
+    const rows = entries(name).filter(([key])=> !proposalIds || proposalIds.includes(key.split('/').at(-1)));
+    return { docs:rows.slice(first,first+count).map(([key,data],i)=>({id:key.split('/').at(-1),index:first+i,data:()=>data})) };
+  }
   if (count !== 50) throw new Error('Unbounded read');
   let rows;
   if (name.includes('/applications')) {

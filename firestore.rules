@@ -85,6 +85,49 @@ service cloud.firestore {
       allow get: if verifiedLogin() && uid == request.auth.uid;
     }
 
+    // All project admins may see proposals. Read receipts belong to one admin.
+    match /projectAdmins/{uid}/readProposals/{id} {
+      function ownReceipt() {
+        return admin() && uid == request.auth.uid;
+      }
+      allow get, list: if ownReceipt();
+      allow create, update: if ownReceipt() &&
+        request.resource.data.keys().hasOnly(['readAt']) &&
+        request.resource.data.readAt == request.time &&
+        exists(/databases/$(database)/documents/collaborationProposals/$(id));
+    }
+
+    // Create the immutable index and private message in one batch. Only the
+    // index can be counted or listed. A message must be fetched individually.
+    match /collaborationProposals/{id} {
+      function validId() {
+        return id.matches('^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$');
+      }
+      function author(submission) {
+        let profile = get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data;
+        return submission.keys().hasOnly(['uid','email','firstName','lastName','institution','role','message']) &&
+          submission.uid == request.auth.uid && submission.email == request.auth.token.email &&
+          providedText(profile.firstName, 80) && providedText(profile.lastName, 80) &&
+          providedText(profile.institution, 160) && validQualification(profile.qualification) &&
+          submission.firstName == profile.firstName && submission.lastName == profile.lastName &&
+          submission.institution == profile.institution && submission.role == profile.qualification.type &&
+          submission.message is string && submission.message.size() <= 900 &&
+          submission.message.matches('(?s).*[^\\s].*');
+      }
+      allow create: if verified() && validId() &&
+        request.resource.data.keys().hasOnly(['title','submittedAt']) &&
+        providedText(request.resource.data.title, 100) &&
+        request.resource.data.submittedAt == request.time &&
+        getAfter(/databases/$(database)/documents/collaborationProposals/$(id)/private/submission).data.uid == request.auth.uid;
+      allow get, list: if admin();
+      match /private/submission {
+        allow get: if admin();
+        allow create: if verified() && validId() && author(request.resource.data) &&
+          !exists(/databases/$(database)/documents/collaborationProposals/$(id)) &&
+          getAfter(/databases/$(database)/documents/collaborationProposals/$(id)).data.submittedAt == request.time;
+      }
+    }
+
     // Per-account references avoid scanning projects to find a user's activity.
     // Only the underlying application or assignment can confer access.
     match /profiles/{uid}/{group}/{projectId} {
@@ -158,21 +201,22 @@ service cloud.firestore {
           (d.get('synopsis', '') == '' || providedText(d.synopsis, 180)) &&
           d.description is string && d.description.size() <= 4000 &&
           d.description.matches('(?s).*[^\\s].*') && textList(d.questions, 300) &&
-          d.privacy in ['public', 'anyone', 'private'] && d.status in ['draft', 'active', 'archived'] &&
+          d.privacy in ['public', 'anyone', 'unlisted', 'private'] && d.status in ['draft', 'active', 'archived'] &&
           d.applicationMethod in ['closed', 'apply', 'invite_only'] &&
           d.updatedAt == request.time;
       }
       function discoverable() {
-        // 'public' retains the original signed-in audience. Only 'anyone' is anonymous.
+        // Only 'anyone' can appear in an anonymous list. A direct link uses get.
         return resource.data.status == 'active' && (resource.data.privacy == 'anyone' ||
-          (resource.data.privacy == 'public' && verified()));
+          (resource.data.privacy in ['public','unlisted'] && verified()));
       }
       function page() {
         return request.query.limit != null && request.query.limit <= 50;
       }
       allow create: if admin() && validProject() && request.resource.data.createdAt == request.time;
       allow update: if admin() && validProject() && request.resource.data.createdAt == resource.data.createdAt;
-      allow get: if discoverable() || reviewer() ||
+      allow get: if (resource.data.status == 'active' && resource.data.privacy == 'unlisted') ||
+        discoverable() || reviewer() ||
         (verified() && resource.data.status == 'active' && (invited() || member()));
       allow list: if page() && (discoverable() || admin());
 
@@ -202,7 +246,7 @@ service cloud.firestore {
           let p = get(root()).data;
           return p.status == 'active' && (p.applicationMethod == 'apply' ||
             p.applicationMethod == 'invite_only') &&
-            ((p.privacy in ['public', 'anyone'] && p.applicationMethod == 'apply') || invited());
+            ((p.privacy in ['public', 'anyone', 'unlisted'] && p.applicationMethod == 'apply') || invited());
         }
         function validSubmission() {
           let a = request.resource.data;
@@ -239,7 +283,10 @@ service cloud.firestore {
             (a.status == 'rejected' || (a.status == 'accepted' &&
               !canReplace(resource.data) && a.qualification.type in get(root()).data.eligibleUserTypes)) && a.decidedBy == request.auth.uid &&
             a.decidedAt == request.time &&
-            a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy']);
+            (a.status == 'accepted' && resource.data.institution == 'Independent'
+              ? a.independentReview == true &&
+                a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy', 'independentReview'])
+              : a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy']));
         }
         function revocation() {
           let a = request.resource.data;
