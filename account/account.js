@@ -1,24 +1,27 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=2';
-import { projects } from './projects.mjs?v=19';
+import { approvalBadges } from './approval-badges.mjs?v=1';
+import { projects } from './projects.mjs?v=20';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=1';
-import { discovery } from './discovery.mjs?v=20';
-import { overview } from './overview.mjs?v=18';
-import { applicationReview } from './reviews.mjs?v=19';
-import { memberDirectory } from './members.mjs?v=2';
+import { discovery } from './discovery.mjs?v=21';
+import { overview } from './overview.mjs?v=19';
+import { applicationReview } from './reviews.mjs?v=20';
+import { memberDirectory } from './members.mjs?v=3';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
 const projectRoute = () => /^#project\/([a-z0-9][a-z0-9-]{0,79})(?:\/invite\/[A-Za-z0-9_-]{32})?$/.exec(location.hash)?.[1];
 import { agreementVersion, hasCurrentAgreement } from './agreement.mjs?v=12';
-import { typePicker, profileIssues } from './qualification.mjs?v=17';
+import { typePicker, profileIssues } from './qualification.mjs?v=18';
+import { locationFields } from './location.mjs?v=1';
 import { phoneField } from './phone.mjs?v=1';
 const fields = ['firstName', 'lastName', 'institution'];
 const profile = get('profile');
 const picker = typePicker(profile);
 const phone = phoneField(profile);
+const residence = locationFields(profile);
 const emailForm = get('change-email');
 const message = get('message');
 const emailMessage = get('email-message');
@@ -41,10 +44,11 @@ async function initialize() {
   const api = projects(database, firestore);
   const showCollaboration = collaboration(database, firestore);
   const members = memberDirectory(api, () => isAdmin && adminView && savedProfile ? auth.currentUser : null);
-  const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications, members);
+  const badges = approvalBadges(api);
+  const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications, members, badges);
   const showProjects = overview(api, project => {
     if (isAdmin && adminView && auth.currentUser) reviews.open(project, auth.currentUser);
-  }, members.open);
+  }, members.open, badges);
   const showDiscovery = discovery(api, () => signIn.click(), project => {
     const user = auth.currentUser;
     if (!user) return;
@@ -54,7 +58,7 @@ async function initialize() {
       snapshot => {
         if (!snapshot.metadata.fromCache && !snapshot.exists()) lostAccess();
       }, lostAccess));
-  }, members.open);
+  }, members.open, badges);
   let returnProject = '';
   const returnReview = new URLSearchParams(location.search).get('review') === '1'
     ? reviewTarget(location.search) : null;
@@ -170,6 +174,7 @@ async function initialize() {
     signIn.hidden = loading || !!user;
     get('new-member').hidden = signup || proposing;
     get('returning').hidden = !signup;
+    badges.show(isAdmin && savedProfile && (id || adminHome) ? user : null, id || '', canApproveOwnApplications, adminView);
     showDiscovery(screen, id || '', savedProfile ? { user, profile: savedProfile, admin: isAdmin && adminView } : null);
     showProjects(adminHome);
     get('admin-actions').hidden = !adminHome;
@@ -198,13 +203,15 @@ async function initialize() {
     if (editing && !wasEditing) {
       picker.load(savedProfile.qualification, savedProfile.institution);
       phone.load(savedProfile.phone);
+      residence.load(savedProfile);
       for (const name of ['firstName', 'lastName']) get(name).value = savedProfile[name] || '';
     }
     refreshForm();
   }
 
   function sameProfile(values) {
-    return savedProfile && values.phone === savedProfile.phone && fields.every(id => values[id] === savedProfile[id]) &&
+    return savedProfile && values.phone === savedProfile.phone &&
+      [...fields, 'country', 'state', 'city'].every(id => values[id] === savedProfile[id]) &&
       Object.entries(values.qualification).every(([k, value]) => savedProfile.qualification[k] === value);
   }
   function refreshForm() {
@@ -218,7 +225,7 @@ async function initialize() {
     const values = Object.fromEntries(fields.map(id => [id, get(id).value.trim()]));
     const qualification = picker.read();
     if (get('independent').checked) values.institution = 'Independent';
-    return { ...values, phone: phone.read(), qualification };
+    return { ...values, ...residence.read(), phone: phone.read(), qualification };
   }
 
   function clearValidation() {
@@ -318,6 +325,7 @@ async function initialize() {
     avatar.bind(null);
     saving = false;
     profile.reset();
+    residence.load();
     emailForm.reset();
     emailMessage.textContent = '';
     get('retry').hidden = true;
@@ -348,6 +356,7 @@ async function initialize() {
       if (stored && !savedProfile) {
         picker.load(stored.qualification, stored.institution);
         phone.load(stored.phone);
+        residence.load(stored);
         for (const field of ['firstName', 'lastName']) get(field).value = stored[field] || '';
       }
       if (savedProfile && returnReview) return location.replace(reviewPath(returnReview));

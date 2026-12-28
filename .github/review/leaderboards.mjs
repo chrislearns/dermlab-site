@@ -1,4 +1,4 @@
-import { calendar } from './competitions.mjs';
+import { calendar, validPoints } from './competitions.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { authorize, requireThat, timestamp } from './batches.mjs';
@@ -12,6 +12,7 @@ export const schedules = [
     startsAt: '2026-12-01T00:00:00-05:00',
     endsBefore: '2027-02-01T00:00:00-05:00',
     prize: 'Dermatology Surprise Gift Box',
+    pointsPerPhoto: 10,
     trophyRanks: [1, 2],
   },
 ];
@@ -19,6 +20,8 @@ export const schedules = [
 export function periods(entries) {
   const result = [];
   for (const item of entries) {
+    if (item.pointsPerPhoto !== undefined && !validPoints(item.pointsPerPhoto))
+      throw Error('Invalid points per photo');
     const from = Date.parse(item.startsAt);
     const until = Date.parse(item.endsBefore);
     const same = (p) => item.project === p.project && item.task === p.task;
@@ -37,7 +40,8 @@ export function periods(entries) {
 }
 
 export const contests = periods(schedules);
-const active = (period, project, now) => period.project === project && period.from <= now && now < period.until;
+const active = (period, project, now) =>
+  period.project === project && period.from <= now && now < period.until;
 const boardRef = (ref, period) => ref.collection('leaderboards').doc(period.id);
 const entry = (ref, uid) => ref.collection('participants').doc(uid);
 
@@ -281,6 +285,15 @@ async function standings(ctx, board, p, admin) {
   return ctx.db.runTransaction(
     async (tx) => {
       await authorize(ctx, tx, admin);
+      const latest = await calendar(tx, ctx.ref, ctx.contests);
+      requireThat(
+        latest.revision === ctx.calendarRevision,
+        409,
+        'The schedule changed. Refresh the leaderboard.',
+      );
+      // Always store eligible photos as units. Apply the selected period's rate only at read time.
+      // An edit therefore affects the entire period without rewriting votes, ranks or undo events.
+      const { pointsPerPhoto } = p;
       const rows = [];
       const candidates = board.collection('participants').where('score', '>', 0).orderBy('score', 'desc');
       let last;
@@ -313,7 +326,7 @@ async function standings(ctx, board, p, admin) {
           const first = person?.firstName?.trim().split(/\s+/)[0] || 'Reviewer';
           const initial = Array.from(person?.lastName?.trim() || '')[0];
           const photo = photos[i].get('thumbnail');
-          const score = row.get('score');
+          const score = row.get('score') * pointsPerPhoto;
           const previous = leaders.at(-1);
           leaders.push({
             ...(admin ? { member: row.id } : {}),
@@ -331,13 +344,14 @@ async function standings(ctx, board, p, admin) {
       if (!admin) {
         const [own, waiting] = await tx.getAll(entry(board, ctx.user.uid), pending(ctx, ctx.user.uid));
         personal = {
-          score: own.get('score') || 0,
-          pending: waiting.get('score') || 0,
+          score: (own.get('score') || 0) * pointsPerPhoto,
+          pending: (waiting.get('score') || 0) * pointsPerPhoto,
           excluded: !!own.get('excluded'),
         };
       }
       return {
         endDate: p.endDate,
+        pointsPerPhoto,
         winners,
         prize,
         trophyRanks,

@@ -61,9 +61,15 @@ In the admin project view, choose **Leaderboard settings** to edit the prize and
 
 ### Scoring and scheduling
 
-The timestamp of the decision that finalized the photo determines the competition period. An open photo adds to the reviewer's private pending count. All active credits including Unsure and late credits qualify when the photo reaches a final decision. If a decision is undone, points return to pending until a new final decision. A decision outside a scheduled contest adds no contest points. Undo removes credit. A same-tier overturn removes one point, even if the vote also has a higher-tier overturn. A higher-tier change alone preserves credit. A correction can restore it. Personal totals and adjudication records are independent. Equal scores share a rank. The system does not select a prize recipient in a tie.
+The timestamp of the decision that finalized the photo determines the competition period. An open photo adds to the reviewer's private pending count. All active credits including Unsure and late credits qualify when the photo reaches a final decision. If a decision is undone, points return to pending until a new final decision. A decision outside a scheduled contest adds no contest points. Undo removes credit. A same-tier overturn removes the points for that photo, even if the vote also has a higher-tier overturn. A higher-tier change alone preserves credit. A correction can restore it. Personal totals and adjudication records are independent. Equal scores share a rank. The system does not select a prize recipient in a tie.
 
-Before a new contest starts, add nonoverlapping periods to the server schedule in `.github/review/leaderboards.mjs` and publish through the normal release process. Specify the project, task, first midnight, exclusive midnight after the last day, prize and trophy ranks. Include the applicable UTC offset at each boundary. Keep previous ranges for admin lookup. Each period has its own scores, settings, audit events and exclusions. Authorized reads advance two transactional cursors through new reviews and undo events. They recalculate only the affected photos from the authoritative ledger. An admin can still see corrected results for photos finalized during a closed contest. No client has direct access to the underlying ledger or counters.
+In **Admin → Manage leaderboard**, set one to ten winners and a prize for each winner. Trophy positions are separate. The asterisk and info button beside the prize open the same disclaimer on the card and in the expanded phone view. DermLab may withhold a prize in extenuating circumstances or offer a gift card when shipping costs or other logistics make delivery impractical. The calendar uses Eastern time, including daylight saving transitions. The end day is inclusive. Schedule future periods before their first day. They can be edited or cancelled until they start. Current start dates and past settings are locked. An admin can change the current end date through today without moving existing points. No two competitions for the same task can overlap. The calendar preserves each competition's stable ID across edits, preventing a reset of scores or exclusions.
+
+**Eligibility** lists approved members, including people who have no points. Excluding or restoring a member affects only the selected competition. Use **History** to review past rankings. Scores still reflect corrections and approved membership. Each update checks authorization and the revision before writing its own audit event. Public and direct client reads of the scoring records are disabled.
+
+The first Derm1M period awards 10 points per eligible photo. The manager sets a positive whole number of points per photo for each competition. Standings and the private pending estimate use that rate. Finalization uses the rate of the period in which the decision occurred. Editing the current rate rescales every eligible credit in that competition. Stored photo counts are unchanged.
+
+The initial server schedule supplies the first period until the first calendar edit. Authorized reads advance transactional cursors through new votes and undo events. They recalculate only affected photos from the ledger.
 
 A member's + count covers their own pending credits across contests. Only the validated score is shared. The pending count follows open photos into the next period and is never added to a closed period simply because of the vote date.
 
@@ -72,6 +78,14 @@ A member's + count covers their own pending credits across contests. Only the va
 Choose **Invite a friend** on the project page or in the pending points dialog. One shareable link per member and project opens the application page, showing the inviter's first name and last initial. It grants no access. Only active public or unlisted projects taking applications can resolve links from approved members. The project must still pass its normal eligibility checks.
 
 **View invites** in the admin project view lists link opens, referred applications and their current approval status. Each page load counts once, including repeat visits. The referral is saved with the first application. Opening a link alone doesn't identify the visitor in the report. No email is sent.
+
+## Profile and admin notices
+
+Country is required independently of the phone prefix. A US location also requires a state, district or territory. City is optional. Leaving the US clears the old state. Only the account and an authorized project admin opening an approved member profile see those fields. They are omitted from shared standings and application records. Existing members complete missing fields without re-signing the current agreement.
+
+A red badge leads admins from the project switch through the application queue. The count excludes an application the admin cannot decide themselves. It refreshes on return, after decisions and every 45 seconds while the page is visible. Queries are limited to 50 entries and show the count as a lower bound at that threshold.
+
+Admin-only release alerts appear at 90% of distinct photos with an active review, and separately at 90% resolved or beyond Tier 1. The indicators follow live state, so an undo or new release can clear them. Admins in member mode see a notification dot on the Admin switch. The admin project page and review dashboard show the details. A completed set is ready for the next manual release. The existing confirmation and single-active-batch controls stay in force.
 
 ## Applicant status
 

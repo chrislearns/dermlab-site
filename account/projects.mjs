@@ -91,6 +91,14 @@ export function projects(db, sdk) {
         if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) changed(snapshot.data());
       }, failed);
     },
+    async pendingCount(id, skipOwn) {
+      const pending = query(collection(project(id), 'applications'), where('status','==','pending'), limit(50));
+      const total = (await sdk.getCountFromServer(pending)).data().count;
+      if (!total) return '';
+      const own = skipOwn && (await getDocFromServer(application(id, skipOwn))).data()?.status === 'pending';
+      const due = total - (own ? 1 : 0);
+      return due ? String(due) + (total === 50 ? '+' : '') : '';
+    },
     applications: (id, status = 'pending', after) =>
       page(collection(project(id), 'applications'), [where('status', '==', status)], after),
     // Include the attempt shown to the reviewer. Rules forbid changing it on a decision.

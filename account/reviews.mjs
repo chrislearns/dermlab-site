@@ -1,5 +1,5 @@
 import { describe, eligibleType } from './qualification.mjs?v=16';
-import { portrait } from './members.mjs?v=2';
+import { portrait } from './members.mjs?v=3';
 const states = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', revoked: 'Revoked' };
 
 function node(tag, text = '', style = '') {
@@ -41,7 +41,7 @@ function submission(data) {
   return copy;
 }
 
-export function applicationReview(api, canApproveOwn = () => false, members) {
+export function applicationReview(api, canApproveOwn = () => false, members, badges) {
   const dialog = node('dialog');
   dialog.id = 'review-dialog';
   dialog.setAttribute('aria-labelledby', 'review-title review-project');
@@ -89,6 +89,7 @@ export function applicationReview(api, canApproveOwn = () => false, members) {
         load();
       }, '');
       filter.value = key;
+      if (key === 'pending' && !watchAssignment && project.status === 'active') badges.mark(project.id, filter);
       filters.append(filter);
     }
 
@@ -177,6 +178,7 @@ export function applicationReview(api, canApproveOwn = () => false, members) {
           try {
             await api.decide(project.id, doc.id, user, outcome, data.attempt, independent && check.checked);
             if (!current()) return;
+            badges.refresh(project.id);
             row.remove();
             notice.textContent = person + ' was ' + outcome + '.' +
               (!list.childElementCount && more.hidden ? ' No pending applications.' : '');
@@ -216,6 +218,7 @@ export function applicationReview(api, canApproveOwn = () => false, members) {
       loading = refresh.disabled = true;
       list.inert = true;
       try {
+        if (!after && !watchAssignment) badges.refresh(project.id);
         const { docs } = await api.applications(project.id, status, after);
         if (!current()) return;
         const added = new Map();

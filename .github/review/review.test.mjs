@@ -1184,9 +1184,11 @@ test('leaderboard periods include the entire final Eastern day and switch withou
   assert.equal(winter.from,Date.parse('2026-12-01T05:00Z'));
   assert.equal(winter.until,Date.parse('2027-02-01T05:00Z'));
   assert.equal(winter.endDate,'2027-01-31');
+  assert.equal(winter.pointsPerPhoto,10);
+  assert.throws(()=>periods([{...winter,pointsPerPhoto:0}]));
   assert.throws(()=>periods([winter,winter]));
   const schedule=periods([{...winter,project:f.project},
-    {...winter,project:f.project,startsAt:winter.endsBefore,endsBefore:'2027-03-01T00:00:00-05:00'}]);
+    {...winter,project:f.project,pointsPerPhoto:3,startsAt:winter.endsBefore,endsBefore:'2027-03-01T00:00:00-05:00'}]);
   let now=winter.from-1;
   const run=createService({db,projects:f.projects,schedule,clock:()=>now,store:f.store});
   const fetch=()=>run({email:'test@example.test',uid:f.uid('a'),email_verified:true},
@@ -1204,9 +1206,9 @@ test('leaderboard periods include the entire final Eastern day and switch withou
   await batch.commit();
   // A January Unsure and a later credit are both validated by February's decision.
   const wait=await fetch();
-  assert.deepEqual(wait.leaderboard.personal,{score:2,pending:1,excluded:false});
+  assert.deepEqual(wait.leaderboard.personal,{score:20,pending:10,excluded:false});
   now=winter.until;
-  assert.equal((await fetch()).leaderboard.leaders[0].score,1);
+  assert.equal((await fetch()).leaderboard.leaders[0].score,3);
   const end={final:'yes',decisionActions:['zearly','close']};
   const done=db.batch();
   done.update(votes.doc('zearly'),end);
@@ -1214,13 +1216,13 @@ test('leaderboard periods include the entire final Eastern day and switch withou
   done.set(votes.doc('late'),{batch:'00',photo:'later',at:new Date(winter.until+2),active:true,uid:f.uid('c'),counted:false});
   await done.commit();
   const completed=(await fetch()).leaderboard;
-  assert.deepEqual(completed.personal,{score:2,pending:0,excluded:false});
-  assert.deepEqual(completed.leaders.map(r=>r.score),[2,1,1]);
+  assert.deepEqual(completed.personal,{score:6,pending:0,excluded:false});
+  assert.deepEqual(completed.leaders.map(r=>r.score),[6,3,3]);
   assert.equal((await fetch()).leaderboard.endDate,'2027-02-28');
   const past=await run({email:'test@example.test',uid:f.uid('admin'),email_verified:true},
     {project:f.project,task:'relevance',action:'leaderboard',admin:true,period:schedule[0].id});
   assert.equal(past.leaderboard.ended,true);
-  assert.equal(past.leaderboard.leaders[0].score,2);
+  assert.equal(past.leaderboard.leaders[0].score,20);
   assert.equal(past.leaderboard.periods.length,2);
 });
 
@@ -1365,21 +1367,27 @@ test('admin calendar manages dates, winners, upcoming eligibility and history wh
   assert.equal(first.today,'2027-01-20');
   assert.equal(original.status,'current');
   assert.equal(original.winners,1);
+  assert.equal(original.pointsPerPhoto,10);
   const vote=f.ref.collection('votes').doc('decider');
   await vote.set({batch:'00',photo:'test',uid:f.uid('a'),active:true,at:new Date(now-10000),decisionActions:[vote.id],final:'yes'});
   const live=async()=> (await call('a','leaderboard')).leaderboard;
-  assert.equal((await live()).leaders[0].score,1);
-  const edit={revision:0,appearanceRevision:0,period:original.id,startDate:original.startDate,endDate:'2027-02-07',prize:'Gift',trophyRanks:[1,2],winners:2};
+  assert.equal((await live()).leaders[0].score,10);
+  const edit={revision:0,appearanceRevision:0,period:original.id,startDate:original.startDate,endDate:'2027-02-07',prize:'Gift',pointsPerPhoto:25,trophyRanks:[1,2],winners:2};
   for(const values of [{startDate:'2026-12-02'},{endDate:'2027-01-19'},{endDate:'2027-02-30'},{winners:0},{winners:11},{winners:2.1},{trophyRanks:[1,1]}])
     await rejects(save({...edit,...values}),400);
+  for (const pointsPerPhoto of [0,-1,1.2,'10',null,true,1000001])
+    await rejects(save({...edit,pointsPerPhoto}),400);
+  await rejects(call('a','leaderboard',{pointsPerPhoto:200}),400);
   await rejects(save({...edit,cancel:true}),409);
   await save(edit);
   await rejects(save(edit),409);
   const changed=await live();
-  assert.equal(changed.leaders[0].score,1);
+  assert.equal(changed.leaders[0].score,25);
+  assert.equal(changed.personal.score,25);
+  assert.equal((await get()).periods[0].pointsPerPhoto,25);
   assert.equal(changed.winners,2);
   assert.equal(changed.endDate,'2027-02-07');
-  const future={...edit,period:undefined,revision:1,startDate:'2027-02-08',endDate:'2027-03-14',winners:3};
+  const future={...edit,period:undefined,revision:1,startDate:'2027-02-08',endDate:'2027-03-14',winners:3,pointsPerPhoto:5};
   await rejects(save({...future,startDate:'2027-02-07'}),409);
   await rejects(save({...future,startDate:first.today}),400);
   const next=await save(future);
@@ -1390,15 +1398,16 @@ test('admin calendar manages dates, winners, upcoming eligibility and history wh
   assert.doesNotMatch(JSON.stringify(person),/email|phone|city|pending|qualification/);
   await admin('setLeaderboardExclusion',{period:next.period,member:person.id,revision:0,excluded:true});
   assert.equal((await members()).find(p=>p.id===person.id).excluded,true);
-  assert.equal((await live()).leaders[0].score,1);
+  assert.equal((await live()).leaders[0].score,25);
   await save({...future,period:next.period,revision:2,appearanceRevision:1,endDate:'2027-03-15'});
   const cancel=await save({...future,startDate:'2027-03-16',endDate:'2027-03-17',revision:3});
   await save({...cancel,appearanceRevision:1,cancel:true});
   now=Date.parse('2027-02-08T00:00:00-05:00');
   assert.equal((await live()).winners,3);
+  assert.equal((await live()).pointsPerPhoto,5);
   assert.equal((await live()).personal.excluded,true);
   assert.deepEqual((await get()).periods.map(r=>r.status),['current','past']);
-  assert.equal((await admin('leaderboard',{period:original.id})).leaderboard.leaders[0].score,1);
+  assert.equal((await admin('leaderboard',{period:original.id})).leaderboard.leaders[0].score,25);
   await rejects(save({...edit,revision:5,appearanceRevision:1}),409);
   await rejects(admin('setLeaderboardExclusion',{period:original.id,member:person.id,revision:0,excluded:true}),409);
   now=Date.parse('2027-03-16T00:00:00-04:00');

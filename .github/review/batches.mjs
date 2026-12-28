@@ -86,8 +86,7 @@ const states = new Set('AK|AL|AR|AS|AZ|CA|CO|CT|DC|DE|FL|GA|GU|HI|IA|ID|IL|IN|KS
 
 export function completeAccount(data) {
   return data?.agreement?.version === 2 && !!data.agreement.acceptedAt?.toMillis &&
-    (!Object.hasOwn(data, 'country') || (countries.has(data.country) &&
-      (data.country === 'US' ? states.has(data.state) : !Object.hasOwn(data, 'state')))) &&
+    countries.has(data.country) && (data.country === 'US' ? states.has(data.state) : !Object.hasOwn(data, 'state')) &&
     typeof data.phone === 'string' && /^\+[1-9]\d{3,14}$/.test(data.phone);
 }
 

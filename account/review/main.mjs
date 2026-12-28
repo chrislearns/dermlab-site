@@ -1,6 +1,6 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { profileIssues } from '../qualification.mjs?v=17';
+import { profileIssues } from '../qualification.mjs?v=18';
 import { hasCurrentAgreement } from '../agreement.mjs?v=12';
 import {
   doc,
@@ -8,8 +8,8 @@ import {
   getFirestore,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import { review } from './review.mjs?v=7';
-import { management } from './admin.mjs?v=5';
+import { review } from './review.mjs?v=8';
+import { management } from './admin.mjs?v=6';
 import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=2';
 
 const target = reviewTarget(location.search, true);
@@ -36,7 +36,7 @@ function lock(message, signIn = false) {
   get('gate').hidden = false;
   get('gateTitle').textContent = signIn ? 'Sign in to review' : 'Review unavailable';
   get('gateNote').textContent = signIn
-    ? 'Use your approved DermLab account to open your own queue.'
+    ? 'Use your approved DermLab account to review photos.'
     : message;
   get('continue').textContent = signIn ? 'Sign in to DermLab' : 'Return to project';
   get('continue').href = signIn ? signInPath(target) : '/account/#project/derm1m-review';

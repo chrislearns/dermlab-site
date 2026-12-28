@@ -3,7 +3,7 @@ import { audience } from './qualification.mjs?v=16';
 import { projectEditor, scheduleLabel, audiences, projectCopy, synopsisCopy } from './project-details.mjs?v=17';
 
 // Drop results from an earlier screen or session, even if a read finishes after sign-out.
-export function overview(projects, review, members) {
+export function overview(projects, review, members, badges) {
   const panel = document.getElementById('project-panel');
   const list = document.getElementById('project-list');
   const status = document.getElementById('project-status');
@@ -59,6 +59,7 @@ export function overview(projects, review, members) {
     roster.textContent = 'View members';
     roster.setAttribute('aria-haspopup','dialog');
     roster.onclick = () => members(project);
+    if (project.status === 'active') badges.mark(project.id, summary, reviewButton);
     actions.append(roster, reviewButton, edit);
     if (screeningProject) {
       const manage = document.createElement('a');

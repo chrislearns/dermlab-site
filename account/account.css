@@ -179,3 +179,21 @@ h1 em:empty:after{content:none}
 #phoneCountry{width:100%;height:50px;min-width:0;padding:0 10px;border:1px solid #ffffff36;border-radius:12px;background:#161514;color:white;font:400 16px DM,Arial,sans-serif;text-overflow:ellipsis}
 #phone-help{grid-column:1/-1;font-size:13px;line-height:1.45;color:var(--muted)}
 @media(max-width:530px){.phone-fields{grid-template-columns:1fr;gap:12px}}
+
+.location-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;align-items:start;margin-top:17px}
+.location-fields:has(#state:enabled) label:last-child{grid-column:1/-1}
+.location-fields select{width:100%;min-width:0;height:50px;padding:0 12px;border:1px solid #ffffff36;border-radius:12px;background:#161514;color:white;font:400 16px DM,Arial,sans-serif;text-overflow:ellipsis}
+@media(max-width:530px){.location-fields{grid-template-columns:1fr;gap:12px}}
+
+.approval-badge{display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;height:21px;min-width:21px;padding:0 6px;margin-left:6px;border-radius:99px;color:white;background:#ef263b;box-shadow:0 0 0 2px #181414;font:650 12px/1 DM,Arial,sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums;pointer-events:none}
+#admin-view{position:relative}
+#admin-view .approval-badge{position:absolute;right:-7px;top:-7px;margin:0;height:23px;min-width:23px;font-size:13px}
+#project-list .approval-badge,.review-tools .approval-badge{margin-left:0}
+.review-tools button:has(.approval-badge){gap:7px}
+#project-list summary:has(.approval-badge){gap:9px}
+@media(max-width:400px){.review-tools button[aria-pressed]:has(.approval-badge){padding-inline:5px;gap:4px}}
+
+.release-alerts:not([hidden]){display:grid;gap:5px;margin:17px 0;border:1px solid #ff906057;background:#ff81451a;border-radius:16px;padding:15px 18px;color:#e9dfd8;font:400 14px/1.4 DM,Arial,sans-serif}
+.release-alerts strong{font:580 17px/1.25 DM,Arial,sans-serif;letter-spacing:-.02em;color:#ffb086}
+.release-alerts strong:before{content:"";display:inline-block;vertical-align:2px;margin-right:9px;width:9px;height:9px;border-radius:50%;background:#ff4a50}
+#admin-view.release-due:not(:has(.approval-badge)):after{content:"";position:absolute;top:-2px;right:0;width:13px;height:13px;border-radius:50%;background:#ff3548;box-shadow:0 0 0 2px #151313}

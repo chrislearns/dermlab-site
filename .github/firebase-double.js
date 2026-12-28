@@ -87,7 +87,12 @@ const entries = name => Object.entries(state.records || {})
   .filter(([key]) => key.startsWith(name+'/') && !key.slice(name.length+1).includes('/'));
 export const documentId = () => 'proposalIds';
 export const orderBy = field => ({ order:field });
-export const getCountFromServer = async name => ({data:()=>({count:entries(name).length})});
+export const getCountFromServer = async input => {
+  if (typeof input === 'string') return {data:()=>({count:entries(input).length})};
+  if (!state.admin || input.count !== 50 || input.status?.[0] !== 'pending') throw Error('Unexpected count');
+  const count = entries(input.name).filter(([,data]) => data.status==='pending').length;
+  return {data:()=>({count:Math.min(count,input.count)})};
+};
 export function onSnapshot(path, options, change, fail) {
   if (typeof path !== 'string') {
     if (!state.admin || path.count!==1) throw Error('Unauthorized listener');

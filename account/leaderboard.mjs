@@ -1,5 +1,6 @@
-import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=1';
-import { portrait } from './members.mjs?v=2';
+import { manageCompetitions } from './competitions.mjs?v=1';
+import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=2';
+import { portrait } from './members.mjs?v=3';
 
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';
 const date = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' });
@@ -21,7 +22,39 @@ function trophy(rank) {
   return cup;
 }
 
-function heading(board) {
+function prizeNotice() {
+  const dialog = el('dialog', 'prize-dialog');
+  dialog.setAttribute('aria-label', 'Prize disclaimer');
+  const close = el('button', 'contest-close', 'Close');
+  close.type = 'button';
+  close.onclick = () => dialog.close();
+  dialog.append(
+    close,
+    el('h2', '', 'Prize disclaimer'),
+    el('p', '', 'DermLab reserves the right to withhold a prize in extenuating circumstances.'),
+    el(
+      'p',
+      '',
+      'If shipping costs or other logistical challenges make it impractical to send the gift box, we may offer a gift card instead.',
+    ),
+  );
+  return dialog;
+}
+
+function prizeTitle(prize, notice) {
+  const title = el('strong', '', prize);
+  const info = el('button', 'prize-info');
+  info.type = 'button';
+  info.setAttribute('aria-label', 'Prize disclaimer');
+  info.setAttribute('aria-haspopup', 'dialog');
+  info.innerHTML =
+    '<span aria-hidden="true">*</span><svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.5"/><path d="M10 9v5M10 6v.2" stroke-width="2"/></svg>';
+  info.onclick = () => notice.showModal();
+  title.append(info);
+  return title;
+}
+
+function heading(board, notice) {
   const box = el('div', 'contest-heading');
   const title = el('h2', 'contest-end', board.ended ? 'Ended on ' : 'Ends on ');
   const end = el('time', '', date.format(new Date(board.endDate + 'T00:00:00Z')));
@@ -33,73 +66,20 @@ function heading(board) {
     '<svg aria-hidden="true" viewBox="0 0 105 91" stroke="none"><g fill="#ffd697"><path d="M18 8q0 10-9 10 9 0 9 10 0-10 9-10-9 0-9-10M92 40q0 8-7 8 7 0 7 8 0-8 7-8-7 0-7-8M81 2q0 6-6 6 6 0 6 6 0-6 6-6-6 0-6-6"/><circle cx="12" cy="57" r="2"/><circle cx="92" cy="26" r="1.6"/></g><g transform="rotate(10 54 47)"><path d="M50 33C6 36 28-6 48 22l5 10c9-35 44-13 13 0Z" fill="#9a3525" stroke="#ffba79" stroke-width="6"/><path d="M25 40h57v33l-20 11-37-8Z" fill="#ff7140"/><path d="M62 49l20-9v33L62 84Z" fill="#ba3725"/><path d="M25 41l57-1v12L62 62l-37-9Z" fill="#832119" opacity=".48"/><path d="M39 49l11 2v30L39 79zm30 5 6-3v26l-6 3Z" fill="#ffd38e"/><path d="M20 34l23-9 44 7-24 11Z" fill="#ffb77a"/><path d="M20 34l43 9v14l-43-9Z" fill="#ff8550"/><path d="M63 43l24-11v14L63 57Z" fill="#e05434"/><path d="M35 37l23-10 11 2-23 10v14l-11-2Z" fill="#ffe4a1"/><path d="M32 29l39 10v14l7-3V36L39 27Z" fill="#ffcd82"/><circle cx="53" cy="30" r="5.6" fill="#ffdf9a"/></g></svg>';
   const copy = el('div', 'prize-copy');
   copy.append(
-    el('span', '', board.ended ? 'Contest prize' : 'The winner gets a'),
-    el('strong', '', board.prize),
+    el(
+      'span',
+      '',
+      board.ended
+        ? 'Contest prize'
+        : board.winners > 1
+          ? 'Top ' + board.winners + ' reviewers each get a'
+          : 'The winner gets a',
+    ),
+    prizeTitle(board.prize, notice),
   );
   prize.append(copy, gift);
   box.append(title, prize);
   return box;
-}
-
-function settings(board, save) {
-  const editor = el('dialog', 'contest-settings');
-  editor.setAttribute('aria-label', 'Leaderboard settings');
-  const form = el('form', '');
-  const title = el('h2', '', 'Leaderboard settings');
-  const name = el('label', '', 'Prize');
-  const prize = el('input', '');
-  prize.maxLength = 68;
-  prize.required = true;
-  prize.value = board.prize;
-  name.append(prize);
-  const medals = el('fieldset', '');
-  medals.append(el('legend', '', 'Show trophies beside these places'));
-  const ranks = el('div', 'trophy-options');
-  for (let rank = 1; rank <= 10; rank++) {
-    const label = el('label', '');
-    const box = el('input', '');
-    box.type = 'checkbox';
-    box.value = rank;
-    box.checked = board.trophyRanks.includes(rank);
-    label.append(box, el('span', '', rank));
-    ranks.append(label);
-  }
-  medals.append(ranks);
-  const hint = el('p', '', 'Trophies are for recognition. The winner receives the prize.');
-  const status = el('p', '');
-  status.setAttribute('role', 'status');
-  const actions = el('div', 'actions');
-  const submit = el('button', 'primary', 'Save settings');
-  const cancel = el('button', 'text', 'Cancel');
-  cancel.type = 'button';
-  cancel.onclick = () => editor.close();
-  actions.append(submit, cancel);
-  form.append(title, name, medals, hint, status, actions);
-  editor.append(form);
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    if (!prize.value.trim()) {
-      prize.focus();
-      status.textContent = 'Enter a prize.';
-      return;
-    }
-    const trophyRanks = Array.from(ranks.querySelectorAll(':checked'), (input) => Number(input.value));
-    submit.disabled = cancel.disabled = true;
-    status.textContent = 'Saving…';
-    try {
-      await save({
-        period: board.id,
-        appearanceRevision: board.appearanceRevision,
-        prize: prize.value.trim(),
-        trophyRanks,
-      });
-      editor.close();
-    } catch {
-      status.textContent = 'Could not save. Reopen settings to check for changes.';
-      cancel.disabled = submit.disabled = false;
-    }
-  };
-  return editor;
 }
 
 function pendingScore(personal, help) {
@@ -153,7 +133,8 @@ function ranking(board, openMember, help, expanded = false) {
     list.append(row);
   }
   if (leaders.length) box.append(labels, list);
-  else box.append(el('p', 'contest-empty', 'The first scores will appear when photos reach a final decision.'));
+  else
+    box.append(el('p', 'contest-empty', 'The first scores will appear when photos reach a final decision.'));
   if (board.personal && !openMember) {
     const i = leaders.findIndex((item) => item.you);
     if (i < 0 || (i >= 3 && !expanded)) {
@@ -191,7 +172,8 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
   };
   host.querySelector('.screening-panel').after(card);
   const panel = el('div', 'contest-content');
-  card.append(panel, modal);
+  const notice = prizeNotice();
+  card.append(panel, modal, notice);
   let timer,
     waiting = false,
     retries = 0,
@@ -199,12 +181,32 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
     editor;
   const admin = !!openMember;
   const invite = () => inviteFriend(host, send, target);
-  const help = (n) => pendingHelp(host, n, invite);
+
   const link = el('button', 'text project-invite', admin ? 'View invites' : 'Invite a friend');
   link.type = 'button';
   link.setAttribute('aria-haspopup', 'dialog');
   link.onclick = () => (admin ? inviteReport(host, send) : invite());
   host.querySelector('.screening-panel').append(link);
+  let manage;
+  function openManager(id) {
+    if (!active() || editor?.open) return;
+    editor = manageCompetitions(
+      host,
+      send,
+      () => {
+        chosen = undefined;
+        load();
+      },
+      id,
+    );
+  }
+  if (admin) {
+    manage = el('button', 'text manager-link', 'Manage leaderboard');
+    manage.type = 'button';
+    manage.setAttribute('aria-haspopup', 'dialog');
+    manage.onclick = () => openManager();
+    host.querySelector('.project-actions').append(manage);
+  }
   async function send(input) {
     const token = await user.getIdToken();
     const response = await fetch(endpoint, {
@@ -217,15 +219,19 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
       signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
     });
     if ([401, 403].includes(response.status)) stop();
-    if (!response.ok) throw Error();
+    if (!response.ok) {
+      const error = new Error();
+      if ([400, 409].includes(response.status)) error.display = (await response.json()).error;
+      throw error;
+    }
     return response.json();
   }
   const controller = new AbortController();
   const { signal } = controller;
   const active = () => current() && !signal.aborted;
   function hide() {
+    if (notice.open) notice.close();
     if (modal.open) modal.close();
-    if (editor?.open) editor.close();
     body.replaceChildren();
     panel.replaceChildren();
     card.hidden = true;
@@ -236,6 +242,9 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
     hide();
     card.remove();
     link.remove();
+    manage?.remove();
+    editor?.close();
+    editor?.remove();
     for (const dialog of host.querySelectorAll('.invite-dialog')) {
       dialog.close();
       dialog.remove();
@@ -246,17 +255,18 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
     if (active()) timer = setTimeout(load, ms);
   }
   function paint(board) {
+    const help = (n) => pendingHelp(host, n, invite, board.pointsPerPhoto ?? 1);
     const more = board.leaders.length > 0;
     expand.textContent = board.leaders.length > 3 ? 'View top 10' : 'View leaderboard';
-    panel.replaceChildren(heading(board), ranking(board, openMember, help));
+    panel.replaceChildren(heading(board, notice), ranking(board, openMember, help));
     if (!more && modal.open) modal.close();
     if (more) panel.append(expand);
     card.classList.toggle('expandable', more);
     card.hidden = false;
-    if (modal.open) body.replaceChildren(heading(board), ranking(board, openMember, help, true));
+    if (modal.open) body.replaceChildren(heading(board, notice), ranking(board, openMember, help, true));
     expand.onclick = () => {
       if (!active() || modal.open) return;
-      body.replaceChildren(heading(board), ranking(board, openMember, help, true));
+      body.replaceChildren(heading(board, notice), ranking(board, openMember, help, true));
       modal.showModal();
       modal.scrollTop = 0;
     };
@@ -283,18 +293,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
         const edit = el('button', 'text edit-contest', 'Leaderboard settings');
         edit.type = 'button';
         edit.setAttribute('aria-haspopup', 'dialog');
-        edit.onclick = () => {
-          editor = settings(board, async (data) => {
-            const next = await send({ action: 'setLeaderboardDisplay', ...data });
-            if (active()) paint({ ...board, ...next });
-          });
-          editor.onclose = () => {
-            editor.remove();
-            load();
-          };
-          card.append(editor);
-          editor.showModal();
-        };
+        edit.onclick = () => openManager(board.id);
         panel.append(edit);
       }
     }
