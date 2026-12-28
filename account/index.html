@@ -16,12 +16,12 @@
   <link rel="stylesheet" href="/account/reviews.css?v=12">
   <link rel="stylesheet" href="/account/collaboration.css?v=1">
   <link rel="stylesheet" href="/account/profile-photo.css?v=2">
-  <link rel="stylesheet" href="/account/leaderboard.css?v=3">
+  <link rel="stylesheet" href="/account/leaderboard.css?v=4">
   <link rel="stylesheet" href="/account/invites.css?v=1">
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="/account/account.js?v=24"></script>
+  <script type="module" src="/account/account.js?v=25"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -115,7 +115,7 @@
               <button type="button" id="original-photo" hidden>Download original</button>
               <button type="button" id="retry-photo" hidden>Retry</button>
             </div>
-            <p id="photo-help">JPG, PNG or WebP · Up to 10 MB<br> Project admins can see your thumbnail. It also appears beside your name on member leaderboards.</p>
+            <p id="photo-help">JPG, PNG or WebP · Up to 10 MB<br> Admins and approved members can see your thumbnail. Guest leaderboards show a blurred version without your name.</p>
           </div>
           <p id="photo-notice" role="status"></p>
         </div>

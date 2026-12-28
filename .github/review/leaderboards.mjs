@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { calendar, validPoints } from './competitions.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
@@ -281,6 +282,28 @@ async function advance(ctx, admin) {
   });
 }
 
+async function topRows(ctx, tx, board) {
+  const rows = [];
+  const candidates = board.collection('participants').where('score', '>', 0).orderBy('score', 'desc');
+  let last;
+  do {
+    const page = await tx.get((last ? candidates.startAfter(last) : candidates).limit(15));
+    const ranked = page.docs.filter((doc) => !doc.data().excluded);
+    if (ranked.length) {
+      const memberships = await tx.getAll(
+        ...ranked.map((doc) => ctx.root.collection('applications').doc(doc.id)),
+        { fieldMask: ['status', 'revokedAt', 'decidedAt'] },
+      );
+      for (const [i, doc] of ranked.entries()) {
+        if (accepted(memberships[i].data())) rows.push(doc);
+        if (rows.length === 10) break;
+      }
+    }
+    last = page.size === 15 && page.docs.at(-1);
+  } while (last && rows.length < 10);
+  return rows;
+}
+
 async function standings(ctx, board, p, admin) {
   return ctx.db.runTransaction(
     async (tx) => {
@@ -294,24 +317,7 @@ async function standings(ctx, board, p, admin) {
       // Always store eligible photos as units. Apply the selected period's rate only at read time.
       // An edit therefore affects the entire period without rewriting votes, ranks or undo events.
       const { pointsPerPhoto } = p;
-      const rows = [];
-      const candidates = board.collection('participants').where('score', '>', 0).orderBy('score', 'desc');
-      let last;
-      do {
-        const page = await tx.get((last ? candidates.startAfter(last) : candidates).limit(15));
-        const ranked = page.docs.filter((doc) => !doc.data().excluded);
-        if (ranked.length) {
-          const memberships = await tx.getAll(
-            ...ranked.map((doc) => ctx.root.collection('applications').doc(doc.id)),
-            { fieldMask: ['status', 'revokedAt', 'decidedAt'] },
-          );
-          for (const [i, doc] of ranked.entries()) {
-            if (accepted(memberships[i].data())) rows.push(doc);
-            if (rows.length === 10) break;
-          }
-        }
-        last = page.size === 15 && page.docs.at(-1);
-      } while (last && rows.length < 10);
+      const rows = await topRows(ctx, tx, board);
       const leaders = [];
       if (rows.length) {
         const profiles = rows.map((doc) => ctx.db.collection('profiles').doc(doc.id));
@@ -403,4 +409,110 @@ export async function leaderboard(ctx, input) {
     }
   }
   return { updating: true };
+}
+
+// Reduce to sixteen averaged colors before creating an entirely new WebP.
+// Neither the source pixels nor any profile metadata leave the service.
+async function guestPortrait(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length > 512 * 1024 || bytes.toString('ascii', 8, 12) !== 'WEBP')
+    return null;
+  try {
+    const colors = await sharp(bytes, { limitInputPixels: 256 * 256, failOn: 'warning' })
+      .flatten({ background: '#312d29' })
+      .toColourspace('srgb')
+      .resize(4, 4, { fit: 'cover', kernel: sharp.kernel.linear })
+      .raw()
+      .toBuffer();
+    for (let i = 0; i < colors.length; i++) colors[i] = Math.floor(colors[i] / 16) * 16 + 8;
+    const portrait = await sharp(colors, { raw: { width: 4, height: 4, channels: 3 } })
+      .resize(36, 36, { kernel: sharp.kernel.cubic })
+      .blur(4)
+      .webp({ quality: 50 })
+      .toBuffer();
+    return portrait.toString('base64');
+  } catch {
+    return null;
+  }
+}
+
+// A separate read-only view of the same published standings. Never accept
+// member IDs, historical periods, role switches or client-defined projections.
+export function leaderboardPreview(
+  db,
+  { project = 'derm1m-review', task = 'relevance', schedule = contests, clock = Date.now } = {},
+) {
+  const root = db.collection('projects').doc(project);
+  const ref = root.collection('tasks').doc(task);
+  const ctx = { db, root, ref, clock };
+  let pending,
+    cache,
+    expires = 0;
+  async function read() {
+    const summary = await db.runTransaction(
+      async (tx) => {
+        const [study, definition] = await tx.getAll(root, ref, {
+          fieldMask: ['privacy', 'status', 'activeVersion'],
+        });
+        if (
+          !definition.exists ||
+          study.get('status') !== 'active' ||
+          !['unlisted', 'anyone'].includes(study.get('privacy'))
+        )
+          return null;
+        const { periods } = await calendar(tx, ref, schedule);
+        const p = currentPeriod({ ...ctx, contests: periods });
+        if (!p) return null;
+        const board = boardRef(ref, p);
+        const { prize, winners, trophyRanks } = config(p, (await tx.get(board)).data());
+        const rows = await topRows(ctx, tx, board);
+        // Do not fetch a name, profile, avatar version or profile photo URL.
+        const images = rows.length
+          ? await tx.getAll(...rows.map((row) => db.doc('profiles/' + row.id + '/media/avatar')), {
+              fieldMask: ['thumbnail'],
+            })
+          : [];
+        return {
+          endDate: p.endDate,
+          endsAt: p.until,
+          prize,
+          winners,
+          trophyRanks,
+          rows: rows.map((row, i) => ({
+            score: row.get('score') * p.pointsPerPhoto,
+            bytes: images[i].get('thumbnail'),
+          })),
+        };
+      },
+      { readOnly: true },
+    );
+    if (!summary) return { leaderboard: null };
+    const { rows, endDate, endsAt, prize, winners, trophyRanks } = summary;
+    const leaders = [];
+    for (const { score, bytes } of rows) {
+      const prior = leaders.at(-1);
+      const rank = prior?.score === score ? prior.rank : leaders.length + 1;
+      leaders.push({ rank, score, blurred: await guestPortrait(bytes) });
+    }
+    if (clock() >= endsAt) return { leaderboard: null };
+    return { leaderboard: { endDate, endsAt, prize, winners, trophyRanks, leaders } };
+  }
+  return async (input) => {
+    requireThat(
+      input?.project === project && input?.task === task && Object.keys(input).length === 2,
+      400,
+      'Invalid preview',
+    );
+    if (cache && clock() < expires) return cache;
+    // Collapse concurrent guest traffic and retain only the sanitized response.
+    pending ??= read()
+      .then((result) => {
+        cache = result;
+        expires = Math.min(clock() + 10000, result.leaderboard?.endsAt ?? Infinity);
+        return result;
+      })
+      .finally(() => {
+        pending = undefined;
+      });
+    return pending;
+  };
 }

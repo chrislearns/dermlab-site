@@ -1215,7 +1215,18 @@ test('independent project applicants get an additional required review', async (
 
 test('unlisted Derm1M can be shared with guests and appears in signed-in discovery only', async ({ page, isMobile }) => {
   const requests=[];
+  const previewURL='https://dermlab-review-11533392174.us-central1.run.app/leaderboard-preview';
   page.on('request', r => { if (r.url().includes('.run.app/')) requests.push(r.url()); });
+  await page.route(previewURL,route=>{
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'content-type'};
+    const req=route.request();
+    if(req.method()==='OPTIONS') return route.fulfill({status:204,headers});
+    expect(req.headers().authorization).toBeUndefined();
+    expect(req.postDataJSON()).toEqual({project:'derm1m-review',task:'relevance'});
+    const leaders=Array.from({length:8},(_,i)=>({rank:i+1,score:930-i*10,blurred:i===0?tinyImage:null}));
+    return route.fulfill({headers,json:{leaderboard:{endDate:'2027-01-31',endsAt:Date.now()+100000,winners:3,
+      prize:'Dermatology Surprise Gift Box',trophyRanks:[1,2],leaders}}});
+  });
   const study = {...webStudy, id:'derm1m-review', name:'Derm1M Review', privacy:'unlisted'};
   await page.addInitScript(({profile,study}) => Object.assign(window.fakeFirebase, {profile, projects:[study]}), {profile,study});
   await page.goto('/account/#projects');
@@ -1227,10 +1238,28 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await expect(page.locator('.project-meta')).toContainText('Unlisted');
   const guest=page.getByRole('complementary',{name:'Leaderboard preview'});
   await expect(guest).toBeVisible();
-  await expect(guest.locator('.guest-row:visible')).toHaveCount(isMobile?3:10);
-  await expect(guest.locator('img,svg,canvas,video,[src],a,[title],[data-uid]')).toHaveCount(0);
-  expect(await guest.locator('.guest-rows').textContent()).toBe('12345678910');
-  expect(requests).toEqual([]);
+  const panel=guest.locator(':scope > .contest-content');
+  await expect(panel.locator('.ranking-row:visible')).toHaveCount(isMobile?3:8);
+  await expect(panel.locator('h2')).toHaveText('Ends on January 31, 2027');
+  await expect(panel.locator('.contest-prize')).toContainText('Dermatology Surprise Gift Box');
+  await expect(panel.locator('.ranking-score').first()).toHaveText('930');
+  await expect(panel.locator('.ranking-cup')).toHaveCount(2);
+  await expect(panel.locator('.leader-crown')).toHaveCount(1);
+  await expect(panel.locator('.ranking-gift + .ranking-score')).toHaveCount(3);
+  await expect(panel.locator('.ranking-name')).toHaveText(Array(8).fill(''));
+  await expect(panel.locator('.guest-portrait img')).toHaveCount(1);
+  await expect(panel.locator('[data-uid],.open-ranked-member,.pending-chip')).toHaveCount(0);
+  expect(new Set(requests)).toEqual(new Set([previewURL]));
+  if(isMobile){
+    await panel.getByRole('button',{name:'View leaderboard'}).tap();
+    const modal=guest.getByRole('dialog',{name:'Leaderboard',exact:true});
+    await expect(modal.locator('.ranking-row:visible')).toHaveCount(8);
+    await expect(modal.locator('.ranking-gift + .ranking-score')).toHaveCount(3);
+    await modal.getByRole('button',{name:'Close'}).tap();
+  }
+  await panel.getByRole('button',{name:'Prize disclaimer'}).click();
+  await expect(guest.getByRole('dialog',{name:'Prize disclaimer'})).toBeVisible();
+  await page.keyboard.press('Escape');
   await checkLayout(page);
   await expect(page.getByRole('link',{name:'Review photos'})).toHaveCount(0);
   await page.getByRole('button',{name:'Sign in to apply'}).click();
@@ -1271,7 +1300,7 @@ test('optional signup photo previews locally, waits for consent, and retries wit
   await signIn(page);
   await expect(page.locator('.photo-title')).toHaveText('Add a profile photo');
   await expect(page.locator('#photo-file')).not.toHaveAttribute('required');
-  await expect(page.locator('#photo-help')).toHaveText('JPG, PNG or WebP · Up to 10 MB Project admins can see your thumbnail. It also appears beside your name on member leaderboards.');
+  await expect(page.locator('#photo-help')).toHaveText('JPG, PNG or WebP · Up to 10 MB Admins and approved members can see your thumbnail. Guest leaderboards show a blurred version without your name.');
   await page.locator('#firstName').fill('Alex');
   await page.locator('#lastName').fill('Lee');
   await expect(page.locator('#initials')).toHaveText('AL');
@@ -1492,6 +1521,9 @@ test('the private leaderboard shows ten on desktop or three with an expandable p
   if(!isMobile)await expect(info).toBeFocused();
   await expect(card.locator('.ranking-row:visible')).toHaveCount(isMobile?3:10);
   await expect(card.locator('.ranking-cup')).toHaveCount(2);
+  await expect(card.locator('.ranking-row[data-rank="1"] .member-avatar')).toHaveCSS('outline-style','solid');
+  await expect(card.locator('.ranking-name span + .leader-crown')).toHaveCount(1);
+  await expect(card.locator('.ranking-gift + .ranking-score')).toHaveCount(3);
   await expect(card.locator('.ranking-self small')).toHaveText('You');
   await expect(card.locator('.ranking-score').first()).toHaveText('325');
   await expect(card.locator('.member-avatar img')).toHaveCount(1);
