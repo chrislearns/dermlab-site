@@ -42,6 +42,7 @@ jobs:
         run: |
           mkdir -p dist/client
           cp -R index.html style.css lab.js assets account dist/client/
+          node .github/project-links.mjs --check
           test -s dist/client/index.html
           test -s dist/client/account/index.html
           node --input-type=module --check < dist/client/account/account.js
