@@ -12,24 +12,27 @@ async function visit(page, mode = '', status = 'open', hash = '') {
     status,
     votes: [],
     events: [],
-    acknowledged: false,
+    acknowledged: mode === 'tutorial',
     admin: mode === 'admin',
     extraTiers: [],
   };
-  await page.addInitScript((admin) => {
-    Object.assign(window.fakeFirebase, {
-      initialSession: true,
-      admin,
-      profile: {
-        firstName: 'Alex',
-        lastName: 'Lee',
-        institution: 'Lab',
-        qualification: { type: 'attending', email: 'a@hospital.org' },
-        agreement: { version: 2, acceptedAt: 'server-time' },
-      },
-      records: { 'projects/derm1m-review/applications/sample': { status: 'accepted' } },
-    });
-  }, !!mode);
+  await page.addInitScript(
+    (admin) => {
+      Object.assign(window.fakeFirebase, {
+        initialSession: true,
+        admin,
+        profile: {
+          firstName: 'Alex',
+          lastName: 'Lee',
+          institution: 'Lab',
+          qualification: { type: 'attending', email: 'a@hospital.org' },
+          agreement: { version: 2, acceptedAt: 'server-time' },
+        },
+        records: { 'projects/derm1m-review/applications/sample': { status: 'accepted' } },
+      });
+    },
+    mode === 'admin' || mode === 'adjudicate',
+  );
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/review', async (route) => {
     const request = route.request();
     const headers = {
@@ -50,11 +53,19 @@ async function visit(page, mode = '', status = 'open', hash = '') {
       case 'acknowledge':
         state.acknowledged = true;
         return json({});
+      case 'tutorial':
+        expect(input.admin).toBe(false);
+        return route.fulfill({
+          headers,
+          contentType: 'video/mp4',
+          body: Buffer.from('invalid video'),
+        });
       case 'info':
         return json({
           ...task,
           ...defaults,
           question: screeningQuestion,
+          tutorialAvailable: mode === 'tutorial' || hash === '#intro',
           commentsEnabled: true,
           bufferSize: state.preview ? 5 : undefined,
           acknowledged: state.acknowledged,
@@ -193,6 +204,7 @@ async function visit(page, mode = '', status = 'open', hash = '') {
         return json({
           batches: [{ id: '00', status: state.status, size: 1626 }],
           browseEnabled: true,
+          personal: { count: 10, yes: 5, no: 2, unsure: 2, exclude: 1 },
           activeVersion: 1,
           current: state.status === 'unreleased' ? null : '00',
           queues: [1, 1619, 2, 3, 1],
@@ -205,6 +217,43 @@ async function visit(page, mode = '', status = 'open', hash = '') {
   await page.goto('/account/review/' + (mode ? '?mode=' + mode : '') + hash);
   return state;
 }
+
+test('a returning member can watch the task tutorial without leasing a photo or casting a vote', async ({
+  page,
+}) => {
+  const state = await visit(page, 'tutorial');
+  const intro = page.locator('#onboard');
+  await expect(intro).toBeVisible();
+  await expect(page.locator('dialog[open] #tutorialPanel')).toBeVisible();
+  await expect(page.locator('#retryTutorial')).toBeVisible();
+  await expect(page.locator('#introBody')).toBeVisible();
+  expect(state.events.map((x) => x.action)).toEqual(['info', 'tutorial']);
+  await checkLayout(page);
+  await page.locator('#begin').click();
+  await expect(page.locator('#yes')).toBeEnabled();
+  await expect(intro).toBeHidden();
+  expect(await page.locator('video').getAttribute('src')).toBeNull();
+  await expect(page).toHaveURL('/account/review/?project=derm1m-review&task=relevance');
+  expect(state.events.some((x) => x.action === 'acknowledge')).toBe(false);
+  await page.locator('#help').click();
+  await page.locator('#reopen').click();
+  await expect(intro).toBeVisible();
+  await expect.poll(() => state.events.filter((x) => x.action === 'tutorial').length).toBe(2);
+  expect(state.votes).toHaveLength(0);
+});
+
+test('first-time tutorial stays optional and submission still requires starting the task', async ({
+  page,
+}) => {
+  const state = await visit(page, '', 'open', '#intro');
+  await expect(page.locator('dialog[open] #tutorialPanel')).toBeVisible();
+  await expect.poll(() => state.events.filter((x) => x.action === 'tutorial').length).toBe(1);
+  expect(state.events.some((x) => x.action === 'next')).toBe(false);
+  await page.locator('#begin').click();
+  await expect(page.locator('#yes')).toBeEnabled();
+  expect(state.events.filter((x) => x.action === 'acknowledge')).toHaveLength(1);
+  expect(state.votes).toHaveLength(0);
+});
 
 test('a member sees the unreleased message without asking for a photo', async ({ page }) => {
   const state = await visit(page, '', 'unreleased');
@@ -224,7 +273,7 @@ test('instructions, independent answers, visible flashes, pause, last-photo undo
   await page.locator('#begin').click();
   const answer = page.locator('#yes');
   await expect(answer).toBeEnabled();
-  const question = 'Does this photo represent a dermatologic condition or portray normal skin?';
+  const question = 'Does this photo represent either a dermatologic condition or normal skin?';
   await expect(page.locator('#question')).toHaveText(question);
   await expect(page.locator('#photo')).toHaveCSS('object-fit', 'contain');
   await checkLayout(page);
@@ -335,6 +384,7 @@ test('batch release requires confirmation, controls work and admins can verify o
   await expect(page.locator('#prevent')).toHaveCount(0);
   await expect(page.locator('#admin')).not.toContainText(/prevent repeat|repeat prevention/i);
   await checkLayout(page);
+  await expect(page.locator('#adminContributions strong')).toHaveText(['10', '5', '2', '2', '1']);
   await page.locator('#release').click();
   await expect(page.locator('#releaseDetails')).not.toContainText(/repeat prevention/i);
   await expect(page.locator('#confirm')).toBeDisabled();
@@ -416,6 +466,14 @@ test('the shared link carries only the task through sign-in and profile completi
   await page.locator('#agree').check();
   await page.locator('#save-profile').click();
   await expect(page).toHaveURL(memberPath);
+});
+
+test('a tutorial link survives sign-in without switching to a review assignment', async ({ page }) => {
+  await page.goto(memberPath + '&mode=tutorial');
+  await expect(page.locator('#continue')).toHaveAttribute(
+    'href',
+    '/account/?review=1&project=derm1m-review&task=relevance&mode=tutorial#signin',
+  );
 });
 
 test('unknown projects and duplicate task parameters fail closed', async ({ page }) => {
@@ -536,7 +594,7 @@ test('photo comments follow the submitted vote and typing never triggers shortcu
   await checkLayout(page);
   await page.locator('#yes').click();
   await expect(page.locator('#yes')).toBeEnabled();
-  expect(state.votes[0]).toMatchObject({ answer: 'yes', comment: 'Unsure why', questionRevision: 2 });
+  expect(state.votes[0]).toMatchObject({ answer: 'yes', comment: 'Unsure why', questionRevision: 3 });
   await expect(field).toHaveValue('');
   await expect(page.locator('#earlierComments')).toBeHidden();
   await expect(page.locator('#lowerNotes')).toBeEmpty();

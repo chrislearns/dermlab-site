@@ -1,5 +1,13 @@
 import { FieldPath } from 'firebase-admin/firestore';
-import { authorize, batchRef, conflict, guardInput, requireThat, timestamp } from './batches.mjs';
+import {
+  authorize,
+  batchRef,
+  conflict,
+  contributions,
+  guardInput,
+  requireThat,
+  timestamp,
+} from './batches.mjs';
 import { hash } from './policy.mjs';
 
 // Reviewer-visible text is limited to the active lower tiers on this assignment.
@@ -39,12 +47,13 @@ export function lowerComments(item, tier) {
 async function progress(ctx) {
   return ctx.db.runTransaction(async (tx) => {
     const { task } = await authorize(ctx, tx, true);
-    if (!task.current) return { batch: null };
+    const personal = await contributions(ctx, tx);
+    if (!task.current) return { batch: null, personal };
     const ref = batchRef(ctx, task.current);
     const batch = (await tx.get(ref)).data();
     conflict(batch && ['open', 'paused', 'complete'].includes(batch.status));
     const resolved = (await tx.get(ref.collection('items').where('tier', '==', 0).count())).data().count;
-    return { batch: batch.id, status: batch.status, size: batch.size, resolved };
+    return { batch: batch.id, status: batch.status, size: batch.size, resolved, personal };
   });
 }
 

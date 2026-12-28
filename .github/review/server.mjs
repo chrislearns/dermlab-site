@@ -11,6 +11,8 @@ const projectId = 'dermlab-223b5';
 const origins = new Set(['https://dermlab.ai', 'https://www.dermlab.ai']);
 const actions = new Set([
   'info',
+  'contributions',
+  'tutorial',
   'acknowledge',
   'next',
   'image',
@@ -132,7 +134,11 @@ export function server(verify, perform) {
       const input = await parse(req);
       background = input.action === 'prefetch' || input.action === 'preview';
       const result = await perform(user, input);
-      if (['image', 'browseImage', 'preview'].includes(input.action)) {
+      if (input.action === 'tutorial') {
+        res.setHeader('Content-Type', 'video/mp4');
+        res.setHeader('Content-Length', result.length);
+        res.end(result);
+      } else if (['image', 'browseImage', 'preview'].includes(input.action)) {
         res.setHeader('Content-Type', input.action === 'preview' ? 'application/octet-stream' : 'image/webp');
         res.end(result);
       } else res.end(JSON.stringify(result));

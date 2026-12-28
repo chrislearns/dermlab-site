@@ -1,4 +1,5 @@
-import { reviewPath, screening } from './review-link.mjs?v=1';
+import { showContributions } from './contributions.mjs?v=1';
+import { reviewPath, screening } from './review-link.mjs?v=2';
 import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=12';
 import { plainCopy } from './markdown.mjs?v=12';
 
@@ -328,15 +329,31 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
         personal.className = 'text';
         actions.append(personal);
       }
-      const progress = el('div', '', 'batch-progress');
-      management.append(progress);
-      showProgress(account.user, progress, current);
+      management.classList.add('screening-panel');
+      taskSummary(account.user, management, current, true);
     }
     actions.append(button('Review applications', () => openReview(p), actions.childElementCount ? 'text' : 'primary'));
     if (!p.reviewer && p.outcome !== 'accepted') details.append(box);
     host.replaceChildren(management, details);
   } else if (p.outcome === 'accepted' || p.reviewer) {
     box.classList.add('joined-project');
+    if (p.id === screening.project && p.outcome === 'accepted') {
+      box.className = 'joined-project screening-panel';
+      box.setAttribute('aria-label', 'Photo review');
+      box.setAttribute('role', 'region');
+      const actions = el('div', '', 'project-actions');
+      const review = box.querySelector('a.primary');
+      const tutorial = link('Watch tutorial', reviewPath({ ...screening, mode: 'tutorial' }), 'watch-tutorial');
+      tutorial.hidden = true;
+      actions.append(review, tutorial);
+      const applications = box.querySelector('button');
+      if (applications) {
+        applications.className = 'text';
+        actions.append(applications);
+      }
+      box.replaceChildren(actions);
+      taskSummary(account.user, box, current, false, tutorial);
+    }
     const details = el('details', '', 'project-info');
     details.append(el('summary', 'Project details'), overview);
     host.replaceChildren(box, details);
@@ -381,35 +398,51 @@ export function discovery(api, signIn, openReview) {
   };
 }
 
-// Keep administrative counts separate from the public project record.
-async function showProgress(user, host, current) {
-  try {
-    const token = await user.getIdToken();
-    if (!current() || !token) return;
-    const response = await fetch('https://dermlab-review-11533392174.us-central1.run.app/review', {
-      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(12000),
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...screening, admin: true, action: 'progress' }),
-    });
-    if (!response.ok) throw Error();
-    const { batch, status, resolved, size } = await response.json();
-    if (!current()) return;
-    if (!batch) {
-      host.textContent = 'No batch released';
-      return;
+// Counts come from authenticated task reads. Never put them in the public project.
+function taskSummary(user, panel, current, admin, tutorial) {
+  const personal = el('section', '', 'personal-counts');
+  const progress = admin && el('div', '', 'batch-progress');
+  const status = el('div', '', 'summary-status');
+  status.setAttribute('role', 'status');
+  personal.hidden = true;
+  panel.append(personal, status);
+  if (admin) panel.append(progress);
+  async function load() {
+    status.textContent = 'Loading your reviews…';
+    try {
+      const token = await user.getIdToken();
+      if (!current() || !token) return;
+      const response = await fetch('https://dermlab-review-11533392174.us-central1.run.app/review', {
+        method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(12000),
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...screening, admin, action: admin ? 'progress' : 'contributions' }),
+      });
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (!current()) return;
+      status.replaceChildren();
+      showContributions(personal, data.personal);
+      if (tutorial) tutorial.hidden = !data.tutorialAvailable;
+      if (!admin) return;
+      const { batch, status: state, resolved, size } = data;
+      if (!batch) {
+        progress.textContent = 'No batch released';
+        return;
+      }
+      const header = el('div', '', 'progress-head');
+      const percent = resolved === size ? 100 : Math.floor(100 * resolved / size);
+      header.append(el('span', 'Batch ' + batch.toUpperCase() + ' · ' + state), el('strong', percent + '%'));
+      const meter = el('progress');
+      meter.max = size;
+      meter.value = resolved;
+      meter.setAttribute('aria-label', 'Resolved photos');
+      const caption = el('div', '', 'progress-head');
+      caption.append(el('span', resolved.toLocaleString() + ' of ' + size.toLocaleString() + ' resolved'),
+        el('span', (size - resolved).toLocaleString() + ' left'));
+      progress.replaceChildren(header, meter, caption);
+    } catch {
+      if (current()) status.replaceChildren(button('Retry progress', load, 'text'));
     }
-    const header = el('div', '', 'progress-head');
-    const percent = resolved === size ? 100 : Math.floor(100 * resolved / size);
-    header.append(el('span', 'Batch ' + batch.toUpperCase() + ' · ' + status), el('strong', percent + '%'));
-    const meter = el('progress');
-    meter.max = size;
-    meter.value = resolved;
-    meter.setAttribute('aria-label', 'Resolved photos');
-    const caption = el('div', '', 'progress-head');
-    caption.append(el('span', resolved.toLocaleString() + ' of ' + size.toLocaleString() + ' resolved'),
-      el('span', (size - resolved).toLocaleString() + ' left'));
-    host.replaceChildren(header, meter, caption);
-  } catch {
-    if (current()) host.replaceChildren(button('Retry progress', () => showProgress(user, host, current), 'text'));
   }
+  load();
 }

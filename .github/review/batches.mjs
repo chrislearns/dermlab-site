@@ -130,6 +130,14 @@ export function eligibleTiers(definition, settings, role) {
   return tiers;
 }
 
+// Read the signed-in person's existing ledger counters only. This is task-wide
+// across batches and includes late credits. Reversed votes are already removed.
+export async function contributions(ctx, tx) {
+  const totals = (await tx.get(ctx.ref.collection('totals').doc(ctx.user.uid))).data() || {};
+  const { count = 0, yes = 0, no = 0, unsure = 0, exclude = 0 } = totals;
+  return { count, yes, no, unsure, exclude };
+}
+
 export async function scope(ctx, tx, admin = false) {
   const { task, role } = await authorize(ctx, tx, admin);
   const ref = task.current && batchRef(ctx, task.current);
@@ -291,7 +299,10 @@ export async function manage(ctx, input) {
 }
 
 export async function dashboard(ctx) {
-  const { task } = await ctx.db.runTransaction((tx) => authorize(ctx, tx, true));
+  const { task, personal } = await ctx.db.runTransaction(async (tx) => {
+    const { task } = await authorize(ctx, tx, true);
+    return { task, personal: await contributions(ctx, tx) };
+  });
   const queues = [0, 0, 0, 0, 0];
   if (task.current) {
     await complete(ctx, task.current);
@@ -313,6 +324,7 @@ export async function dashboard(ctx) {
   const { activeVersion, current, staging, extraTiers = [] } = task;
   return {
     batches,
+    personal,
     queues,
     tasks: ctx.tasks,
     activeVersion,

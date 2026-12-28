@@ -9,7 +9,7 @@ export function reviewTarget(search, legacy = false) {
   const task = query.get('task') ?? (legacy ? screening.task : null);
   const mode = query.get('mode') || '';
   if (project !== screening.project || !task || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(task)) return null;
-  if (!['', 'admin', 'adjudicate'].includes(mode)) return null;
+  if (!['', 'admin', 'adjudicate', 'tutorial'].includes(mode)) return null;
   return { project, task, mode };
 }
 

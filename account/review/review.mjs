@@ -9,7 +9,7 @@ const el = (tag, text, cls) => {
 };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function review(call, adjudicate) {
+export function review(call, adjudicate, openTutorial = false) {
   const photo = get('photo');
   const stage = get('stage');
   const controls = document.querySelector('.choices');
@@ -47,7 +47,60 @@ export function review(call, adjudicate) {
   let paused = false;
   let lastClick = -Infinity;
 
+  const intro = get('onboard');
+  const video = get('tutorialVideo');
+  let filmRequest, filmURL;
+  function stopTutorial() {
+    filmRequest?.abort();
+    filmRequest = null;
+    video.onerror = null;
+    video.pause();
+    if (filmURL) {
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(filmURL);
+      filmURL = null;
+    }
+    video.hidden = true;
+  }
+  function tutorialFailed() {
+    stopTutorial();
+    get('tutorialMessage').textContent = 'Video unavailable. You can still read the instructions below.';
+    get('retryTutorial').hidden = false;
+    get('tutorialNotice').hidden = false;
+    get('introNotes').open = true;
+  }
+  async function showTutorial() {
+    stopTutorial();
+    const request = new AbortController();
+    filmRequest = request;
+    get('tutorialNotice').hidden = false;
+    get('tutorialMessage').textContent = 'Loading tutorial…';
+    get('retryTutorial').hidden = true;
+    try {
+      const blob = await call('tutorial', {}, request.signal);
+      if (request.signal.aborted || !intro.open) return;
+      if (!blob.size || blob.type !== 'video/mp4') throw Error();
+      filmURL = URL.createObjectURL(blob);
+      video.onerror = tutorialFailed;
+      video.src = filmURL;
+      video.hidden = false;
+      get('tutorialNotice').hidden = true;
+    } catch {
+      if (!request.signal.aborted && intro.open) tutorialFailed();
+    }
+  }
+  get('retryTutorial').onclick = showTutorial;
+  intro.oncancel = (event) => {
+    event.preventDefault();
+    get('exitIntro').click();
+  };
+
   function screen(id) {
+    if (id !== 'onboard' && intro.open) {
+      stopTutorial();
+      intro.close();
+    }
     for (const name of ['onboard', 'workspace', 'finished']) get(name).hidden = name !== id;
     tools.hidden = id === 'onboard' || !task || !!retry;
     get('pause').hidden = id !== 'workspace';
@@ -133,6 +186,7 @@ export function review(call, adjudicate) {
     get('instructions').textContent = [q.lead, q.emphasis, q.end].join(' ');
     get('introTask').textContent = task.name;
     get('introBody').textContent = task.onboarding.body;
+    get('reopen').textContent = task.tutorialAvailable ? 'Tutorial and instructions' : 'View instructions';
     controls.replaceChildren();
     get('introChoices').replaceChildren();
     const undoHelp = get('undoHelp');
@@ -183,8 +237,21 @@ export function review(call, adjudicate) {
     buffer.stop();
     clear();
     screen('onboard');
-    get('begin').textContent = task.acknowledged ? 'Return to review' : 'Start reviewing';
-    get('introTitle').focus();
+    const available = task.tutorialAvailable && !adjudicate;
+    get('tutorialPanel').hidden = !available;
+    get('introNotes').open = !available;
+    const count = task.totals.count || 0;
+    get('introTotal').textContent = count.toLocaleString() + ' reviewed';
+    get('begin').textContent =
+      task.status !== 'open'
+        ? 'View review status'
+        : task.acknowledged
+          ? 'Continue reviewing'
+          : 'Start reviewing';
+    if (!intro.open) intro.showModal();
+    get('introTitle').focus({ preventScroll: true });
+    intro.scrollTop = 0;
+    if (available) showTutorial();
   }
   async function show(lease, feedbackDone, undoVote) {
     if (paused) return;
@@ -241,6 +308,10 @@ export function review(call, adjudicate) {
     task = await call('info');
     controlsForTask();
     progress.textContent = '';
+    if (openTutorial) {
+      openTutorial = false;
+      return onboarding();
+    }
     if (task.status === 'unreleased')
       return finish('No batch released', 'Photos will appear here when a batch opens.');
     if (task.status === 'paused') {
@@ -346,13 +417,21 @@ export function review(call, adjudicate) {
   };
   get('begin').onclick = () =>
     run(async () => {
-      if (!task.acknowledged) await request('acknowledge', { revision: task.onboarding.revision });
+      stopTutorial();
+      const url = new URL(location.href);
+      if (url.searchParams.get('mode') === 'tutorial') {
+        url.searchParams.delete('mode');
+        history.replaceState(null, '', url);
+      }
+      if (!task.acknowledged && task.status === 'open')
+        await request('acknowledge', { revision: task.onboarding.revision });
       await load();
     });
   get('reset').onclick = () => run(retry || load);
   for (const button of undoButtons) button.onclick = undo;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      video.pause();
       buffer.stop();
       pause();
     }
@@ -403,6 +482,7 @@ export function review(call, adjudicate) {
   };
   run(load);
   return () => {
+    stopTutorial();
     paused = true;
     buffer.stop();
     clear();

@@ -1,3 +1,4 @@
+import { showContributions } from '../contributions.mjs?v=1';
 import { inspector } from './inspector.mjs?v=1';
 
 const get = (id) => document.getElementById(id);
@@ -88,6 +89,7 @@ export function management(call, memberLink) {
     release.textContent = selection?.status === 'staging' ? 'Continue release' : 'Release batch';
   }
   function display(snapshot) {
+    showContributions(get('adminContributions'), snapshot.personal);
     data = { extraTiers: [], ...snapshot };
     get('admin').hidden = false;
     get('status').textContent = 'Derm1M Review · v' + data.activeVersion;

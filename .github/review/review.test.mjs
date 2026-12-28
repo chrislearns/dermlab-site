@@ -13,7 +13,7 @@ const db = getFirestore(app);
 after(() => deleteApp(app));
 
 const rejects = (promise, status = 403) => assert.rejects(promise, (e) => e.status === status);
-async function fixture(samplePercent = [0, 0], size = 1) {
+async function fixture(samplePercent = [0, 0], size = 1, bucket) {
   const project = randomUUID();
   const projects = { [project]: [{ ...task, samplePercent }] };
   const root = db.collection('projects').doc(project);
@@ -29,7 +29,7 @@ async function fixture(samplePercent = [0, 0], size = 1) {
       })),
     preview: async () => Buffer.from('fixture'),
   };
-  const run = createService({ db, projects, store, clock: () => now });
+  const run = createService({ db, projects, store, bucket, clock: () => now });
   const uid = (name) => project + '-' + name;
   const application = (name) => root.collection('applications').doc(uid(name));
   const profile = (name) => db.collection('profiles').doc(uid(name));
@@ -803,7 +803,8 @@ test('both slots filled during a vote invalidate the queued preview and preserve
 test('admin browsing is limited to released batches and never consumes a slot, a tier or a vote', async () => {
   const f = await fixture([0, 0], 24);
   const query = { batch: '00', filter: 'tier1' };
-  assert.deepEqual(await f.admin('progress'), { batch: null });
+  const personal = { count: 0, yes: 0, no: 0, unsure: 0, exclude: 0 };
+  assert.deepEqual(await f.admin('progress'), { batch: null, personal });
   await rejects(f.admin('browse', query));
   await f.release();
   for (const action of ['progress', 'browse', 'comments', 'adminComment', 'browseImage']) {
@@ -814,7 +815,7 @@ test('admin browsing is limited to released batches and never consumes a slot, a
   await rejects(f.admin('browse', { ...query, batch: '01' }));
   await rejects(f.admin('browse', { ...query, filter: 'unknown' }), 400);
   const progress = await f.admin('progress');
-  assert.deepEqual(progress, { batch: '00', size: 24, resolved: 0, status: 'open' });
+  assert.deepEqual(progress, { batch: '00', size: 24, resolved: 0, status: 'open', personal });
   const page = await f.admin('browse', query);
   assert.equal(page.photos.length, 20);
   assert.equal(page.more, true);
@@ -938,10 +939,19 @@ test('a question revision reaches the active batch without changing past decisio
   const before = await snapshot();
   const old = (await f.call('b', 'info')).question;
   assert.deepEqual(old, task.question);
+  const previous = {
+    revision: 2,
+    lead: 'Does this photo represent a',
+    emphasis: 'dermatologic condition',
+    end: 'or portray normal skin?',
+  };
+  const priorCatalog = { [f.project]: [{ ...f.projects[f.project][0], displayQuestion: previous }] };
+  await provision(db, priorCatalog);
   const revision = { ...f.projects[f.project][0], displayQuestion: screeningQuestion };
   const projects = { [f.project]: [revision] };
   await provision(db, projects);
   await provision(db, projects);
+  await provision(db, priorCatalog);
   await provision(db, f.projects);
   await assert.rejects(
     provision(db, {
@@ -954,18 +964,104 @@ test('a question revision reaches the active batch without changing past decisio
   assert.equal(version, 1);
   assert.equal(
     [question.lead, question.emphasis, question.end].join(' '),
-    'Does this photo represent a dermatologic condition or portray normal skin?',
+    'Does this photo represent either a dermatologic condition or normal skin?',
   );
-  const audit = (await f.ref.collection('operations').doc('question-2').get()).data();
-  assert.deepEqual(audit.previous, old);
+  const prior = (await f.ref.collection('operations').doc('question-2').get()).data();
+  assert.deepEqual(prior.previous, old);
+  assert.deepEqual(prior.question, previous);
+  const audit = (await f.ref.collection('operations').doc('question-3').get()).data();
+  assert.deepEqual(audit.previous, previous);
   assert.deepEqual(audit.question, question);
   const lease = await f.lease('b');
   const fields = { token: lease.token, requestId: randomUUID(), answer: 'yes' };
   await rejects(f.submit('b', 'vote', { ...fields, questionRevision: 1 }), 409);
+  await rejects(f.submit('b', 'vote', { ...fields, questionRevision: 2 }), 409);
   const result = await f.submit('b', 'vote', { ...fields, questionRevision: question.revision });
   const history = await f.admin('history', { vote: result.vote });
   assert.equal(history.verified, true);
-  assert.equal(history.actions.at(-1).questionRevision, 2);
+  assert.equal(history.actions.at(-1).questionRevision, 3);
   await f.release('01');
   assert.deepEqual((await f.call('b', 'info')).question, question);
+});
+
+test('project counters are personal, include late credit, honor undo and never lease photos', async () => {
+  const f = await fixture();
+  const empty = { count: 0, yes: 0, no: 0, unsure: 0, exclude: 0 };
+  assert.deepEqual(await f.call('a', 'contributions'), { personal: empty, tutorialAvailable: false });
+  await f.release();
+  const participants = f.ref.collection('batches').doc('00').collection('participants');
+  await f.call('a', 'contributions');
+  assert.equal((await participants.get()).empty, true);
+  const first = await f.vote('a', 'yes');
+  const own = async (name) => (await f.call(name, 'contributions', { uid: f.uid('a') })).personal;
+  assert.deepEqual(await own('a'), { ...empty, count: 1, yes: 1 });
+  assert.deepEqual(await own('b'), empty);
+  await f.undo('a', first.vote);
+  assert.deepEqual(await own('a'), empty);
+  const late = await f.lease('c');
+  await f.vote('a', 'yes');
+  await f.vote('b', 'yes');
+  await f.vote('c', 'no', late);
+  assert.deepEqual(await own('c'), { ...empty, count: 1, no: 1 });
+  await f.ref.collection('totals').doc(f.uid('admin')).set({ count: 3, yes: 1, exclude: 2, private: true });
+  for (const action of ['progress', 'dashboard'])
+    assert.deepEqual((await f.admin(action)).personal, { ...empty, count: 3, yes: 1, exclude: 2 });
+  await f.application('a').update({ status: 'revoked' });
+  await rejects(own('a'));
+});
+
+test('tutorial is a private, task-scoped member read and rechecks access before returning bytes', async () => {
+  let fetched = 0;
+  let data = 'mock tutorial';
+  let onDownload = async () => {};
+  const bucket = {
+    file(key) {
+      assert.equal(key, path);
+      return {
+        async download() {
+          fetched++;
+          await onDownload();
+          return [Buffer.from(data)];
+        },
+      };
+    },
+  };
+  const f = await fixture([0, 0], 1, bucket);
+  const path = 'tutorials/' + f.project + '/relevance/' + hash(data) + '.mp4';
+  const url = 'gs://dermlab-223b5-derm1m-archive/' + path;
+  for (const value of [
+    null,
+    'https://example.org/video',
+    url + '?x',
+    url.replace(f.project, 'other'),
+    url.replace('relevance', 'other'),
+    url.replace('tutorials', 'photos'),
+  ]) {
+    await f.ref.update({ tutorialUrl: value });
+    assert.equal((await f.call('a', 'info')).tutorialAvailable, false);
+    await rejects(f.call('a', 'tutorial', { url }), 409);
+  }
+  assert.equal(fetched, 0);
+  await f.ref.update({ tutorialUrl: url });
+  const overview = await f.call('a', 'contributions');
+  assert.equal(overview.tutorialAvailable, true);
+  const details = await f.call('a', 'info');
+  assert.equal(details.tutorialAvailable, true);
+  assert.equal(JSON.stringify([overview, details]).includes('gs://'), false);
+  await rejects(f.admin('tutorial'));
+  await rejects(f.call('a', 'tutorial', { admin: true }));
+  await rejects(f.call('a', 'tutorial', { task: 'another' }), 404);
+  await f.profile('a').update({ 'agreement.version': 1 });
+  await rejects(f.call('a', 'tutorial'));
+  assert.equal(fetched, 0);
+  assert.equal((await f.call('b', 'tutorial', { url: 'https://example.org', slot: 19 })).toString(), data);
+  assert.equal((await f.call('b', 'info')).acknowledged, false);
+  assert.equal((await f.ref.collection('votes').get()).empty, true);
+  data = 'unexpected content';
+  await rejects(f.call('b', 'tutorial'), 503);
+  data = 'mock tutorial';
+  onDownload = () => f.application('b').update({ status: 'revoked' });
+  await rejects(f.call('b', 'tutorial'));
+  await rejects(f.call('b', 'tutorial'));
+  assert.equal(fetched, 3);
 });
