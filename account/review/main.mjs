@@ -8,7 +8,7 @@ import {
   getFirestore,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import { review } from './review.mjs?v=6';
+import { review } from './review.mjs?v=7';
 import { management } from './admin.mjs?v=5';
 import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=2';
 
@@ -111,7 +111,8 @@ function start() {
       if (action === 'prefetch' && response.status === 204) return { previews: [] };
       if (action === 'tutorial') {
         if (response.headers.get('content-type') !== 'video/mp4') throw Error('Video unavailable.');
-        return response.blob();
+        const header = response.headers.get('X-Tutorial-Playback');
+        return { blob: await response.blob(), playback: header ? JSON.parse(header) : null };
       }
       if (action === 'image' || action === 'browseImage') return response.blob();
       if (action === 'preview') return response.arrayBuffer();

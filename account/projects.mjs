@@ -41,7 +41,7 @@ export function projects(db, sdk) {
     get: id => getDocFromServer(project(id)),
     list: after => page(collection(db, 'projects'), [], after),
     discover: (after, signedIn = true) => page(collection(db, 'projects'),
-      [signedIn ? where('privacy', 'in', ['public', 'anyone']) : where('privacy', '==', 'anyone'),
+      [signedIn ? where('privacy', 'in', ['public', 'anyone', 'unlisted']) : where('privacy', '==', 'anyone'),
         where('status', '==', 'active')], after),
     activity: (uid, group, after) => page(index(uid, group), [], after),
     invited: (id, uid) => getDocFromServer(child(id, 'invitations', uid)),
@@ -79,9 +79,10 @@ export function projects(db, sdk) {
     applications: (id, status = 'pending', after) =>
       page(collection(project(id), 'applications'), [where('status', '==', status)], after),
     // Include the attempt shown to the reviewer. Rules forbid changing it on a decision.
-    decide(id, uid, reviewer, status, attempt) {
+    decide(id, uid, reviewer, status, attempt, independentReview = false) {
       return updateDoc(application(id, uid), {
         status, attempt, decidedBy: reviewer.uid, decidedAt: serverTimestamp(),
+        ...(independentReview ? { independentReview: true } : {}),
       });
     },
     revoke(id, uid, reviewer) {

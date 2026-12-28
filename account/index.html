@@ -12,10 +12,11 @@
   <link rel="stylesheet" href="./contributions.css?v=1">
   <link rel="stylesheet" href="./markdown.css?v=12">
   <link rel="stylesheet" href="./reviews.css?v=12">
+  <link rel="stylesheet" href="./collaboration.css?v=1">
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="./account.js?v=16"></script>
+  <script type="module" src="./account.js?v=17"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -59,7 +60,33 @@
       </div>
       <a class="text" id="public-projects" href="#projects" hidden>Browse public projects</a>
       <div id="home" hidden></div>
-      <button class="primary" id="project-new" type="button" hidden><span aria-hidden="true">+</span>New project</button>
+      <div id="proposal-section" hidden>
+        <form id="proposal-form" hidden autocomplete="off">
+          <label>Project title<input id="proposal-title" maxlength="100" placeholder="A short name for your idea" required></label>
+          <label>What would you like to work on together?
+            <textarea id="proposal-message" rows="5" maxlength="900" required aria-describedby="proposal-privacy" placeholder="Share your research question, what you bring and where DermLab could help."></textarea>
+          </label>
+          <div class="proposal-hint"><span id="proposal-privacy">Leave out patient details, private data and confidential material.</span><span id="proposal-length">0 / 900</span></div>
+          <p class="proposal-sharing">Only DermLab admins can view this proposal. They’ll see your profile details and can reach you at <strong id="proposal-contact"></strong>.</p>
+          <p id="proposal-feedback" role="status" class="notice"></p>
+          <div class="actions">
+            <button type="submit" class="primary" id="proposal-send">Send proposal <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button>
+            <a class="text" href="#home">Cancel</a>
+          </div>
+        </form>
+        <div id="proposal-sent" role="status" tabindex="-1" hidden>
+          <h2>Proposal sent<span>.</span></h2>
+          <p>DermLab admins can now review your idea and follow up by email.</p>
+          <a class="text" href="#home">Go to my projects</a>
+        </div>
+      </div>
+      <div id="admin-actions" hidden>
+        <button class="primary" id="project-new" type="button" hidden><span aria-hidden="true">+</span>New project</button>
+        <button type="button" id="proposal-inbox" aria-haspopup="dialog" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/></svg>
+          Proposals <span id="proposal-count" role="status" aria-live="polite" hidden></span>
+        </button>
+      </div>
       <div id="project-panel" hidden>
         <div id="project-list"></div>
         <p id="project-status" role="status"></p>
@@ -115,12 +142,12 @@
       <p id="project-hint">Leave the end date blank for an ongoing project. Dates don’t change who can apply.</p>
       <div id="project-access" hidden>
         <div class="row project-dates">
-          <label>Visibility<select id="project-privacy"><option value="private">Private</option><option value="public">Signed-in users</option><option value="anyone">Anyone</option></select></label>
+          <label>Visibility<select id="project-privacy"><option value="private">Private</option><option value="public">Signed-in users</option><option value="unlisted">Unlisted</option><option value="anyone">Anyone</option></select></label>
           <label>Status<select id="project-status-select"><option value="draft">Draft</option><option value="active">Active</option><option value="archived">Archived</option></select></label>
         </div>
         <label>Applications<select id="project-applicationMethod"><option value="closed">Closed</option><option value="invite_only">Invitation only</option><option value="apply">Open to apply</option></select></label>
         <fieldset id="project-types"><legend>Eligible applicants</legend></fieldset>
-        <p class="access-hint">Active projects marked Anyone are visible without signing in, including application questions. Private projects require an invitation to apply.</p>
+        <p class="access-hint">Unlisted projects appear in the signed-in directory. Anyone with the link can read the project details and application questions. Choose Anyone to also list the project publicly. Private projects require an invitation to apply.</p>
       </div>
       <p id="project-error" role="alert" class="notice"></p>
       <div class="actions">
@@ -141,6 +168,16 @@
       </div>
       <button type="button" class="text" id="refresh-email">Refresh verified email</button>
     </form>
+  </dialog>
+  <dialog id="proposal-dialog" aria-labelledby="proposal-heading">
+    <div class="proposal-tools"><span class="eyebrow">Admin inbox</span><button class="text" type="button" id="proposal-close">Close</button></div>
+    <h2 id="proposal-heading">Collaboration <em>proposals<span>.</span></em></h2>
+    <p id="proposal-status" role="status"></p>
+    <div id="proposal-list"></div>
+    <div class="proposal-tools">
+      <button type="button" id="proposal-refresh" class="text">Refresh</button>
+      <button type="button" id="proposal-more" class="text" hidden>Load more proposals</button>
+    </div>
   </dialog>
 </body>
 </html>

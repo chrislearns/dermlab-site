@@ -9,11 +9,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://dermlab-223b5.firebaseapp.com; style-src 'self'; img-src 'self' blob:; media-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Derm1M Review · DermLab</title>
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 <link rel="stylesheet" href="../contributions.css?v=1">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="main.mjs?v=9"></script>
+<script type="module" src="main.mjs?v=10"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -54,10 +54,14 @@
     <video id="tutorialVideo" controls playsinline disablepictureinpicture disableremoteplayback controlslist="nodownload noremoteplayback" aria-label="Photo review tutorial" hidden></video>
     <div id="tutorialNotice" role="status"><span id="tutorialMessage"></span><button class="pill" id="retryTutorial" hidden>Retry video</button></div>
    </div>
+   <div id="watchProgress" hidden>
+    <progress id="tutorialProgress" aria-label="Tutorial viewed" max="100" value="0"></progress>
+    <span id="watchStatus"></span>
+   </div>
    <div class="tutorial-credit"><span>Includes surgical photos</span><span>Voice · elevenlabs.io</span></div>
   </div>
   <div class="intro-actions">
-   <button class="action" id="begin">Start reviewing</button>
+   <button class="action" id="begin" disabled>Start reviewing</button>
    <span id="introTotal"></span>
   </div>
   <details id="introNotes" open>

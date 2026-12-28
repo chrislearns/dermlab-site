@@ -1,5 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
@@ -1012,7 +1013,8 @@ test('project counters are personal, include late credit, honor undo and never l
 
 test('tutorial is a private, task-scoped member read and rechecks access before returning bytes', async () => {
   let fetched = 0;
-  let data = 'mock tutorial';
+  const original = readFileSync(new URL('../tutorial-test.mp4', import.meta.url));
+  let data = original;
   let onDownload = async () => {};
   const bucket = {
     file(key) {
@@ -1042,26 +1044,112 @@ test('tutorial is a private, task-scoped member read and rechecks access before 
     await rejects(f.call('a', 'tutorial', { url }), 409);
   }
   assert.equal(fetched, 0);
-  await f.ref.update({ tutorialUrl: url });
+  await f.ref.update({
+    tutorialUrl: url,
+  });
   const overview = await f.call('a', 'contributions');
   assert.equal(overview.tutorialAvailable, true);
   const details = await f.call('a', 'info');
   assert.equal(details.tutorialAvailable, true);
   assert.equal(JSON.stringify([overview, details]).includes('gs://'), false);
-  await rejects(f.admin('tutorial'));
+
   await rejects(f.call('a', 'tutorial', { admin: true }));
   await rejects(f.call('a', 'tutorial', { task: 'another' }), 404);
   await f.profile('a').update({ 'agreement.version': 1 });
   await rejects(f.call('a', 'tutorial'));
   assert.equal(fetched, 0);
-  assert.equal((await f.call('b', 'tutorial', { url: 'https://example.org', slot: 19 })).toString(), data);
+  const playback = await f.call('b', 'tutorial', { url: 'https://example.org', slot: 19, durationMs: 1 });
+  assert.deepEqual(playback.bytes, original);
+  assert.equal(playback.playback.durationMs, 3000);
   assert.equal((await f.call('b', 'info')).acknowledged, false);
   assert.equal((await f.ref.collection('votes').get()).empty, true);
   data = 'unexpected content';
   await rejects(f.call('b', 'tutorial'), 503);
-  data = 'mock tutorial';
+  data = original;
   onDownload = () => f.application('b').update({ status: 'revoked' });
   await rejects(f.call('b', 'tutorial'));
   await rejects(f.call('b', 'tutorial'));
   assert.equal(fetched, 3);
+});
+
+test('task prerequisites guard existing leases, direct calls and adjudication, leaving browsing separate', async () => {
+  const data = readFileSync(new URL('../tutorial-test.mp4', import.meta.url));
+  // Set a longer movie header to exercise multiple checkpoints on a fake clock.
+  data.writeUInt32BE(24000, data.indexOf('mvhd') + 20);
+  const f = await fixture([0, 0], 1, { file: () => ({ download: async () => [Buffer.from(data)] }) });
+  await f.release();
+  const old = await f.lease('a');
+  const url =
+    'gs://dermlab-223b5-derm1m-archive/tutorials/' + f.project + '/relevance/' + hash(data) + '.mp4';
+  const rule = { revision: 1 };
+  await f.ref.update({ tutorialUrl: url, reviewRequirements: { watchTutorial: false } });
+  assert.equal((await f.call('a', 'info')).requirements.ready, false);
+  await rejects(f.ack('a'), 409);
+  await rejects(f.call('a', 'tutorial'), 409);
+  await f.ref.update({ reviewRequirements: { watchTutorial: rule } });
+  const info = await f.call('a', 'info');
+  assert.equal(info.acknowledged, false);
+  assert.equal(info.requirements.results.watchTutorial.valid, true);
+  await rejects(f.submit('a', 'next', { requirements: { ready: true } }), 409);
+  await rejects(f.submit('a', 'image', old), 409);
+  await rejects(f.submit('a', 'prefetch', old), 409);
+  await rejects(f.vote('a', 'yes', old), 409);
+  await rejects(f.ack('admin'), 409);
+  assert.ok((await f.admin('tutorial')).playback.token);
+  assert.equal((await f.admin('browse', { batch: '00', filter: 'tier1' })).photos.length, 1);
+  const watch = async (who) => (await f.call(who, 'tutorial')).playback;
+  const progress = (who, grant, watchedMs, ended = false) =>
+    f.call(who, 'tutorialProgress', { token: grant.token, watchedMs, ended });
+  const first = await watch('a');
+  assert.equal(first.watchedMs, 0);
+  await rejects(f.ack('a'), 409);
+  await rejects(progress('a', first, 24000, true), 409);
+  await rejects(progress('a', first, 6000), 409);
+  f.advance(3000);
+  await rejects(progress('b', first, 6000), 409);
+  await rejects(progress('a', first, 6000, true), 409);
+  await progress('a', first, 6000);
+  const second = await watch('a');
+  assert.equal(second.watchedMs, 6000);
+  f.advance(30000);
+  await rejects(progress('a', first, 12000), 409);
+  await rejects(progress('a', second, 4000), 409);
+  await rejects(progress('a', second, 24000, true), 409);
+  await progress('a', second, 12000);
+  await rejects(progress('a', second, 18000), 409);
+  f.advance(6000);
+  await rejects(progress('a', second, 24000), 409);
+  const res = await progress('a', second, 24000, true);
+  assert.equal(res.complete, true);
+  assert.deepEqual(await progress('a', second, 24000, true), res);
+  assert.equal((await watch('a')).complete, true);
+  assert.equal((await f.call('a', 'info')).acknowledged, true);
+  assert.equal((await f.submit('a', 'next')).token, old.token);
+  const other = await watch('b');
+  assert.equal(other.watchedMs, 0);
+  await rejects(f.ack('b'), 409);
+  f.advance(6000);
+  await progress('b', other, 12000);
+  f.advance(6000);
+  await progress('b', other, 24000, true);
+  assert.equal((await f.call('b', 'info')).acknowledged, false);
+  await rejects(f.submit('b', 'next'), 409);
+  await f.ack('b');
+  assert.equal((await f.call('b', 'info')).requirements.ready, true);
+  await f.vote('a', 'yes', old);
+  await f.vote('b', 'yes');
+  await f.release('01');
+  assert.equal((await f.call('a', 'info')).requirements.ready, true);
+  assert.ok((await f.submit('a', 'next', { batch: '01' })).token);
+  await f.ref.update({ reviewRequirements: { watchTutorial: rule, unknown: {} } });
+  await rejects(f.submit('a', 'next', { batch: '01' }), 409);
+  const replacement = hash('updated');
+  await f.ref.update({
+    tutorialUrl: url.replace(hash(data), replacement),
+    reviewRequirements: { watchTutorial: rule },
+  });
+  await rejects(f.ack('a'), 409);
+  assert.equal((await f.call('a', 'info')).requirements.ready, false);
+  await rejects(progress('a', second, 24000, true), 409);
+  await rejects(f.submit('a', 'next', { batch: '01' }), 409);
 });

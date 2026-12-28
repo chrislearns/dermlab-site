@@ -1,3 +1,4 @@
+import { trackTutorial } from './tutorial.mjs?v=1';
 import { previewBuffer } from './buffer.mjs?v=1';
 
 const get = (id) => document.getElementById(id);
@@ -50,6 +51,20 @@ export function review(call, adjudicate, openTutorial = false) {
   const intro = get('onboard');
   const video = get('tutorialVideo');
   let filmRequest, filmURL;
+  const locked = () => (task?.requirements ? !task.requirements.ready : !!task?.tutorialAvailable);
+  function paintTutorial(point, duration, verifying = false) {
+    const completed = !locked();
+    const percent = completed ? 100 : Math.min(99, Math.floor((100 * point) / duration));
+    get('watchProgress').toggleAttribute('data-complete', completed);
+    get('tutorialProgress').value = percent;
+    get('watchStatus').textContent = completed
+      ? 'Tutorial complete'
+      : verifying
+        ? 'Saving completion…'
+        : percent
+          ? percent + '% watched · Finish the tutorial to start reviewing.'
+          : 'Watch the full tutorial to start reviewing. Your progress saves automatically.';
+  }
   function stopTutorial() {
     filmRequest?.abort();
     filmRequest = null;
@@ -65,7 +80,10 @@ export function review(call, adjudicate, openTutorial = false) {
   }
   function tutorialFailed() {
     stopTutorial();
-    get('tutorialMessage').textContent = 'Video unavailable. You can still read the instructions below.';
+    get('tutorialMessage').textContent = locked()
+      ? 'Playback interrupted. Retry to resume from your last save.'
+      : 'Video unavailable. You can still read the instructions below.';
+    if (locked()) get('watchStatus').textContent = 'Finish the tutorial to start reviewing.';
     get('retryTutorial').hidden = false;
     get('tutorialNotice').hidden = false;
     get('introNotes').open = true;
@@ -76,11 +94,40 @@ export function review(call, adjudicate, openTutorial = false) {
     filmRequest = request;
     get('tutorialNotice').hidden = false;
     get('tutorialMessage').textContent = 'Loading tutorial…';
+    get('watchProgress').hidden = false;
+    paintTutorial(0, 1);
     get('retryTutorial').hidden = true;
     try {
-      const blob = await call('tutorial', {}, request.signal);
+      const { blob, playback } = await call('tutorial', {}, request.signal);
       if (request.signal.aborted || !intro.open) return;
       if (!blob.size || blob.type !== 'video/mp4') throw Error();
+      async function confirmCompletion() {
+        const latest = await call('info', {}, request.signal);
+        if (request.signal.aborted || !intro.open) return;
+        if (!latest.requirements?.ready) throw Error();
+        task.requirements = latest.requirements;
+        paintTutorial(1, 1);
+        refresh();
+      }
+      if (playback?.complete) {
+        if (locked()) await confirmCompletion();
+      } else {
+        if (!playback) throw Error();
+        if (!locked()) {
+          // Policy may have changed between opening the modal and fetching the video.
+          task.requirements = { ready: false };
+          task.acknowledged = false;
+          refresh();
+        }
+        trackTutorial(video, playback, {
+          signal: request.signal,
+          save: (fields) => call('tutorialProgress', fields, request.signal),
+          paint: paintTutorial,
+          complete: confirmCompletion,
+          fail: tutorialFailed,
+        });
+      }
+      if (request.signal.aborted || !intro.open) return;
       filmURL = URL.createObjectURL(blob);
       video.onerror = tutorialFailed;
       video.src = filmURL;
@@ -110,7 +157,8 @@ export function review(call, adjudicate, openTutorial = false) {
     for (const button of undoButtons) button.disabled = busy || !task?.lastVote || paused;
     comment.disabled = busy || !objectURL || paused;
     get('resume').disabled = busy;
-    get('begin').disabled = get('reset').disabled = get('help').disabled = busy;
+    get('begin').disabled = busy || locked();
+    get('reset').disabled = get('help').disabled = busy;
   }
   function hidePhoto() {
     resetNotes();
@@ -237,7 +285,7 @@ export function review(call, adjudicate, openTutorial = false) {
     buffer.stop();
     clear();
     screen('onboard');
-    const available = task.tutorialAvailable && !adjudicate;
+    const available = task.tutorialAvailable || locked();
     get('tutorialPanel').hidden = !available;
     get('introNotes').open = !available;
     const count = task.totals.count || 0;
@@ -319,7 +367,7 @@ export function review(call, adjudicate, openTutorial = false) {
       return finish('Review paused', 'The project team has paused this batch.');
     }
     if (task.status === 'complete') return finish('Batch complete', 'All required reviews are in.');
-    if (!task.acknowledged) return onboarding();
+    if (!task.acknowledged || locked()) return onboarding();
     return next();
   }
   async function commit(action, fields, feedbackDone) {
@@ -417,6 +465,7 @@ export function review(call, adjudicate, openTutorial = false) {
   };
   get('begin').onclick = () =>
     run(async () => {
+      if (locked()) return;
       stopTutorial();
       const url = new URL(location.href);
       if (url.searchParams.get('mode') === 'tutorial') {

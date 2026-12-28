@@ -1,7 +1,7 @@
 import { types } from './qualification.mjs?v=16';
 import { markdown } from './markdown.mjs?v=12';
 
-export const audiences = { private: 'Private', public: 'Signed-in users', anyone: 'Anyone' };
+export const audiences = { private: 'Private', public: 'Signed-in users', unlisted: 'Unlisted', anyone: 'Anyone' };
 
 // One date convention for Firestore timestamps, freshly saved Dates and HTML date inputs.
 function calendarDay(value) {

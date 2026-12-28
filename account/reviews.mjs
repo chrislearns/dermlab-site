@@ -29,6 +29,11 @@ function submission(data) {
     decided && 'Decision on ' + decided, revoked && 'Revoked on ' + revoked,
   ].filter(Boolean).join(' · ')));
   copy.append(node('p', describe(data.qualification)));
+  if (data.institution === 'Independent') {
+    if (data.independentReview) copy.append(node('small','Independent applicant review confirmed.'));
+    else if (data.status === 'pending') copy.append(node('small',
+      'Independent contributor. Check their experience and eligibility before accepting.', 'independent-note'));
+  }
   data.questions.forEach((question, i) => {
     copy.append(node('strong', question), node('p', data.answers[i] || 'No answer provided.'));
   });
@@ -143,19 +148,27 @@ export function applicationReview(api, canApproveOwn = () => false) {
         const accept = outcome === 'accepted';
         const question = node('strong', own ? 'Approve your own application for ' + project.name + '?' :
           (accept ? 'Accept ' : 'Reject ') + person + ' for ' + project.name + '?');
-        const consequence = node('small', accept ? 'Check the role and institutional email before granting project access.' :
+        const independent = accept && data.institution === 'Independent';
+        const consequence = node('small', accept ? 'Check the applicant’s role and eligibility before granting project access.' :
           'They may apply again if eligible.');
         const prompt = node('div');
-        prompt.append(question, consequence);
+        prompt.append(question);
+        const check = document.createElement('input');
+        if (independent) {
+          const confirmation = node('label', '', 'independent-check');
+          check.type = 'checkbox';
+          confirmation.append(check, 'I checked this independent contributor’s experience and eligibility for this project.');
+          prompt.append(confirmation);
+        } else prompt.append(consequence);
         const cancel = action('Cancel', () => { options(); controls.firstChild.focus(); });
         const commit = action(accept ? 'Confirm acceptance' : 'Confirm rejection', async () => {
-          if (saving || loading || !current() || !row.isConnected) return;
+          if (saving || loading || !current() || !row.isConnected || (independent && !check.checked)) return;
           saving = true;
           const buttons = dialog.querySelectorAll('button:enabled:not(.review-close)');
           for (const button of buttons) button.disabled = true;
           warning.textContent = 'Saving…';
           try {
-            await api.decide(project.id, doc.id, user, outcome, data.attempt);
+            await api.decide(project.id, doc.id, user, outcome, data.attempt, independent && check.checked);
             if (!current()) return;
             row.remove();
             notice.textContent = person + ' was ' + outcome + '.' +
@@ -171,6 +184,10 @@ export function applicationReview(api, canApproveOwn = () => false) {
             for (const button of buttons) button.disabled = false;
           }
         }, 'primary');
+        if (independent) {
+          commit.disabled = true;
+          check.onchange = () => { commit.disabled = saving || !check.checked; };
+        }
         controls.replaceChildren(prompt, commit, cancel);
         cancel.focus();
       }
