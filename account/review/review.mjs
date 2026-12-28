@@ -242,6 +242,9 @@ export function review(call, adjudicate, openTutorial = false) {
     get('instructions').textContent = [q.lead, q.emphasis, q.end].join(' ');
     get('introTask').textContent = task.name;
     get('introBody').textContent = task.onboarding.body;
+    const reminder = get('lessonReminder');
+    reminder.textContent = task.onboarding.reminder || '';
+    reminder.hidden = !reminder.textContent;
     get('reopen').textContent = task.tutorialAvailable ? 'Tutorial and instructions' : 'View instructions';
     controls.replaceChildren();
     get('introChoices').replaceChildren();

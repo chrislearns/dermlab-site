@@ -10,7 +10,7 @@ import { collaboration } from './collaboration.mjs?v=2';
 import { discovery } from './discovery.mjs?v=24';
 import { overview } from './overview.mjs?v=21';
 import { applicationReview } from './reviews.mjs?v=20';
-import { memberDirectory } from './members.mjs?v=3';
+import { memberDirectory } from './members.mjs?v=4';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
@@ -46,7 +46,9 @@ async function initialize() {
   let lastPage;
   const api = projects(database, firestore, (event,id) => { void track(auth.currentUser,event,id); });
   const showCollaboration = collaboration(database, firestore, () => auth.currentUser);
-  const members = memberDirectory(api, () => isAdmin && adminView && savedProfile ? auth.currentUser : null);
+  const members = memberDirectory(api, () => isAdmin && adminView && savedProfile ? auth.currentUser : null,
+    () => canBrowseSiteMembers);
+  get('site-members').onclick = () => members.open(null);
   const badges = approvalBadges(api);
   const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications, members, badges);
   const showProjects = overview(api, project => {
@@ -68,6 +70,7 @@ async function initialize() {
   let stopRole;
   let isAdmin = false;
   let canApproveOwnApplications = false;
+  let canBrowseSiteMembers = false;
   let adminView = false;
   const profileRef = user => doc(database, 'profiles', user.uid);
   let savedProfile = null;
@@ -83,11 +86,12 @@ async function initialize() {
   const save = get('save-profile');
 
   function watchRole(user, active) {
-    function roleChanged(granted, ownApproval = false) {
+    function roleChanged(granted, ownApproval = false, browseSite = false) {
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
-      if (isAdmin === granted && canApproveOwnApplications === ownApproval) return;
+      if (isAdmin === granted && canApproveOwnApplications === ownApproval && canBrowseSiteMembers === browseSite) return;
       isAdmin = granted;
       canApproveOwnApplications = ownApproval;
+      canBrowseSiteMembers = browseSite;
       if (!granted) adminView = false;
       else if (new URLSearchParams(location.search).get('view') === 'admin') adminView = true;
       render();
@@ -96,7 +100,8 @@ async function initialize() {
     stopRole = onSnapshot(doc(database, 'projectAdmins', user.uid), { includeMetadataChanges: true },
       snapshot => {
         const granted = !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites && snapshot.exists();
-        roleChanged(granted, granted && snapshot.data().canApproveOwnApplications === true);
+        roleChanged(granted, granted && snapshot.data().canApproveOwnApplications === true,
+          granted && snapshot.data().canBrowseSiteMembers === true);
       },
       () => roleChanged(false));
   }
@@ -141,7 +146,7 @@ async function initialize() {
       signin: proposing ? ['Propose a', 'collaboration.'] : ['Welcome', 'back.'],
       propose: ['Propose a', 'collaboration.'],
       signup: ['Join', 'DermLab.'],
-      complete: updating ? ['Update your', 'profile.'] : previousReceipt ? ['Updated', 'agreement.'] : ['Join', 'DermLab.'],
+      complete: updating ? ['Confirm your', 'details.'] : previousReceipt ? ['Updated', 'agreement.'] : ['Join', 'DermLab.'],
       home: ['My', 'projects.'],
       directory: ['Explore', 'projects.'],
       project: ['Project', ''],
@@ -153,7 +158,7 @@ async function initialize() {
     get('title').textContent = title;
     get('accent').textContent = accent.replace(/\.$/, '');
     get('context').textContent = proposing && !enrolling ? 'Work with DermLab' : id ? 'Research project' : directory ? 'Public directory' : adminView ? 'Project administration' : home ? 'Welcome, ' + savedProfile.firstName :
-      editing ? 'Account settings' : enrolling ? (updating || previousReceipt ? 'Account settings' : 'Create account') : 'Dermatology Research Lab';
+      editing ? 'Account settings' : enrolling ? (updating ? 'Welcome back' : previousReceipt ? 'Account settings' : 'Create account') : 'Dermatology Research Lab';
     document.querySelector('.shell').classList.toggle('details', editing || enrolling);
     const current = home ? '#home' : editing ? '#edit' : signup ? '#signup' : '#signin';
     get('tabs').hidden = loading || (!!user && !savedProfile);
@@ -186,23 +191,27 @@ async function initialize() {
     showDiscovery(screen, id || '', savedProfile ? { user, profile: savedProfile, admin: isAdmin && adminView } : null);
     showProjects(adminHome);
     get('admin-actions').hidden = !adminHome;
+    get('site-members').hidden = !(adminHome && isAdmin && canBrowseSiteMembers);
     showCollaboration(screen === 'propose' ? {user, profile:savedProfile} : undefined,
       adminHome && isAdmin ? user.uid : undefined);
     get('role-note').hidden = !editing || !adminView;
     profile.hidden = !(editing || enrolling);
+    get('profile-updates').hidden = !(enrolling && updating);
+    if (!updating) get('update-fields').replaceChildren();
     get('consent').hidden = get('agree').disabled = !enrolling || !!receipt;
     get('receipt').hidden = !editing && !(enrolling && receipt);
     get('change').hidden = !editing;
     get('back').hidden = !editing;
     const fromProject = returnProject.startsWith('#project/');
-    save.textContent = editing ? 'Save changes' : updating ? 'Save profile' : previousReceipt ? 'Accept and continue' :
+    save.textContent = editing ? 'Save changes' : updating ? 'Save updates and continue' : previousReceipt ? 'Accept and continue' :
       fromProject ? 'Create account and continue' : 'Create account';
     get('intro').textContent = screen === 'signin' && proposing ?
       'Sign in or create a profile with Google to send a short research idea to DermLab admins.' :
       screen === 'signin' ? (returnReview ? 'Sign in to continue to Derm1M Review.' : 'Sign in to DermLab to pick up where you left off.') :
       signup ? 'All backgrounds are welcome. Use Google to create your profile, then apply to projects that match your experience.' :
+      enrolling && updating ? 'Your DermLab profile is already saved. Please confirm a few details to continue. Your projects and reviews will stay with your account.' +
+        (previousReceipt ? ' Please also accept the updated Contributor Agreement.' : '') :
       enrolling && previousReceipt ? 'Version ' + agreementVersion + ' requires you to follow the rules for every dataset you access. Check your profile and accept the updated agreement to continue.' :
-      enrolling && updating ? 'Complete the missing details and save your profile to continue.' :
       enrolling && fromProject ? 'First, create your DermLab account. Then review and submit your project application.' :
       enrolling ? 'Confirm your details and role to continue.' : '';
     if (!editing && dialog.open) dialog.close();
@@ -262,6 +271,19 @@ async function initialize() {
       field.closest('label').append(note);
     }
     const missing = Object.keys(errors);
+    if (updating) {
+      const list=get('update-fields');
+      const fields=missing.filter(id=>id!=='agree');
+      get('profile-updates').hidden=!fields.length;
+      list.replaceChildren(...fields.map(id=>{
+        const field=get(id);
+        const jump=document.createElement('button');
+        jump.type='button';
+        jump.textContent=field.closest('label').firstChild.textContent.trim();
+        jump.onclick=()=>{field.scrollIntoView({block:'center'});field.focus({preventScroll:true})};
+        return jump;
+      }));
+    }
     if (submit && missing.length) {
       const names = missing.map(id => id === 'agree' ? 'Contributor Agreement' :
         get(id).closest('label').firstChild.textContent.trim());
@@ -352,6 +374,7 @@ async function initialize() {
     stopRole = undefined;
     isAdmin = false;
     canApproveOwnApplications = false;
+    canBrowseSiteMembers = false;
     adminView = false;
     savedProfile = null;
     receipt = null;
@@ -387,7 +410,7 @@ async function initialize() {
       receipt = hasCurrentAgreement(stored) ? stored.agreement : null;
       previousReceipt = receipt ? null : stored?.agreement;
       if (previousReceipt?.version >= agreementVersion) throw new Error('Refresh the agreement');
-      updating = !!stored && Object.keys(profileIssues(stored)).length > 0;
+      updating = !!stored && (Object.keys(profileIssues(stored)).length > 0 || (!receipt && !previousReceipt));
       savedProfile = !updating && receipt ? stored : null;
       if (stored && !savedProfile) {
         picker.load(stored.qualification, stored.institution);

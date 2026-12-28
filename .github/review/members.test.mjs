@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { projectMembers } from './members.mjs';
+import { projectMembers, siteMembers } from './members.mjs';
 import { server } from './server.mjs';
 
 assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^(localhost|127\.0\.0\.1):\d+$/);
@@ -107,4 +107,47 @@ test('the member endpoint is private, POST only, and rejects anonymous and cross
     if(status===200) assert.equal((await r.json()).members.length,1);
     else await r.body?.cancel();
   }
+});
+
+test('site membership needs an explicit current grant for both the list and each profile',async()=>{
+ const {user,grant,account,member}=await fixture();
+ const list=siteMembers(db);
+ const denied=async(p,status=403)=>assert.rejects(p,e=>e.status===status);
+ await grant.update({canApproveOwnApplications:true});
+ await denied(list(user,{}));
+ await denied(list(user,{member}));
+ await denied(list(user,{canBrowseSiteMembers:true}),400);
+ await grant.update({canBrowseSiteMembers:true});
+ await denied(list({...user,email_verified:false},{}));
+ for(const input of [{member:'x/y'},{after:'x/y'},{project:'anything'},{member,after:member},{sort:'id'},{private:true}])await denied(list(user,input),400);
+ const stranger=randomUUID();
+ await db.doc('profiles/'+stranger).set({firstName:'New',lastName:'Contributor',country:'CA',city:'Toronto',
+   institution:'Example Lab',qualification:{type:'researcher',email:'hidden@example.org'},phone:'+12025550123'});
+ await db.doc('memberActivity/'+stranger).set({lastAt:new Date(3000)});
+ const found=await list(user,{member:stranger});
+ assert.equal(found.lastActive,3000);
+ assert.equal(found.city,'Toronto');
+ assert.doesNotMatch(JSON.stringify(found),/email|phone|hidden|agreement|answer|token|private/i);
+ const details=await list(user,{member});
+ assert.equal(details.graduationMonth,7);
+ assert.equal(details.thumbnail,Buffer.from('test-image').toString('base64'));
+ const root=db.collection('profiles');
+ const batch=db.batch();
+ const start='zz'+randomUUID();
+ for(let i=0;i<43;i++)batch.set(root.doc(start+'-'+i),{firstName:'Contributor',lastName:String(i)});
+ await batch.commit();
+ const page=await list(user,{after:start});
+ assert.equal(page.members.length,40);
+ assert.ok(page.next);
+ assert.doesNotMatch(JSON.stringify(page),/email|phone|hidden|agreement|answer|token|private/i);
+ const another=await list(user,{after:page.next});
+ assert.equal(another.members.filter(x=>x.id.startsWith(start)).length,3);
+ await grant.update({canBrowseSiteMembers:false});
+ await denied(list(user,{after:page.next}));
+ await denied(list(user,{member:stranger}));
+ await grant.update({canBrowseSiteMembers:true});
+ await account.update({country:''});
+ await denied(list(user,{}));
+ await grant.delete();
+ await denied(list(user,{}));
 });

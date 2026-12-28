@@ -1,8 +1,20 @@
-import { locationLabel } from './location.mjs?v=1';
+import { locationLabel, states, countries } from './location.mjs?v=1';
 import { types } from './qualification.mjs?v=18';
 import { displayPhone } from './phone.mjs?v=1';
 
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/project-members';
+const siteEndpoint='https://dermlab-review-11533392174.us-central1.run.app/site-members';
+const regions = new Intl.DisplayNames(['en'],{type:'region'});
+const timeFormat = new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle:'short'});
+function when(person) {
+  if (!person.lastActive) return 'No activity recorded';
+  return (person.profileUpdate ? 'Profile updated ' : 'Last active ') + timeFormat.format(new Date(person.lastActive));
+}
+function region(person) {
+  if(!countries.includes(person.country)) return '';
+  const state=person.country==='US' && Object.hasOwn(states,person.state)?states[person.state]:'';
+  return [regions.of(person.country),state,person.city].map(v=>v||'').join(' ');
+}
 const fullName = person => [person.firstName, person.lastName].filter(Boolean).join(' ') || 'Project member';
 const role = (key, other) => (key === 'other' && other) || (Object.hasOwn(types, key) ? types[key] : '');
 const collator = new Intl.Collator('en', {sensitivity:'base'});
@@ -86,7 +98,7 @@ function contestAccess(contest, save, refresh) {
 }
 
 
-function details(person) {
+function details(person, site = false) {
   const result = el('div', '', 'member-details');
   const header = el('div', '', 'member-heading');
   const summary = el('div');
@@ -103,9 +115,11 @@ function details(person) {
     fields.append(pair);
   }
   add('Institution', person.institution);
-  add('Phone number', displayPhone(person.phone));
+  if(!site) add('Phone number', displayPhone(person.phone));
+  if(site) add(person.profileUpdate ? 'Profile updated' : 'Last active',
+    person.lastActive ? timeFormat.format(new Date(person.lastActive)) : 'No activity recorded');
   add('Location', locationLabel(person));
-  add('Application email', person.applicationEmail);
+  if(!site) add('Application email', person.applicationEmail);
   if (person.institutionalEmail) add('Institutional email', person.institutionalEmail);
   if (person.graduationYear) {
     const month = person.graduationMonth;
@@ -119,7 +133,7 @@ function details(person) {
   return result;
 }
 
-export function memberDirectory(api, viewer) {
+export function memberDirectory(api, viewer, canBrowse = () => false) {
   const dialog = el('dialog');
   dialog.id = 'members-dialog';
   dialog.setAttribute('aria-label', 'Project members');
@@ -143,18 +157,27 @@ export function memberDirectory(api, viewer) {
 
   function open(project, selected) {
     close();
+    const site = project === null;
     const user = viewer();
-    if (!user) return;
+    if (!user || (site && !canBrowse())) return;
+    dialog.setAttribute('aria-label',site ? 'All site members' : 'Project members');
     const {signal} = session = new AbortController();
-    const active = () => !signal.aborted && viewer()?.uid === user.uid;
+    const active = () => !signal.aborted && viewer()?.uid === user.uid && (!site || canBrowse());
+    const read = (fields, cancel) => site
+      ? request(user,fields,cancel,siteEndpoint)
+      : request(user,{project:project.id,...fields},cancel);
     const bar = el('div', '', 'member-bar');
-    const title = el('h2','Members');
+    const title = el('h2',site?'All members':'Members');
     const count = el('span', '', 'member-count');
     title.append(count);
     const search = el('input');
     search.type = 'search';
     search.autocomplete = 'off';
-    search.placeholder = 'Search by name, role or institution';
+    search.placeholder = site ? 'Search by name, location, role or institution' : 'Search by name, role or institution';
+    const sort = el('select');
+    sort.setAttribute('aria-label','Sort site members');
+    for(const [value,title] of [['recent','Recently active'],['name','First name (A–Z)'],['surname','Last name (A–Z)'],['location','Location (A–Z)']])
+      sort.add(new Option(title,value));
     search.setAttribute('aria-label',search.placeholder);
     const state = el('p','','member-state');
     state.setAttribute('role','status');
@@ -164,11 +187,17 @@ export function memberDirectory(api, viewer) {
     const tools = el('div','','member-bar member-footer');
     tools.append(refresh, more);
     const directory = el('section');
-    directory.append(title, search, state, list, tools);
+    directory.append(title,search);
+    if(site) {
+      const label=el('label','Sort by','member-order');
+      label.append(sort);
+      directory.append(label);
+    }
+    directory.append(state,list,tools);
     const profile = el('section');
     profile.hidden = true;
     const back = button('← Members', returnToList);
-    const projectName = el('span', project.name,'eyebrow');
+    const projectName = el('span', site?'DermLab directory':project.name,'eyebrow');
     const exit = button('Close', close);
     bar.append(projectName, exit);
     dialog.replaceChildren(bar, directory, profile);
@@ -208,13 +237,13 @@ export function memberDirectory(api, viewer) {
         entries.delete(id);
         profile.replaceChildren(el('p','This member is no longer available.','member-state'));
       }
-      stop = api.watchApplication(project.id, id, data => {
+      if (!site) stop = api.watchApplication(project.id, id, data => {
         if (data?.status !== 'accepted' || data.revokedAt) unavailable();
       }, unavailable);
-      request(user, {project:project.id, member:id}, controller.signal).then(person => {
+      read({member:id}, controller.signal).then(person => {
         if (!current()) return;
         if (person.id !== id) return unavailable();
-        const panel=details(person);
+        const panel=details(person,site);
         for (const period of person.contests || []) {
           panel.append(contestAccess(period, contest=>{
             if (!current()) throw Error();
@@ -227,6 +256,7 @@ export function memberDirectory(api, viewer) {
         profile.replaceChildren(panel);
       }).catch(error => {
         if (!current()) return;
+        if (site && [401,403].includes(error.status)) return close();
         if ([401,403,404].includes(error.status)) return unavailable();
         profile.replaceChildren(el('p','Could not load the profile.','member-state'), button('Try again',()=>show(id,row)));
       });
@@ -234,12 +264,19 @@ export function memberDirectory(api, viewer) {
     function paint() {
       const query = normalized(search.value.trim());
       const rows = [...entries.values()].filter(item => item.match.includes(query))
-        .sort((a,b) => collator.compare(a.name,b.name));
+        .sort((a,b) => {
+          const byName=collator.compare(a.name,b.name);
+          if (!site) return byName;
+          if(sort.value==='recent') return b.active-a.active || byName;
+          if(sort.value==='surname') return collator.compare(a.surname,b.surname)||byName;
+          if(sort.value==='location') return Number(!a.region)-Number(!b.region) || collator.compare(a.region,b.region) || byName;
+          return byName;
+        });
       list.replaceChildren(...rows.map(item=>item.row));
       count.textContent = entries.size + (cursor ? '+' : '');
       state.textContent = failed ? 'Could not load members. Try again.' : loading ? 'Loading members…' :
         rows.length ? '' : query ? (cursor ? 'No matches yet. Load more to keep searching.' : 'No matching members.') :
-          'No approved members yet.';
+          site ? 'No members yet.' : 'No approved members yet.';
       more.hidden = loading || (!failed && !cursor);
       more.textContent = failed ? 'Try again' : query ? 'Search more members' : 'Load more members';
       refresh.disabled = loading;
@@ -255,7 +292,7 @@ export function memberDirectory(api, viewer) {
       failed = false;
       paint();
       try {
-        const result = await request(user, {project:project.id, after:cursor}, signal);
+        const result = await read({after:cursor}, signal);
         if (!active()) return;
         for (const person of result.members) {
           const name = fullName(person);
@@ -264,8 +301,12 @@ export function memberDirectory(api, viewer) {
           row.setAttribute('aria-label', 'View profile for ' + name);
           const copy = el('span');
           copy.append(el('strong',name),el('small',subtitle));
+          const location=site?locationLabel(person):'';
+          const regionName=site?region(person):'';
+          if(site) copy.append(el('small',location || 'Location not provided'), el('small',when(person),'member-seen'));
           row.append(portrait(person),copy);
-          entries.set(person.id, {row, name, match:normalized(name+' '+subtitle)});
+          entries.set(person.id, {row, name, surname:person.lastName||'', region:regionName,
+            active:person.lastActive||0,match:normalized([name,subtitle,location,regionName].join(' '))});
         }
         cursor = result.next || undefined;
       } catch (error) {
@@ -274,9 +315,14 @@ export function memberDirectory(api, viewer) {
         failed = true;
       } finally {
         loading = false;
-        if (active()) paint();
+        if (active()) {
+          // Keep the directory globally sorted, including matches after page one.
+          if(site && cursor && !failed) void load();
+          else paint();
+        }
       }
     }
+    sort.onchange=paint;
     search.oninput = () => { searched = 0; paint(); };
     if (selected) show(selected);
     else load();

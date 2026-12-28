@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#080808">
   <link rel="icon" href="/assets/mark.svg">
   <link rel="stylesheet" href="/account/account.css?v=18">
-  <link rel="stylesheet" href="/account/members.css?v=1">
+  <link rel="stylesheet" href="/account/members.css?v=2">
   <link rel="stylesheet" href="/account/discovery.css?v=15">
   <link rel="stylesheet" href="/account/contributions.css?v=1">
   <link rel="stylesheet" href="/account/markdown.css?v=12">
@@ -17,11 +17,11 @@
   <link rel="stylesheet" href="/account/collaboration.css?v=1">
   <link rel="stylesheet" href="/account/profile-photo.css?v=2">
   <link rel="stylesheet" href="/account/leaderboard.css?v=4">
-  <link rel="stylesheet" href="/account/invites.css?v=1">
+  <link rel="stylesheet" href="/account/invites.css?v=2">
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="/account/account.js?v=25"></script>
+  <script type="module" src="/account/account.js?v=26"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -88,6 +88,10 @@
       </div>
       <div id="admin-actions" hidden>
         <button class="primary" id="project-new" type="button" hidden><span aria-hidden="true">+</span>New project</button>
+        <button type="button" id="site-members" aria-haspopup="dialog" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 21v-2a7 7 0 0 1 14 0v2M16 5a3.5 3.5 0 0 1 0 7M18 15q4 1 4 6"/></svg>
+          All members
+        </button>
         <button type="button" id="proposal-inbox" aria-haspopup="dialog" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/></svg>
           Proposals <span id="proposal-count" role="status" aria-live="polite" hidden></span>
@@ -99,6 +103,7 @@
         <button class="text" type="button" id="project-more" hidden>Load more projects</button>
       </div>
       <form id="profile" hidden novalidate>
+        <div id="profile-updates" hidden><strong>Details to confirm</strong><div id="update-fields"></div></div>
         <p id="role-note" hidden>Project administrator · Your personal details are shared across both views.</p>
         <div class="portrait-field">
           <input type="file" id="photo-file" hidden accept="image/jpeg,image/png,image/webp" aria-label="Profile photo file">

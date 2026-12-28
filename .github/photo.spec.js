@@ -6,7 +6,7 @@ const { readFileSync } = require('node:fs');
 
 test.beforeEach(firebasePage);
 
-async function visit(page, mode = '', status = 'open', hash = '') {
+async function visit(page, mode = '', status = 'open', hash = '', guidance = false) {
   const { task, defaults, screeningQuestion } = await import('./review/policy.mjs');
   const state = {
     status,
@@ -95,6 +95,11 @@ async function visit(page, mode = '', status = 'open', hash = '') {
         return json({
           ...task,
           ...defaults,
+          ...(guidance && {onboarding: {
+            ...defaults.onboarding,
+            examples: {...defaults.onboarding.examples,no:'Exclude dermatopathology slides.'},
+            reminder:'Choose No for dermatopathology slides. Dermoscopy counts as Yes.',
+          }}),
           question: screeningQuestion,
           tutorialAvailable: mode === 'tutorial' || hash === '#intro' || hash === '#watch',
           requirements: { ready: state.watched || (hash !== '#intro' && hash !== '#watch') },
@@ -351,6 +356,7 @@ test('instructions, independent answers, visible flashes, pause, last-photo undo
   await expect(page.locator('#onboard')).toBeHidden();
   await page.locator('#help').click();
   await expect(page.locator('#instructions')).toHaveText(question);
+  await expect(page.locator('#lessonReminder')).toBeHidden();
   await page.locator('#reopen').click();
   await page.locator('#begin').click();
   await expect(answer).toBeEnabled();
@@ -810,4 +816,14 @@ test('review choices show separate key boxes and Down votes Unsure outside text 
   await page.locator('#question').click();
   await page.keyboard.press('ArrowDown');
   await expect.poll(()=>state.votes.map(v=>v.answer)).toEqual(['unsure']);
+});
+
+test('current task guidance appears in review instructions and controls', async ({page}) => {
+  await visit(page, '', 'open', '', true);
+  await expect(page.locator('#introChoices')).toContainText('Exclude dermatopathology slides.');
+  await page.locator('#begin').click();
+  await expect(page.locator('#yes')).toBeEnabled();
+  await page.locator('#help').click();
+  await expect(page.locator('#lessonReminder')).toHaveText('Choose No for dermatopathology slides. Dermoscopy counts as Yes.');
+  await checkLayout(page);
 });

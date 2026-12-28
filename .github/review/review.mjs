@@ -148,6 +148,19 @@ async function tutorial(ctx, input) {
   return { bytes, playback };
 }
 
+// A lesson can clarify an answer without rewriting historical policy snapshots.
+// Bind these display strings to the exact tutorial they explain.
+function lessonInstructions(task, original) {
+  const guidance = task.reviewGuidance;
+  if (!task.tutorialUrl || guidance?.tutorialUrl !== task.tutorialUrl) return original;
+  const examples = { ...original.examples };
+  const valid = (value) => typeof value === 'string' && value.trim() && value.length <= 320;
+  for (const answer of Object.keys(examples)) {
+    if (valid(guidance[answer])) examples[answer] = guidance[answer];
+  }
+  return { ...original, examples, reminder: valid(guidance.reminder) ? guidance.reminder : '' };
+}
+
 async function info(ctx, input) {
   return ctx.db.runTransaction(async (tx) => {
     const s = await scope(ctx, tx, input.admin, input.action === 'info');
@@ -174,7 +187,7 @@ async function info(ctx, input) {
       name: d.name,
       question: s.task.displayQuestion || d.question,
       presentation: d.presentation,
-      onboarding: d.onboarding,
+      onboarding: lessonInstructions(s.task, d.onboarding),
       version: d.version,
       tier: s.tiers[0],
       acknowledged: s.acknowledged,

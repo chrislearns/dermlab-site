@@ -54,6 +54,8 @@ const serverActions = new Set([
   'reconcile',
   'profilePhotoSaved',
   'profilePhotoRemoved',
+  'siteMemberList',
+  'siteMemberProfile',
   'memberList',
   'memberProfile',
 ]);
@@ -66,7 +68,14 @@ const fields = (uid, source, action, project) => ({
   ...(project ? { project } : {}),
 });
 
+// One server timestamp per active account keeps directory reads independent
+// of a user's vote volume. Never accept a client-provided identity or date.
+function latest(batch, db, uid) {
+  batch.set(db.collection('memberActivity').doc(uid), { lastAt: at() });
+}
+
 export function logVote(tx, ctx, id, action, commented = false) {
+  latest(tx, ctx.db, ctx.user.uid);
   // This write and the vote share one commit and one idempotency boundary.
   tx.create(ctx.db.collection('activityLog').doc(hash([ctx.root.id, ctx.ref.id, id].join('/'))), {
     ...fields(ctx.user.uid, 'service', action, ctx.root.id),
@@ -107,11 +116,18 @@ export function activity(db, now = Date.now) {
             ...fields(uid, 'firebase', 'signIn'),
             authenticatedAt: new Date(authenticated),
           });
-        if (!event.exists) tx.create(activity, fields(uid, 'browser', action, project));
+        if (!event.exists) {
+          tx.create(activity, fields(uid, 'browser', action, project));
+          latest(tx, db, uid);
+        }
       });
     },
     async service(user, action, project) {
-      if (serverActions.has(action)) await log.add(fields(user.uid, 'service', action, project));
+      if (!serverActions.has(action)) return;
+      const batch = db.batch();
+      batch.create(log.doc(), fields(user.uid, 'service', action, project));
+      latest(batch, db, user.uid);
+      await batch.commit();
     },
   };
 }
