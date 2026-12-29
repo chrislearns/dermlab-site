@@ -16,6 +16,26 @@ test('missing runtime configuration fails closed with a clear message', async ({
   await expect(page.locator('#profile')).toBeHidden();
 });
 
+test('account and review entry use only the DermLab OAuth host and reject framing', async ({ page }) => {
+  for (const path of ['/account/', '/projects/', '/projects/derm1m-review/', '/projects/derm1m-review/review/?task=relevance']) {
+    await page.goto(path);
+    await expect.poll(async () => (await readState(page)).authDomain).toBe('auth.dermlab.ai');
+    const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("frame-src https://auth.dermlab.ai/__/auth/;");
+    expect(policy).not.toMatch(/unsafe-(inline|eval)/);
+  }
+  await page.goto('/account/');
+  await page.route('**/frame-test', route => route.fulfill({
+    contentType: 'text/html', body: '<iframe src="/account/"></iframe>',
+  }));
+  await page.goto('/frame-test');
+  const frame = page.frameLocator('iframe');
+  await expect(frame.locator('#message')).toContainText('temporarily unavailable');
+  await expect(frame.locator('#sign-in')).toBeHidden();
+  await expect(frame.locator('#profile')).toBeHidden();
+});
+
 async function signIn(page, options = {}) {
   await page.goto('/account/');
   await update(page, options);

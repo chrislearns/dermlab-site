@@ -1,6 +1,6 @@
 import { track } from './activity.mjs?v=1';
 import { directoryPath, inAppPath, projectId, routeKey, routePath } from './project-routes.mjs?v=1';
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
+import { dermLabApp } from './firebase-app.mjs?v=1';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
 import { approvalBadges } from './approval-badges.mjs?v=3';
@@ -29,13 +29,7 @@ const message = get('message');
 const emailMessage = get('email-message');
 
 async function initialize() {
-  // The reserved Hosting script initializes the compat app. Use its public options
-  // for the modular SDK without checking a browser key into source control.
-  const config = window.firebase?.app().options;
-  if (config?.projectId !== 'dermlab-223b5' || !config.apiKey || !config.appId || !config.authDomain) {
-    throw new Error('Missing Firebase Hosting configuration');
-  }
-  const app = initializeApp(config);
+  const app = dermLabApp();
   const auth = getAuth(app);
   const { doc, getDocFromServer, getFirestore, serverTimestamp, setDoc, onSnapshot } = firestore;
   const database = getFirestore(app);
