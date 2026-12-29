@@ -1879,7 +1879,7 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   }),{profile,study,path});
   const leaders=Array.from({length:25},(_,i)=>({rank:i+1,firstName:i===2?'MaximilianusLongFirstname':'Reviewer'+i,
     lastName:'J.',you:i===2,score:325-i,thumbnail:i===1?tinyImage:null}));
-  const leaderboard={leaders,pointsPerPhoto:10,personal:{score:323,pending:77,excluded:false},endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box'};
+  const leaderboard={leaders,pointsPerPhoto:10,sameTierPenalty:100,breakdown:{earned:420,lost:100},personal:{score:320,pending:77,excluded:false},endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box'};
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
     const req=route.request();
     const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
@@ -1917,6 +1917,20 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   await expect(card.locator('.ranking-gift + .ranking-score')).toHaveCount(3);
   await expect(card.locator('.ranking-self .you-chip')).toBeVisible();
   await expect(card.locator('.ranking-self .you-chip')).toHaveText('You');
+  await expect(card.locator('.ranking-row:not(.ranking-self) .point-change,.accuracy-chip')).toHaveCount(0);
+  const red=card.locator('.point-change.deducted'),green=card.locator('.point-change.earned');
+  await expect(green).toHaveText('+420');
+  await expect(red).toHaveText('−100');
+  await expect(card.locator('.point-change svg')).toHaveCount(2);
+  for (const property of ['fontSize','fontWeight','height','borderRadius','padding']) {
+    const sizes=await card.locator('.ranking-self .you-chip,.ranking-self .point-change')
+      .evaluateAll((nodes,key)=>nodes.map(node=>getComputedStyle(node)[key]),property);
+    expect(new Set(sizes).size).toBe(1);
+  }
+  if(isMobile)await green.tap(); else await green.hover();
+  await expect(card.locator('.point-explanation')).toContainText('42 finalized credits × 10 points');
+  if(isMobile)await red.tap(); else await red.focus();
+  await expect(card.locator('.point-explanation')).toContainText('1 same-tier overturn × 100 points');
   await expect(card.locator('.ranking-score').first()).toHaveText('325');
   await expect(card.locator('.member-avatar img')).toHaveCount(1);
   await expect(page.locator('.personal-counts strong').first()).toHaveText('456');
@@ -2200,7 +2214,7 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
     profile,projects:[study],signedIn:true,initialSession:true,admin:true,
   }),{profile,study});
   const prize='Dermatology Surprise Gift Box';
-  const current={id:'winter',pointsPerPhoto:10,startDate:'2026-12-01',endDate:'2027-01-31',winners:1,trophyRanks:[1,2],prize,appearanceRevision:0,status:'current'};
+  const current={id:'winter',pointsPerPhoto:10,sameTierPenalty:100,startDate:'2026-12-01',endDate:'2027-01-31',winners:1,trophyRanks:[1,2],prize,appearanceRevision:0,status:'current'};
   const calendar={revision:0,today:'2027-01-05',periods:[current,{...current,id:'past',startDate:'2026-11-01',endDate:'2026-11-30',status:'past'}]};
   const member={id:'sam',name:'Sam Lee',excluded:false,revision:0};
   const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
@@ -2236,9 +2250,14 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
   await dialog.getByLabel('Number of winners').fill('2');
   await expect(dialog.getByLabel('Points per photo')).toHaveValue('10');
   await dialog.getByLabel('Points per photo').fill('12');
+  const penalty=dialog.getByLabel('Same-tier deduction');
+  await expect(penalty).toHaveValue('100');
+  await expect(dialog).toContainText('recalculate this entire competition');
+  await penalty.fill('75');
   await click('Save settings');
-  await expect(dialog).toContainText('2 winners · 12 points per photo');
+  await expect(dialog).toContainText('2 winners · 12 points per photo · −75 per same-tier overturn');
   await click('New competition');
+  await expect(penalty).toHaveValue('0');
   await dialog.getByLabel('Start date').fill('2027-02-01');
   await dialog.getByLabel('End date').fill('2027-02-28');
   await click('Schedule competition');
@@ -2430,6 +2449,8 @@ test('a changing 27-person admin board refreshes stale pages and keeps the unnum
   const shared={id:'winter',endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box',
     periods:[{id:'winter',endDate:'2027-01-31'},{id:'past',endDate:'2026-11-30'}]};
   const rows=Array.from({length:27},(_,i)=>({rank:i+1,member:'id-'+i,firstName:'Reviewer'+(i+1),lastName:'A.',score:1000-i*10}));
+  rows[0].accuracy={matches:39,total:40};
+  rows[1].accuracy={matches:0,total:0};
   const comparison={firstName:'Me',lastName:'A.',score:735,you:true,member:'self'};
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
     const req=route.request();
@@ -2454,6 +2475,11 @@ test('a changing 27-person admin board refreshes stale pages and keeps the unnum
   const board=isMobile?page.getByRole('dialog',{name:'Leaderboard',exact:true}):panel;
   const list=board.locator('.ranking-list');
   await expect(list.locator('.ranking-row:has(~ .ranking-more)')).toHaveCount(25);
+  await expect(list.locator('.accuracy-chip')).toHaveText(['97.5% accuracy','— accuracy']);
+  const accuracy=list.locator('.accuracy-chip').first();
+  if(isMobile) await accuracy.tap(); else await accuracy.hover();
+  await expect(list.locator('.point-explanation').first()).toContainText('39 of 40');
+  if(isMobile) await accuracy.tap(); else await list.locator('.ranking-score').first().hover({force:true});
   await page.evaluate(()=>{
     const fetch=window.fetch.bind(window);
     window.fetch=(url,opts)=>String(url).endsWith('/review') && JSON.parse(opts.body).after==='old'

@@ -1,3 +1,4 @@
+import { composeAnnouncement } from './announcements.mjs?v=1';
 import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 // One launcher, one listener and one inbox per page. Only fixed markup
@@ -19,6 +20,7 @@ function mount() {
     <div class="dm-layout">
       <div class="dm-people">
         <button id="dm-new"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New message</button>
+        <button id="dm-announce" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9v6h5l12 5V4L8 9H3Zm5 0v6m-3 0 2 6h3l-2-6"/></svg>New announcement</button>
         <div id="dm-picker" hidden>
           <div class="dm-line"><strong>New message</strong><button id="dm-cancel">Cancel</button></div>
           <select id="dm-project" aria-label="Choose a project"></select>
@@ -31,6 +33,7 @@ function mount() {
         <strong>Your inbox</strong>
         <span>Open a conversation or message someone who shares a project with you.</span>
       </div>
+      <div id="dm-announcement" hidden></div>
       <div id="dm-chat" hidden>
         <div class="dm-peer">
           <div id="dm-face" class="dm-face" aria-hidden="true"></div>
@@ -158,6 +161,8 @@ export function messages(database, { publicPage = false } = {}) {
     chat = null;
     dialog.classList.remove('dm-active');
     byId('chat').hidden = true;
+    byId('announcement').hidden = true;
+    byId('announcement').replaceChildren();
     byId('start').hidden = false;
     byId('compose').hidden = true;
     byId('earlier').hidden = true;
@@ -174,6 +179,7 @@ export function messages(database, { publicPage = false } = {}) {
     clearTimeout(refreshTimer);
     clearInterval(pollTimer);
     session = null;
+    byId('announce').hidden = true;
     directory = null;
     clearChat();
     list.replaceChildren();
@@ -187,7 +193,7 @@ export function messages(database, { publicPage = false } = {}) {
   function refresh() {
     if (!session || document.hidden) return;
     if (!directory) loadInbox();
-    if (chat) loadThread(chat);
+    if (chat && !chat.announcement) loadThread(chat);
   }
   function schedule() {
     clearTimeout(refreshTimer);
@@ -270,6 +276,7 @@ export function messages(database, { publicPage = false } = {}) {
   function showInbox() {
     if (directory || !session) return;
     const { threads, next } = session;
+    byId('announce').hidden = !session.canAnnounce;
     const sorted = [...threads.values()].sort((a, b) => b.at - a.at);
     list.replaceChildren(...sorted.map((item) => row(item, item)));
     if (next) list.append(action('More conversations', () => loadInbox(next)));
@@ -282,8 +289,9 @@ export function messages(database, { publicPage = false } = {}) {
     if (!active || directory) return;
     const revision = ++active.revision;
     try {
-      const { threads, next } = await api('inbox', { after });
+      const { threads, next, canAnnounce } = await api('inbox', { after });
       if (session !== active || directory || active.revision !== revision) return;
+      active.canAnnounce = canAnnounce === true;
       for (const item of threads) active.threads.set(item.id, item);
       if (after || !active.extended) active.next = next;
       if (after) active.extended = true;
@@ -359,6 +367,7 @@ export function messages(database, { publicPage = false } = {}) {
     const current = (directory = { people: [] });
     picker.hidden = false;
     byId('new').hidden = true;
+    byId('announce').hidden = true;
     list.setAttribute('aria-label', 'Project members');
     list.textContent = 'Loading projects…';
     select.replaceChildren();
@@ -407,7 +416,8 @@ export function messages(database, { publicPage = false } = {}) {
     current.reading = true;
     let retry = false;
     try {
-      await api('read', { ...current.target, ids });
+      if (current.announcement) await api('readAnnouncement', current.target);
+      else await api('read', { ...current.target, ids });
       if (chat !== current) return;
       for (const id of ids) current.rows.get(id).acknowledged = true;
       for (const el of entries.querySelectorAll('[data-unread]'))
@@ -555,7 +565,8 @@ export function messages(database, { publicPage = false } = {}) {
     current.loading = true;
     byId('earlier').disabled = true;
     try {
-      const result = await api('thread', { ...current.target, before });
+      const result = current.announcement ? await api('announcement', current.target)
+        : await api('thread', { ...current.target, before });
       if (chat !== current) return;
       const first = !current.id;
       // A sleeping device can miss an entire page of messages. Restore a
@@ -567,7 +578,7 @@ export function messages(database, { publicPage = false } = {}) {
       }
       if (!before) current.latest = result.entries.at(-1)?.seq || 0;
       current.id = result.id;
-      current.allowed = result.allowed;
+      current.allowed = !current.announcement && result.allowed;
       current.exists = result.exists || current.rows.size > 0;
       current.blocked = result.blocked;
       current.canNudge = result.canNudge === true;
@@ -586,7 +597,9 @@ export function messages(database, { publicPage = false } = {}) {
         });
       }
       controls(current);
+      if (current.announcement) notice(status, 'Project announcement · Replies are off.');
       render(current, first || gap ? 'first' : before ? 'earlier' : 'update');
+      if (current.announcement) history.scrollTop = 0;
       showInbox();
     } catch (error) {
       if (chat !== current) return;
@@ -609,11 +622,12 @@ export function messages(database, { publicPage = false } = {}) {
   }
 
   function openChat(person) {
-    const target = { project: person.project, peer: person.peer };
+    const target = person.announcement ? { project: person.project, id: person.id }
+      : { project: person.project, peer: person.peer };
     clearChat();
     const chosen = !!directory;
     if (directory) leavePicker();
-    chat = { target, rows: new Map() };
+    chat = { target, rows: new Map(), announcement: !!person.announcement };
     byId('start').hidden = true;
     byId('chat').hidden = false;
     dialog.classList.add('dm-active');
@@ -702,6 +716,18 @@ export function messages(database, { publicPage = false } = {}) {
     byId('new').focus();
   };
   byId('new').onclick = choose;
+  byId('announce').onclick = () => {
+    if (!session?.canAnnounce || directory) return;
+    clearChat();
+    const host = byId('announcement');
+    host.hidden = false;
+    byId('start').hidden = true;
+    dialog.classList.add('dm-active');
+    composeAnnouncement(host, api, project, () => {
+      clearChat();
+      byId('announce').focus();
+    }, () => loadInbox());
+  };
   byId('cancel').onclick = leavePicker;
   select.onchange = () => {
     search.value = '';

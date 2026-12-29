@@ -25,7 +25,8 @@
 .ranking-row .member-avatar{width:33px;height:33px;font-size:12px}
 .ranking-name{display:flex;align-items:center;gap:8px;min-width:0;font-size:16px;font-weight:490;letter-spacing:-.018em}
 .ranking-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.you-chip{flex:none;background:#ff795127;color:#ffb092;border:1px solid #ff795141;border-radius:20px;font:600 11.5px/1.4 DM,Arial,sans-serif;padding:2px 8px}
+.you-chip,.point-change,.accuracy-chip{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;min-height:0;box-sizing:border-box;border:1px solid transparent;border-radius:20px;font:600 11.5px/1.4 DM,Arial,sans-serif;letter-spacing:normal;padding:2px 8px;white-space:nowrap}
+.you-chip{background:#ff795127;color:#ffb092;border-color:#ff795141}
 .ranking-self .ranking-name{flex-wrap:wrap;row-gap:3px}
 .ranking-self .ranking-name>span:first-child{max-width:100%}
 .ranking-self[data-rank="1"] .ranking-name>span:first-child{max-width:calc(100% - 30px)}
@@ -111,7 +112,7 @@ body:has(.prize-dialog[open]){overflow:hidden}
 .ranking-gift svg{width:18px;height:18px}
 @media(max-width:500px){
   .ranking-name{gap:5px}
-  .ranking-name small{padding:2px 4px}
+  .ranking-name small,.point-change,.accuracy-chip{padding:2px 4px}
   .ranking-position .ranking-cup svg{width:23px;height:23px}
   .ranking-cup+.rank-number{font-size:9px;transform:translateY(-4px)}
   .leader-crown svg{width:17px;height:17px}
@@ -199,3 +200,20 @@ body:has(.competitions[open]){overflow:hidden}
   #home>.guest-board{grid-row:1/span 3}
   #home:has(>.guest-board){grid-template-rows:max-content max-content 1fr}
 }
+
+.ranking-name:has(.accuracy-chip){flex-wrap:wrap;row-gap:4px}
+.ranking-name .accuracy-chip{background:#c0d9fd13;color:#cadffd;border-color:#bcdaff30;max-width:100%;white-space:normal}
+.ranking-row>.point-explanation{grid-column:2/-1}
+:is(.point-change,.accuracy-chip) svg{width:13px;height:13px;flex:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;fill:none}
+:is(.point-change,.accuracy-chip){position:relative;z-index:2;cursor:help;-webkit-tap-highlight-color:transparent}
+:is(.point-change,.accuracy-chip)::after{content:"";position:absolute;inset:-4px -2px}
+:is(.point-change,.accuracy-chip)[aria-expanded=true]{border-color:currentColor}
+.ranking-row:has(.point-details){row-gap:5px}
+.point-details{grid-column:3/-1;display:flex;gap:5px 7px;align-items:center;flex-wrap:wrap;min-width:0;position:relative;z-index:2;width:fit-content;max-width:100%}
+.private-points:has(.point-details){flex-wrap:wrap}
+.private-points .point-details{flex-basis:100%;justify-content:flex-end}
+.point-change.earned{color:#9be8c8;border-color:#8ff5c62c;background:#73f5b812}
+.point-change.deducted{color:#ffaaa5;border-color:#ff7d7d33;background:#ff626219}
+.point-explanation{flex-basis:100%;font:450 13px/1.45 DM,Arial,sans-serif;color:#e5ded7;padding:3px 0 5px;text-align:left}
+.point-explanation:empty{display:none}
+@media(max-width:400px){.ranking-row .point-details{grid-column:2/-1}}

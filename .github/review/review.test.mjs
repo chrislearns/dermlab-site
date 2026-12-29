@@ -1442,6 +1442,7 @@ test('leaderboard periods include the entire final Eastern day and switch withou
   assert.equal(winter.until,Date.parse('2027-02-01T05:00Z'));
   assert.equal(winter.endDate,'2027-01-31');
   assert.equal(winter.pointsPerPhoto,10);
+  assert.throws(()=>periods([{...winter,sameTierPenalty:-1}]));
   assert.throws(()=>periods([{...winter,pointsPerPhoto:0}]));
   assert.throws(()=>periods([winter,winter]));
   const schedule=periods([{...winter,project:f.project},
@@ -1625,6 +1626,7 @@ test('admin calendar manages dates, winners, upcoming eligibility and history wh
   assert.equal(original.status,'current');
   assert.equal(original.winners,1);
   assert.equal(original.pointsPerPhoto,10);
+  assert.equal(original.sameTierPenalty,0);
   const vote=f.ref.collection('votes').doc('decider');
   await vote.set({batch:'00',photo:'test',uid:f.uid('a'),active:true,at:new Date(now-10000),decisionActions:[vote.id],final:'yes'});
   const live=async()=> (await call('a','leaderboard')).leaderboard;
@@ -1634,6 +1636,9 @@ test('admin calendar manages dates, winners, upcoming eligibility and history wh
     await rejects(save({...edit,...values}),400);
   for (const pointsPerPhoto of [0,-1,1.2,'10',null,true,1000001])
     await rejects(save({...edit,pointsPerPhoto}),400);
+  for(const sameTierPenalty of [-1,1.5,'100',true,null,1000001])
+    await rejects(save({...edit,sameTierPenalty}),400);
+  await rejects(call('a','leaderboard',{sameTierPenalty:0}),400);
   await rejects(call('a','leaderboard',{pointsPerPhoto:200}),400);
   await rejects(save({...edit,cancel:true}),409);
   await save(edit);
@@ -2778,4 +2783,176 @@ test('process map groups complete and paused releases, excludes staging and reop
  const reopened=await f.admin('processMap');
  assert.ok(reopened.routes.every(row=>row.final===null));
  assert.equal(reopened.routes.find(row=>row.stages[0].answers.length===1).count,1);
+});
+
+for (const change of ['reviewed', 'finalized', 'escalated', 'in use']) {
+  test('the second download replaces a first photo that was ' + change + ' during review', async (t) => {
+    const f = await fixture([0, 0], 5);
+    await f.release();
+    const current = await f.lease('a');
+    const { previews } = await f.submit('a', 'prefetch', { ...current, limit: 2 });
+    assert.equal(previews.length, 2);
+    const ready = await Promise.all(previews.map(async ticket => receipt(await f.submit('a', 'preview', ticket))));
+    const [first, second] = (await participantData(f, 'a')).reviewBuffer;
+    const directory = f.ref.collection('batches').doc('00').collection('queue').doc('0');
+    const others = (await directory.get()).data();
+    delete others['p' + first.slot];
+    await directory.update(Object.fromEntries(Object.keys(others).map(key => [key, null])));
+    if (change === 'in use') await f.lease('b');
+    else if (change === 'escalated') {
+      await f.vote('b', 'unsure');
+      await f.vote('c', 'unsure');
+    } else {
+      await f.vote('b', 'yes');
+      if (change === 'finalized') await f.vote('c', 'yes');
+    }
+    await directory.update(others);
+    const calls = t.mock.method(db, 'runTransaction');
+    const { vote, next } = await f.submit('a', 'vote', {
+      token: current.token, requestId: randomUUID(), answer: 'yes', ready,
+    });
+    assert.equal(calls.mock.callCount(), 1);
+    calls.mock.restore();
+    assert.ok(vote);
+    assert.equal(next.preview.id, second.id);
+    const person = await participantData(f, 'a');
+    assert.equal(person.review.current.photo, second.photo);
+    assert.equal(person.firstTier[first.slot], 0);
+    const refill = await f.submit('a', 'prefetch', { ...next, limit: 2 });
+    assert.equal(refill.previews.length, 2);
+    if (change !== 'in use') assert.ok(!refill.previews.some(p => p.id === first.id));
+    assert.equal((await f.call('a', 'info')).totals.creditOnly || 0, 0);
+  });
+}
+
+test('finalized penalties, private earned/lost amounts and admin accuracy survive correction and replay', async () => {
+  const f = await fixture();
+  Object.assign(f.schedule[0], { pointsPerPhoto: 10, sameTierPenalty: 50 });
+  await f.release();
+  const board = async (user = 'a') => (await f.call(user, 'leaderboard')).leaderboard;
+  await f.vote('a', 'yes');
+  await f.vote('b', 'no');
+  await f.vote('c', 'no');
+  assert.deepEqual((await board()).breakdown, { earned: 0, lost: 0 });
+  const last = await f.vote('d', 'no');
+  assert.equal((await board()).personal.score, -50);
+  assert.deepEqual((await board()).breakdown, { earned: 0, lost: 50 });
+  assert.deepEqual((await board('b')).breakdown, { earned: 10, lost: 0 });
+  assert.deepEqual((await board('admin')).leaders[0].accuracy, { matches: 1, total: 1 });
+  await f.undo('d', last.vote);
+  assert.deepEqual((await board()).breakdown, { earned: 0, lost: 0 });
+  assert.equal((await board()).personal.pending, 10);
+  assert.deepEqual((await board('admin')).leaders, []);
+});
+
+test('net scores determine guest and member ranks, only admins get final Yes/No accuracy', async () => {
+  const f = await fixture();
+  const p = f.schedule[0];
+  Object.assign(p, { pointsPerPhoto: 10, sameTierPenalty: 50 });
+  await f.ref.parent.parent.update({ privacy: 'unlisted' });
+  const batch = db.batch();
+  const add = (id, name, extra = {}) => batch.create(f.ref.collection('votes').doc(id), {
+    uid: f.uid(name), batch: '00', photo: id, at: new Date(), active: true, counted: true,
+    answer: 'yes', final: 'yes', decisionActions: [id], ...extra,
+  });
+  add('minority','a',{ answer:'no', sameTier:true, overturns:[{ kind:'same-tier' }] });
+  add('sample','a',{ answer:'no', higherTier:true });
+  add('abstain','a',{ answer:'unsure' });
+  add('late','a',{ photo:'sample', final:null, counted:false, decisionActions:[] });
+  add('pending','a',{ final:null });
+  add('withdrawn','a',{ active:false, sameTier:true });
+  for (let i = 0; i < 4; i++) add('a'+i,'a');
+  for (let i = 0; i < 3; i++) add('b'+i,'b');
+  add('c1','c',{ answer:'unsure' });
+  add('c2','c',{ final:'exclude' });
+  await batch.commit();
+  const member = (await f.call('a','leaderboard')).leaderboard;
+  assert.deepEqual(member.breakdown,{ earned:70, lost:50 });
+  assert.deepEqual(member.personal,{ score:20, pending:10, excluded:false });
+  assert.deepEqual(member.leaders.map(row => [row.rank,row.score]), [[1,30],[2,20],[2,20]]);
+  assert.doesNotMatch(JSON.stringify(member.leaders), /accuracy|judged|matches|earned|lost|member/);
+  const admin = (await f.admin('leaderboard')).leaderboard;
+  const stats = name => admin.leaders.find(row => row.member === f.uid(name)).accuracy;
+  assert.deepEqual(stats('a'), { matches:4, total:6 });
+  assert.deepEqual(stats('c'), { matches:0, total:0 });
+  assert.deepEqual(admin.breakdown, { earned:0, lost:0 });
+  const fields = { project:f.project, task:'relevance' };
+  const guest = await leaderboardPreview(db, { ...fields, schedule:f.schedule })(fields);
+  assert.deepEqual(guest.leaderboard.leaders.map(row => row.score),[30,20,20]);
+  assert.doesNotMatch(JSON.stringify(guest), /accuracy|earned|lost|uid|member|matches/);
+  await rejects(f.call('b','leaderboard',{admin:true}));
+});
+
+test('legacy standings switch together and net ordering can promote a reviewer from beyond the first page', async () => {
+  const f = await fixture();
+  const p = f.schedule[0];
+  Object.assign(p,{pointsPerPhoto:10, sameTierPenalty:50});
+  const ref = f.ref.collection('leaderboards').doc(p.id);
+  const index = f.ref.collection('leaderboardIndex').doc('finalized-v1');
+  const batch = db.batch();
+  batch.set(index,{created:{time:new Date(),id:'old'}});
+  for(let i=0;i<42;i++) {
+    const name = 'participant'+i;
+    batch.set(f.profile(name),{firstName:'Name'+i,lastName:'Example'});
+    batch.set(f.application(name),{status:'accepted',decidedAt:new Date()});
+    batch.set(ref.collection('participants').doc(f.uid(name)),{score:100-i, penalties:i===41?0:10});
+  }
+  const saved = {...p};
+  delete saved.sameTierPenalty;
+  batch.set(f.ref.collection('leaderboardSettings').doc('calendar'),{ revision:1, periods:[saved] });
+  await batch.commit();
+  const before = (await f.admin('leaderboard')).leaderboard;
+  assert.equal(before.leaders[0].score,1000);
+  assert.equal(before.leaders[0].accuracy,undefined);
+  assert.equal(before.breakdown,undefined);
+  await index.update({ metricsReady:true });
+  const after = (await f.admin('leaderboard')).leaderboard;
+  assert.equal(after.leaders[0].member,f.uid('participant41'));
+  assert.equal(after.leaders[0].score,590);
+  assert.equal(after.leaders[1].score,500);
+  assert.equal(after.leaders[1].rank,2);
+  await rejects(f.admin('leaderboard',{after:before.next}),409);
+  const rest = (await f.admin('leaderboard',{after:after.next})).leaderboard;
+  assert.equal(rest.leaders.length,17);
+  assert.equal(rest.leaders.at(-1).score,100);
+});
+
+test('a project admin can change and disable the deduction retroactively, without rebuilding votes', async () => {
+  const f=await fixture();
+  const now=new Date().toISOString().slice(0,10);
+  const p=f.schedule[0];
+  p.pointsPerPhoto=10;
+  const votes=f.ref.collection('votes');
+  const add=async (id,uid,penalty=false)=>votes.doc(id).set({
+    batch:'00',photo:id,at:new Date(),active:true,answer:penalty?'no':'yes',final:'yes',
+    decisionActions:[id],uid:f.uid(uid),sameTier:penalty,
+  });
+  for(let i=0;i<12;i++) await add('v'+i,'a');
+  await add('loss','a',true);
+  for(let i=0;i<4;i++)await add('r'+i,'b');
+  const board=async()=> (await f.call('a','leaderboard')).leaderboard;
+  const edit=async penalty=>{
+    const {revision,periods:[settings]}=await f.admin('contestCalendar');
+    assert.ok(settings.startDate<now);
+    const {id,appearanceRevision,startDate,endDate,winners,prize,trophyRanks}=settings;
+    return f.admin('saveCompetition',{revision,period:id,appearanceRevision,startDate,endDate,winners,prize,trophyRanks,
+      ...(penalty===undefined?{}:{sameTierPenalty:penalty})});
+  };
+  assert.equal((await board()).personal.score,120);
+  await edit(100);
+  const result=await board();
+  assert.equal(result.sameTierPenalty,100);
+  assert.deepEqual(result.breakdown,{earned:120,lost:100});
+  assert.equal(result.personal.score,20);
+  assert.deepEqual(result.leaders.map(row=>row.score),[40,20]);
+  await edit();
+  assert.equal((await board()).sameTierPenalty,100);
+  await edit(50);
+  assert.equal((await board()).personal.score,70);
+  await edit(0);
+  assert.equal((await board()).personal.score,120);
+  const changes=await f.ref.collection('leaderboards').doc(p.id).collection('changes').get();
+  assert.equal(changes.size,4);
+  assert.ok(changes.docs.some(doc=>doc.get('after.sameTierPenalty')===100));
+  assert.equal((await votes.get()).size,17);
 });

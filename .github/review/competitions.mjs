@@ -34,16 +34,19 @@ const phase = (p, now) => (now < p.from ? 'upcoming' : now >= p.until ? 'past' :
 
 export const validPoints = (value) => Number.isSafeInteger(value) && value >= 1 && value <= 1000000;
 
+export const validPenalty = value => Number.isSafeInteger(value) && value >= 0 && value <= 1000000;
+
 export async function calendar(tx, ref, defaults) {
   const record = (await tx.get(settingsRef(ref))).data();
   const initial = defaults.filter((p) => p.project === ref.parent.parent.id && p.task === ref.id);
   // Calendars saved before scoring rates existed retain the configured rate for their stable period ID.
-  const rates = new Map(initial.map((p) => [p.id, p.pointsPerPhoto]));
+  const rules = new Map(initial.map((p) => [p.id, p]));
   return {
     revision: record?.revision || 0,
     periods: (record?.periods ?? initial).map((p) => ({
       ...p,
-      pointsPerPhoto: p.pointsPerPhoto ?? rates.get(p.id) ?? 1,
+      pointsPerPhoto: p.pointsPerPhoto ?? rules.get(p.id)?.pointsPerPhoto ?? 1,
+      sameTierPenalty: p.sameTierPenalty ?? rules.get(p.id)?.sameTierPenalty ?? 0,
     })),
   };
 }
@@ -72,6 +75,7 @@ export async function readCalendar(ctx, input) {
             endDate: p.endDate,
             status: phase(p, now),
             pointsPerPhoto: p.pointsPerPhoto,
+            sameTierPenalty: p.sameTierPenalty,
             prize: display.prize ?? p.prize,
             trophyRanks: display.trophyRanks ?? p.trophyRanks ?? [1, 2],
             winners: display.winners ?? p.winners ?? 1,
@@ -99,6 +103,7 @@ export function saveCompetition(ctx, input) {
   if (!cancel)
     requireThat(
       (input.pointsPerPhoto === undefined || validPoints(input.pointsPerPhoto)) &&
+        (input.sameTierPenalty === undefined || validPenalty(input.sameTierPenalty)) &&
         Number.isSafeInteger(winners) &&
         winners >= 1 &&
         winners <= 10 &&
@@ -112,7 +117,7 @@ export function saveCompetition(ctx, input) {
         new Set(trophyRanks).size === trophyRanks.length &&
         trophyRanks.every((n) => Number.isInteger(n) && n >= 1 && n <= 10),
       400,
-      'Check the points per photo, prize, winner count and trophy places.',
+      'Check the points, deduction, prize, winner count and trophy places.',
     );
   return ctx.db.runTransaction(async (tx) => {
     await authorize(ctx, tx, true);
@@ -163,6 +168,7 @@ export function saveCompetition(ctx, input) {
         until,
         prize,
         pointsPerPhoto: input.pointsPerPhoto ?? old?.pointsPerPhoto ?? 1,
+        sameTierPenalty: input.sameTierPenalty ?? old?.sameTierPenalty ?? 0,
         winners,
         trophyRanks: [...trophyRanks].sort((a, b) => a - b),
       };

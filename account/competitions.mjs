@@ -6,6 +6,7 @@ const summary = (p) =>
   [
     winners(p.winners),
     (p.pointsPerPhoto ?? 1).toLocaleString() + (p.pointsPerPhoto === 1 ? ' point' : ' points') + ' per photo',
+    p.sameTierPenalty ? '−' + p.sameTierPenalty.toLocaleString() + ' per same-tier overturn' : 'No deduction',
     p.prize,
   ].join(' · ');
 const after = (day) => new Date(Date.parse(day + 'T00:00Z') + 86400000).toISOString().slice(0, 10);
@@ -148,7 +149,14 @@ export function manageCompetitions(host, send, refresh, initialId) {
     points.max = '1000000';
     points.step = '1';
     const scoring = el('div', '', 'competition-dates scoring-fields');
-    scoring.append(number, unit);
+    const [deduction, penalty] = field('Same-tier deduction', 'number', p?.sameTierPenalty ?? 0);
+    penalty.min = '0';
+    penalty.max = '1000000';
+    penalty.step = '1';
+    penalty.setAttribute('aria-describedby', 'deduction-rule');
+    const rule = el('p', 'Enter the points to subtract for each finalized same-tier overturn. Use 0 to turn off deductions.');
+    rule.id = 'deduction-rule';
+    scoring.append(unit, deduction);
     const [reward, prize] = field('Prize per winner', 'text', p?.prize || 'Dermatology Surprise Gift Box');
     prize.maxLength = 68;
     const medals = el('fieldset');
@@ -182,12 +190,9 @@ export function manageCompetitions(host, send, refresh, initialId) {
           : 'Dates include both days in Eastern time. Start tomorrow or later.',
       ),
       scoring,
-      el(
-        'p',
-        live
-          ? 'Changing the rate updates all eligible photos in this competition.'
-          : 'Each eligible photo earns this rate when finalized during the competition.',
-      ),
+      rule,
+      ...(live ? [el('p', 'Scoring changes recalculate this entire competition.')] : []),
+      number,
       reward,
       medals,
       el('p', 'Trophies recognize places independently of prizes. Review any ties before awarding gifts.'),
@@ -225,6 +230,7 @@ export function manageCompetitions(host, send, refresh, initialId) {
           endDate: endField.value,
           winners: Number(count.value),
           pointsPerPhoto: Number(points.value),
+          sameTierPenalty: Number(penalty.value),
           prize: prize.value.trim(),
           trophyRanks: Array.from(ranks.querySelectorAll(':checked'), (n) => Number(n.value)),
         });
@@ -233,7 +239,8 @@ export function manageCompetitions(host, send, refresh, initialId) {
       back.disabled = true;
       status.textContent = 'Saving…';
       try {
-        if (!cancel && calendar.periods.some((period) => period.pointsPerPhoto === undefined)) {
+        if (!cancel && calendar.periods.some((period) =>
+          period.pointsPerPhoto === undefined || period.sameTierPenalty === undefined)) {
           throw Object.assign(new Error(), {
             display: 'The scoring update is being published. Reopen the manager in a few minutes.',
           });

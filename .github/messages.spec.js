@@ -73,7 +73,8 @@ async function open(page) {
     switch (data.action) {
       case 'inbox':
         return ok({
-          threads: state.empty
+          canAnnounce: state.canAnnounce,
+          threads: state.notice ? [state.notice] : state.empty
             ? []
             : [
                 {
@@ -86,6 +87,20 @@ async function open(page) {
               ],
           next: null,
         });
+      case 'previewAnnouncement':
+        state.preview = data;
+        return ok({total:18,confirm:'verified'});
+      case 'sendAnnouncement':
+        state.sentNotice = data;
+        return ok({id:'announcement',total:18});
+      case 'announcement':
+        return ok({...state.notice,allowed:false,exists:false,entries:[
+          {id:state.notice.id,seq:1,mine:false,sentAt:Date.now(),text:'Update <img src=x> for reviewers'},
+        ]});
+      case 'readAnnouncement':
+        state.readNotice = data;
+        state.notice.unread = 0;
+        return ok({read:1});
       case 'projects':
         return ok({ projects: [{ id: 'derm', name: target.projectName }], next: null });
       case 'contacts':
@@ -432,4 +447,44 @@ test('the nudge link opens the messages page after sign-in without reading a thr
   await page.goto('/messages/');
   await expect(page.locator('#messages')).toBeVisible();
   await expect(page).toHaveURL('/messages/');
+});
+
+test('project announcements need a deliberate preview and send and never open a reply composer', async ({page,isMobile}) => {
+  const state = await open(page);
+  state.canAnnounce = true;
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-announce').click();
+  const editor = page.locator('#dm-announcement');
+  await expect(editor.locator('[name=project]')).toHaveValue('derm');
+  await editor.locator('[name=group]').selectOption('resident');
+  const body = 'New review queue\n<em>Test</em>';
+  await editor.locator('textarea').fill(body);
+  await editor.getByText('Preview announcement').click();
+  await expect(editor.locator('.notice-preview')).toContainText('18 people');
+  await expect(editor.locator('.notice-preview')).toContainText('Residents');
+  await expect(editor.locator('.notice-preview em')).toHaveCount(0);
+  expect(state.sentNotice).toBeUndefined();
+  await editor.getByText('Edit',{exact:true}).click();
+  await editor.locator('[name=group]').selectOption('project');
+  await editor.getByText('Preview announcement').click();
+  await editor.getByText('Send to 18 people').click();
+  await expect(editor.getByRole('status')).toHaveText('Sent to 18 people.');
+  expect(state.sentNotice).toEqual({...state.preview,action:'sendAnnouncement',confirm:'verified'});
+  expect(state.sentNotice.group).toBe('project');
+  await editor.getByText('Done',{exact:true}).click();
+  await page.locator('#dm-close').click();
+  state.canAnnounce=false;
+  state.notice={project:'derm',projectName:'Derm1M Review',announcement:true,firstName:'Announcement',
+    lastName:'',id:'unique',at:Date.now(),preview:'Project update',unread:1};
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-list .dm-row').click();
+  await expect(page.locator('#dm-announce')).toBeHidden();
+  await expect(page.locator('#dm-entries .dm-bubble')).toHaveText('Update <img src=x> for reviewers');
+  await expect(page.locator('#dm-entries img')).toHaveCount(0);
+  await expect(page.locator('#dm-compose')).toBeHidden();
+  await expect(page.locator('#dm-block')).toBeHidden();
+  await expect(page.locator('#dm-status')).toContainText('Replies are off');
+  await expect.poll(()=>state.readNotice).toEqual({action:'readAnnouncement',project:'derm',id:'unique'});
+  await checkLayout(page);
+  if (isMobile) await page.locator('#dm-back').click();
 });

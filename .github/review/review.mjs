@@ -349,7 +349,8 @@ function eligible(ctx, s, person, item, hint) {
     matchesQueue(s, item) &&
     allowed(s, person, item, hint.tier) &&
     !item.leases.some(lease => lease.uid === ctx.user.uid && lease.until > ctx.clock()) &&
-    (hint.ticket ? item.epoch === hint.ticket.epoch : item.ready === hint.ready) &&
+    (hint.ticket ? item.epoch === hint.ticket.epoch &&
+      (hint.ticket.sequence === undefined || item.sequence === hint.ticket.sequence) : item.ready === hint.ready) &&
     !item.votes.some((v) => v.uid === ctx.user.uid) &&
     item.leases.filter((l) => l.until > ctx.clock()).length < (item.tier === 1 ? 2 : 1)
   );
@@ -580,7 +581,8 @@ async function prefetch(ctx, input) {
     conflict(session.current.served);
     const held = parked(session);
     const skip = new Set([session.current.photo, ...held.map(entry => entry.photo)]);
-    const limit = bufferSize - held.length;
+    // Older clients can still request their original five-slot window.
+    const limit = Math.min(input.limit === 2 ? 2 : bufferSize, bufferSize - held.length);
     if (limit <= 0) return { previews: [] };
     const window = [];
     for await (const hint of candidates(ctx, s, person, buffered(s, ctx, person))) {
@@ -595,6 +597,7 @@ async function prefetch(ctx, input) {
           slot: item.slot,
           tier: item.tier,
           epoch: item.epoch,
+          sequence: item.sequence,
           until: ctx.clock() + lifetime,
           key: randomBytes(32).toString('base64'),
           receipt: randomUUID(),
@@ -938,9 +941,9 @@ export function invalidateReceipt(tx, ctx, s, item, vote, job) {
   return { changes, reopened: !item.tier && !!state.tier, resolved: !!item.tier && !state.tier, detached: detached.length };
 }
 
-// Only fold a warm, first-choice assignment into the vote. A new higher
-// round, stale ticket or missing download uses the ordinary queue instead.
-async function warmCandidate(ctx, s, person, issued, input) {
+// Read both downloaded choices alongside the vote. Never unlock a stale
+// photo or use a lower-tier backup before checking the ordinary queue.
+async function warmCandidates(ctx, s, person, issued, input) {
   const preferred = downloaded(s, ctx, person, input);
   if (!preferred.length) return;
   for await (const hint of candidates(ctx, s, person, preferred)) {
@@ -949,7 +952,9 @@ async function warmCandidate(ctx, s, person, issued, input) {
     // Let next() compare the other batches before opening a lower tier.
     if (input.acrossBatches === true && ids.length > 1 &&
         (ids[0] !== s.batch.id || hint.tier !== selectedTiers(s)[0])) return;
-    return hint.ticket ? hint : undefined;
+    if (!hint.ticket) return;
+    return preferred.filter(ticket => ticket.tier === hint.tier && ticket.photo !== issued.photo)
+      .slice(0, 2).map(ticket => ({ ticket, photo: ticket.photo, tier: ticket.tier, slot: ticket.slot }));
   }
 }
 
@@ -1054,13 +1059,10 @@ async function decide(ctx, input) {
       );
       // Keep the vote independent of speculative queue failures and avoid
       // reacquiring extra locks on a transaction retry.
-      const hint =
-        attempt === 1 && !parked(session).length && s.batch.status === 'open'
-          ? await warmCandidate(ctx, s, person, issued, input).catch(() => undefined)
-          : undefined;
-      const [active, candidate] = await tx.getAll(
-        imageRef(s, issued.photo),
-        ...(hint ? [imageRef(s, hint.photo)] : []),
+      const hints = attempt === 1 && !parked(session).length && s.batch.status === 'open'
+        ? await warmCandidates(ctx, s, person, issued, input).catch(() => []) || [] : [];
+      const [active, ...choices] = await tx.getAll(
+        imageRef(s, issued.photo), ...hints.map(hint => imageRef(s, hint.photo)),
       );
       const item = active.data();
       const tier = issued.tier;
@@ -1136,9 +1138,13 @@ async function decide(ctx, input) {
       const updated = answered(s, person, item.slot, true);
       saveRecent(tx, ctx, s, [{ batch: s.batch.id, photo: item.id, vote: id, proof: hash(issued.token) }, ...recent]);
       const sessionAfter = restored.session;
-      const upcoming = candidate?.data();
-      if (hint && hint.ticket.until > ctx.clock() && eligible(ctx, s, updated, upcoming, hint)) {
-        following = assign(tx, ctx, s, upcoming, sessionAfter, updated, { unlock: hint.ticket });
+      // Prefer an uncontested photo when both choices are still valid.
+      const available = choices.map((doc, i) => ({ item: doc.data(), hint: hints[i] }))
+        .filter(({ item, hint }) => hint.ticket.until > ctx.clock() && eligible(ctx, s, updated, item, hint));
+      const choice = (input.ready?.length === 2 &&
+        available.find(({ item }) => !item.leases.some(l => l.until > ctx.clock()))) || available[0];
+      if (choice) {
+        following = assign(tx, ctx, s, choice.item, sessionAfter, updated, { unlock: choice.hint.ticket });
       } else {
         tx.set(participant(s, ctx), { ...updated, [key]: sessionAfter });
       }
