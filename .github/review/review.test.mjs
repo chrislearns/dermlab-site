@@ -361,6 +361,72 @@ test('concurrent requests from two devices share one lease, and undo restores th
   assert.equal((await f.lease('a')).token, another.token);
 });
 
+test('ten undos survive reload, preserve replacement links and resume the untouched photo', async () => {
+  const f = await fixture([0, 0], 12);
+  await f.release();
+  const ids = [];
+  for (let n = 0; n < 11; n++) ids.push((await f.vote('a', 'no')).vote);
+  const waiting = await f.lease('a');
+  assert(!Object.hasOwn(waiting, 'reviewTier'));
+  const report = await f.admin('report', { uid: f.uid('a') });
+  assert(!Object.hasOwn(report.totals, 'reviewLast'));
+  await rejects(f.undo('a', ids[9]), 409);
+  await f.ack('b');
+  await rejects(f.undo('b', ids[10]), 409);
+  const corrections = [];
+  for (let n = 10; n >= 1; n--) {
+    const info = await f.call('a', 'info');
+    assert.equal(info.lastVote, ids[n]);
+    assert(!Object.hasOwn(info.totals, 'reviewLast'));
+    const requestId = randomUUID();
+    const corrected = await f.undo('a', ids[n], requestId);
+    assert.deepEqual(await f.undo('a', ids[n], requestId), corrected);
+    assert.equal(corrected.lastVote, n === 1 ? undefined : ids[n - 1]);
+    assert.equal((await f.submit('a', 'next')).token, corrected.token);
+    await f.submit('a', 'image', corrected);
+    corrections.unshift(corrected);
+  }
+  assert.equal((await f.call('a', 'info')).lastVote, null);
+  await rejects(f.undo('a', ids[0]), 409);
+  assert.equal((await f.call('a', 'contributions')).personal.count, 1);
+  assert.deepEqual(await f.submit('a', 'prefetch', corrections[0]), { previews: [] });
+  for (const [i, lease] of corrections.entries()) {
+    assert.equal((await f.submit('a', 'next')).token, lease.token);
+    const result = await f.vote('a', 'yes', lease);
+    const doc = await f.ref.collection('votes').doc(result.vote).get();
+    assert.equal(doc.get('replaces'), ids[i+1]);
+    assert.equal(doc.get('photo'), (await f.ref.collection('votes').doc(ids[i+1]).get()).get('photo'));
+  }
+  assert.equal((await f.lease('a')).token, waiting.token);
+  const totals = await f.admin('reconcile', { uid: f.uid('a') });
+  assert(totals.matches);
+  assert.equal(totals.counts.count, 11);
+  assert.equal(totals.counts.yes, 10);
+});
+
+test('legacy history skips a locked consensus and rejects a stale undo without undoing another photo', async () => {
+  const f = await fixture([0, 0], 3);
+  await f.release();
+  const ids = [];
+  for (let n = 0; n < 3; n++) ids.push((await f.vote('a', 'yes')).vote);
+  await f.ref.collection('totals').doc(f.uid('a')).update({reviewLast: {batch:'00', vote:ids[2]}});
+  assert.equal((await f.call('a','info')).lastVote, ids[2]);
+  const locked = await f.vote('b', 'yes');
+  const photo = (await f.ref.collection('votes').doc(locked.vote).get()).get('photo');
+  const prior = (await f.ref.collection('votes').where('uid','==',f.uid('a')).get())
+    .docs.find(doc=>doc.get('photo') === photo).id;
+  await rejects(f.undo('a', prior),409);
+  const remaining = ids.filter(id => id !== prior);
+  for (const id of remaining.reverse()) {
+    assert.equal((await f.call('a','info')).lastVote, id);
+    await f.undo('a',id);
+  }
+  assert.equal((await f.call('a','info')).lastVote, null);
+  assert.equal((await f.call('a','contributions')).personal.count,1);
+  await f.undo('b', locked.vote);
+  await rejects(f.undo('a', prior),409);
+});
+
 test('a full batch resumes, isolates assignments and finds the last unanswered photo in one request', async (t) => {
   const f = await fixture([0, 0], 1626);
   const inventory = f.store.inventory;
@@ -1804,7 +1870,7 @@ test('a second release preserves the legacy open queue, retries, active assignme
   assert.equal((await f.admin('dashboard')).batches.filter(b=>b.status==='open').length,2);
 });
 
-test('all open batches share one last answer and undo restores the right lease across a release',async()=>{
+test('undo follows the newest eligible answer back across releases',async()=>{
   const f=await fixture();
   await f.release();
   await f.admin('release',{batch:'01',confirm:'01',alongside:'00'});
@@ -1825,9 +1891,15 @@ test('all open batches share one last answer and undo restores the right lease a
   const other=await f.submit('a','vote',{batch:'01',token:updated.next.token,answer:'yes',requestId:randomUUID()});
   await rejects(f.undo('a',updated.vote),409);
   assert.equal((await f.call('a','contributions')).personal.count,2);
-  await f.submit('a','undo',{batch:'01',vote:other.vote,requestId:randomUUID()});
-  await rejects(f.undo('a',updated.vote),409);
-  assert.equal((await f.call('a','contributions')).personal.count,1);
+  const undone = await f.submit('a','undo',{batch:'01',vote:other.vote,requestId:randomUUID()});
+  assert.equal(undone.lastVote,updated.vote);
+  assert.equal(undone.lastVoteBatch,'00');
+  const earlier=await f.undo('a',updated.vote);
+  assert.equal((await f.call('a','contributions')).personal.count,0);
+  await f.submit('a','image',earlier);
+  const forward=await f.submit('a','vote',{token:earlier.token,answer:'yes',requestId:randomUUID(),ready:[],acrossBatches:true});
+  assert.equal(forward.next.batch,'01');
+  assert.equal(forward.next.token,undone.token);
   assert((await f.admin('reconcile',{uid:f.uid('a')})).matches);
 });
 
@@ -1836,6 +1908,7 @@ test('a higher eligible tier in another batch outranks a warm first-tier preview
   const extraTiers=['resident/1','attending/1','attending/2'];
   await overlap(f,extraTiers);
   const first=await f.lease('resident');
+  assert.equal(first.reviewTier,1);
   const {previews}=await f.submit('resident','prefetch',first);
   const ready=await Promise.all(previews.map(async p=>receipt(await f.submit('resident','preview',p))));
   await f.admin('release',{batch:'01',confirm:'01',alongside:'00',extraTiers});
@@ -1853,6 +1926,7 @@ test('a higher eligible tier in another batch outranks a warm first-tier preview
   const result=await f.submit('resident','vote',{token:first.token,answer:'yes',requestId:randomUUID(),ready,acrossBatches:true});
   assert.equal(result.next.batch,'01');
   assert.equal(result.next.caption,'Second batch example');
+  assert.equal(result.next.reviewTier,2);
   assert(!result.next.preview);
   await f.submit('resident','image',result.next);
   await f.submit('resident','vote',{batch:'01',token:result.next.token,answer:'yes',requestId:randomUUID()});
@@ -1860,7 +1934,15 @@ test('a higher eligible tier in another batch outranks a warm first-tier preview
   assert.equal(next.batch,'00');
   assert(next.token);
   assert(!Object.hasOwn(next,'caption'));
+  assert.equal(next.reviewTier,1);
   assert.equal((await f.call('resident','info')).status,'open');
+  const latest = await f.call('resident','info',{acrossBatches:true});
+  const retry = {batch:'01',vote:latest.lastVote,requestId:randomUUID()};
+  const back = await f.submit('resident','undo',retry);
+  assert.equal(back.reviewTier,2);
+  assert.equal((await f.submit('resident','undo',retry)).reviewTier,2);
+  assert.equal(back.lastVote,result.vote);
+  assert.equal((await f.undo('resident',back.lastVote)).reviewTier,1);
 });
 
 test('admin project meters count all releases and the full manifest separately without exposing photos', async () => {

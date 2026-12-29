@@ -342,7 +342,6 @@ export function review(call, adjudicate, openTutorial = false) {
     }
     screen('workspace');
     if (document.hidden || lease.until <= Date.now()) return pause();
-    get('position').textContent = adjudicate ? 'Batch ' + task.batch.toUpperCase() + ' · Adjudication' : 'Your reviews';
     if (!assignment) get('photoMessage').hidden = false;
     totals();
     const cached = enabled() && (await buffer.take(lease, undoVote, assignment));
@@ -362,6 +361,9 @@ export function review(call, adjudicate, openTutorial = false) {
     clear();
     objectURL = url;
     photo.src = url;
+    // Update this with the decoded photo, never during the previous transition.
+    get('position').textContent = adjudicate ? 'Batch ' + task.batch.toUpperCase() + ' · Adjudication'
+      : lease.reviewTier ? 'Tier ' + lease.reviewTier : 'Your reviews';
     showNotes(lease.comments);
     if (Object.hasOwn(lease, 'caption')) {
       captionText.textContent = lease.caption === null
@@ -421,13 +423,14 @@ export function review(call, adjudicate, openTutorial = false) {
       retry = null;
       if (paused || !photo.isConnected) return;
       if (action === 'undo') {
-        task.lastVote = null;
+        task.lastVote = result.lastVote || null;
+        task.lastVoteBatch = result.lastVoteBatch || fields.batch;
         task.totals.count = Math.max(0, (task.totals.count || 0) - 1);
         return show({ ...result, batch: fields.batch }, feedbackDone, fields.vote);
       }
       if (enabled()) buffer.remember(result.vote, assignment);
-      task.lastVote = result.vote;
-      task.lastVoteBatch = task.batch;
+      task.lastVote = result.vote || result.lastVote || null;
+      task.lastVoteBatch = result.lastVoteBatch || task.batch;
       task.totals.count = (task.totals.count || 0) + 1;
       return next(result.next, feedbackDone);
     };

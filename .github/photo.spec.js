@@ -50,6 +50,7 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
     expect(input.task).toBe('relevance');
     const json = (value) => route.fulfill({ headers, json: value });
     const lease = { token: 'abc', until: Date.now() + 900000 };
+    if (state.tiers) lease.reviewTier = state.tiers[state.votes.length];
     if (!state.votes.length && state.prior) lease.comments = state.prior;
     if (state.captions && Object.hasOwn(state.captions,state.votes.length))
       lease.caption = state.captions[state.votes.length];
@@ -189,6 +190,8 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
       case 'undo':
         expect(input.vote).toBe(state.votes.pop().requestId);
         state.status = 'open';
+        lease.lastVote = state.votes.at(-1)?.requestId;
+        if (state.tiers) lease.reviewTier = state.tiers[state.votes.length];
         if (state.preview) return json({ ...lease, token: 'corrected', reuse: true });
         return json(lease);
       case 'report':
@@ -955,6 +958,33 @@ test('Review activity combines every release while pause and resume still target
   expect(state.events.some(e => e.focus)).toBe(false);
   expect(state.events.filter(e => e.action==='report').every(e=>!e.batch)).toBe(true);
   expect(state.multiple.map(b=>b.status)).toEqual(['paused','open','unreleased']);
+  await checkLayout(page);
+});
+
+test('multi-tier review shows the assigned tier while advancing, undoing and resuming',async({page,isMobile})=>{
+  const state=await visit(page);
+  state.tiers=[3,2,1];
+  await page.locator('#begin').click();
+  const position=page.locator('#position');
+  for (const tier of [3,2,1]) {
+    await expect(position).toHaveText('Tier '+tier);
+    await expect(page.locator('#workspace')).not.toContainText(/batch/i);
+    await page.locator('#yes').click();
+  }
+  await expect(page.locator('#finishedTitle')).toHaveText('All caught up');
+  await page.locator('#undoFinal').click();
+  await expect(position).toHaveText('Tier 1');
+  await page.reload();
+  await expect(position).toHaveText('Tier 1');
+  for (const tier of [2,3]) {
+    await expect(page.locator('#undo')).toBeEnabled();
+    if (isMobile || tier===2) await page.locator('#undo').click();
+    else await page.keyboard.press('Meta+z');
+    await expect(position).toHaveText('Tier '+tier);
+  }
+  await expect(page.locator('#undo')).toBeDisabled();
+  await expect(page.locator('#reviewed')).toHaveText('0 reviewed');
+  expect(state.votes).toHaveLength(0);
   await checkLayout(page);
 });
 
