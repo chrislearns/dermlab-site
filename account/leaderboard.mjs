@@ -1,4 +1,4 @@
-import { manageCompetitions } from './competitions.mjs?v=1';
+import { manageCompetitions } from './competitions.mjs?v=2';
 import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=4';
 import { portrait } from './members.mjs?v=4';
 
@@ -117,48 +117,56 @@ function pendingScore(personal, help) {
   return wrap;
 }
 
+function infoChip(details, note, style, label, explanation) {
+  const button = el('button', style, label);
+  button.type = 'button';
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('viewBox', '0 0 16 16');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.innerHTML = '<circle cx="8" cy="8" r="6.5"/><path d="M8 7.25v4M8 4.7v.2"/>';
+  button.append(icon);
+  button.setAttribute('aria-label', label + '. ' + explanation);
+  button.setAttribute('aria-expanded', 'false');
+  const show = () => {
+    for (const other of details.querySelectorAll('[aria-expanded]')) other.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-expanded', 'true');
+    note.textContent = explanation;
+  };
+  const hide = () => {
+    if (button.getAttribute('aria-expanded') !== 'true') return;
+    button.setAttribute('aria-expanded', 'false');
+    note.textContent = '';
+  };
+  let collapse = false;
+  button.onpointerdown = event => {
+    collapse = event.pointerType === 'touch' && button.getAttribute('aria-expanded') === 'true';
+  };
+  button.onpointerenter = event => { if (event.pointerType === 'mouse') show(); };
+  button.onpointerleave = event => { if (event.pointerType === 'mouse') hide(); };
+  button.onfocus = () => { if (button.matches(':focus-visible')) show(); };
+  button.onblur = event => { if (!details.contains(event.relatedTarget)) hide(); };
+  button.onclick = event => {
+    if (event.pointerType === 'touch' && collapse) hide();
+    else show();
+    collapse = false;
+  };
+  button.onkeydown = event => {
+    if (event.key !== 'Escape' || !note.textContent) return;
+    event.preventDefault();
+    event.stopPropagation();
+    hide();
+  };
+  return button;
+}
+
 function scoreDetails(board) {
   const { earned, lost } = board.breakdown;
   const rate = board.pointsPerPhoto, penalty = board.sameTierPenalty;
   const details = el('div', 'point-details');
   const note = el('div', 'point-explanation');
   const format = n => n.toLocaleString();
-  function chip(style, label, explanation) {
-    const button = el('button', 'point-change ' + style, label);
-    button.type = 'button';
-    button.setAttribute('aria-label', label + ' points. ' + explanation);
-    button.setAttribute('aria-expanded', 'false');
-    const show = () => {
-      for (const other of details.querySelectorAll('button')) other.setAttribute('aria-expanded', 'false');
-      button.setAttribute('aria-expanded', 'true');
-      note.textContent = explanation;
-    };
-    const hide = () => {
-      if (button.getAttribute('aria-expanded') !== 'true') return;
-      button.setAttribute('aria-expanded', 'false');
-      note.textContent = '';
-    };
-    let collapse = false;
-    button.onpointerdown = event => {
-      collapse = event.pointerType === 'touch' && button.getAttribute('aria-expanded') === 'true';
-    };
-    button.onpointerenter = event => { if (event.pointerType === 'mouse') show(); };
-    button.onpointerleave = event => { if (event.pointerType === 'mouse') hide(); };
-    button.onfocus = () => { if (button.matches(':focus-visible')) show(); };
-    button.onblur = event => { if (!details.contains(event.relatedTarget)) hide(); };
-    button.onclick = event => {
-      if (event.pointerType === 'touch' && collapse) hide();
-      else show();
-      collapse = false;
-    };
-    button.onkeydown = event => {
-      if (event.key !== 'Escape' || !note.textContent) return;
-      event.preventDefault();
-      event.stopPropagation();
-      hide();
-    };
-    details.append(button);
-  }
+  const chip = (style, label, explanation) =>
+    details.append(infoChip(details, note, 'point-change ' + style, label, explanation));
   const credits = earned / rate, deductions = penalty ? lost / penalty : 0;
   chip('earned', '+' + format(earned), format(credits) + (credits === 1 ? ' finalized credit' : ' finalized credits') +
     ' × ' + format(rate) + (rate === 1 ? ' point.' : ' points.') + ' Unsure and late votes count.');
@@ -170,17 +178,15 @@ function scoreDetails(board) {
   return details;
 }
 
-function accuracyChip({ matches, total }) {
+function accuracyChip(label, note, { matches, total }) {
   const percent = total ? (matches / total).toLocaleString(undefined, {
     style: 'percent', maximumFractionDigits: 1,
   }) : '—';
-  const chip = el('small', 'accuracy-chip', percent + ' accuracy');
-  chip.title = total
+  const explanation = total
     ? matches.toLocaleString() + ' of ' + total.toLocaleString() +
       ' counted Yes/No votes matched the final decision across all tiers.'
     : 'No counted Yes/No votes with a final Yes/No decision yet.';
-  chip.setAttribute('aria-label', chip.textContent + '. ' + chip.title);
-  return chip;
+  return infoChip(label, note, 'accuracy-chip', percent + ' accuracy', explanation);
 }
 
 function publicPortrait(blurred) {
@@ -265,7 +271,6 @@ function ranking(board, openMember, help, expanded = false, guest = false, loadM
       open.setAttribute('aria-label', 'Open profile for ' + name);
       open.onclick = () => openMember(person.member);
       label.append(open);
-      if (person.accuracy) label.append(accuracyChip(person.accuracy));
     }
     if (!guest && person.you) {
       row.classList.add('ranking-self');
@@ -277,6 +282,11 @@ function ranking(board, openMember, help, expanded = false, guest = false, loadM
     group.append(score);
     if (!guest && person.you && board.personal && !openMember) group.append(pendingScore(board.personal, help));
     row.append(place, guest ? publicPortrait(person.blurred) : portrait(person), label, group);
+    if (openMember && person.member && person.accuracy) {
+      const note = el('div', 'point-explanation');
+      label.append(accuracyChip(label, note, person.accuracy));
+      row.append(note);
+    }
     if (!guest && person.you && board.breakdown) row.append(scoreDetails(board));
     list.append(row);
   }

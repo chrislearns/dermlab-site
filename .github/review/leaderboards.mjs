@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import { hash } from './policy.mjs';
-import { calendar, validPoints } from './competitions.mjs';
+import { calendar, validPenalty, validPoints } from './competitions.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { authorize, requireThat, timestamp } from './batches.mjs';
@@ -15,7 +15,6 @@ export const schedules = [
     endsBefore: '2027-02-01T00:00:00-05:00',
     prize: 'Dermatology Surprise Gift Box',
     pointsPerPhoto: 10,
-    sameTierPenalty: 50,
     trophyRanks: [1, 2],
   },
 ];
@@ -25,6 +24,8 @@ export function periods(entries) {
   for (const item of entries) {
     if (item.pointsPerPhoto !== undefined && !validPoints(item.pointsPerPhoto))
       throw Error('Invalid points per photo');
+    if (item.sameTierPenalty !== undefined && !validPenalty(item.sameTierPenalty))
+      throw Error('Invalid same-tier deduction');
     const from = Date.parse(item.startsAt);
     const until = Date.parse(item.endsBefore);
     const same = (p) => item.project === p.project && item.task === p.task;
