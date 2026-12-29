@@ -1,5 +1,5 @@
 import { manageCompetitions } from './competitions.mjs?v=1';
-import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=3';
+import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=4';
 import { portrait } from './members.mjs?v=4';
 
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';
@@ -117,6 +117,72 @@ function pendingScore(personal, help) {
   return wrap;
 }
 
+function scoreDetails(board) {
+  const { earned, lost } = board.breakdown;
+  const rate = board.pointsPerPhoto, penalty = board.sameTierPenalty;
+  const details = el('div', 'point-details');
+  const note = el('div', 'point-explanation');
+  const format = n => n.toLocaleString();
+  function chip(style, label, explanation) {
+    const button = el('button', 'point-change ' + style, label);
+    button.type = 'button';
+    button.setAttribute('aria-label', label + ' points. ' + explanation);
+    button.setAttribute('aria-expanded', 'false');
+    const show = () => {
+      for (const other of details.querySelectorAll('button')) other.setAttribute('aria-expanded', 'false');
+      button.setAttribute('aria-expanded', 'true');
+      note.textContent = explanation;
+    };
+    const hide = () => {
+      if (button.getAttribute('aria-expanded') !== 'true') return;
+      button.setAttribute('aria-expanded', 'false');
+      note.textContent = '';
+    };
+    let collapse = false;
+    button.onpointerdown = event => {
+      collapse = event.pointerType === 'touch' && button.getAttribute('aria-expanded') === 'true';
+    };
+    button.onpointerenter = event => { if (event.pointerType === 'mouse') show(); };
+    button.onpointerleave = event => { if (event.pointerType === 'mouse') hide(); };
+    button.onfocus = () => { if (button.matches(':focus-visible')) show(); };
+    button.onblur = event => { if (!details.contains(event.relatedTarget)) hide(); };
+    button.onclick = event => {
+      if (event.pointerType === 'touch' && collapse) hide();
+      else show();
+      collapse = false;
+    };
+    button.onkeydown = event => {
+      if (event.key !== 'Escape' || !note.textContent) return;
+      event.preventDefault();
+      event.stopPropagation();
+      hide();
+    };
+    details.append(button);
+  }
+  const credits = earned / rate, deductions = penalty ? lost / penalty : 0;
+  chip('earned', '+' + format(earned), format(credits) + (credits === 1 ? ' finalized credit' : ' finalized credits') +
+    ' × ' + format(rate) + (rate === 1 ? ' point.' : ' points.') + ' Unsure and late votes count.');
+  chip('deducted', '−' + format(lost), penalty
+    ? format(deductions) + (deductions === 1 ? ' same-tier overturn' : ' same-tier overturns') +
+      ' × ' + format(penalty) + ' points deducted. Only finalized photos count. Higher-tier changes carry no penalty.'
+    : 'This contest has no point deductions. A same-tier overturn earns no credit.');
+  details.append(note);
+  return details;
+}
+
+function accuracyChip({ matches, total }) {
+  const percent = total ? (matches / total).toLocaleString(undefined, {
+    style: 'percent', maximumFractionDigits: 1,
+  }) : '—';
+  const chip = el('small', 'accuracy-chip', percent + ' accuracy');
+  chip.title = total
+    ? matches.toLocaleString() + ' of ' + total.toLocaleString() +
+      ' counted Yes/No votes matched the final decision across all tiers.'
+    : 'No counted Yes/No votes with a final Yes/No decision yet.';
+  chip.setAttribute('aria-label', chip.textContent + '. ' + chip.title);
+  return chip;
+}
+
 function publicPortrait(blurred) {
   const face = el('span', 'member-avatar guest-portrait');
   face.setAttribute('aria-hidden', 'true');
@@ -199,6 +265,7 @@ function ranking(board, openMember, help, expanded = false, guest = false, loadM
       open.setAttribute('aria-label', 'Open profile for ' + name);
       open.onclick = () => openMember(person.member);
       label.append(open);
+      if (person.accuracy) label.append(accuracyChip(person.accuracy));
     }
     if (!guest && person.you) {
       row.classList.add('ranking-self');
@@ -210,6 +277,7 @@ function ranking(board, openMember, help, expanded = false, guest = false, loadM
     group.append(score);
     if (!guest && person.you && board.personal && !openMember) group.append(pendingScore(board.personal, help));
     row.append(place, guest ? publicPortrait(person.blurred) : portrait(person), label, group);
+    if (!guest && person.you && board.breakdown) row.append(scoreDetails(board));
     list.append(row);
   }
   if (!nearby.length) continuation();
@@ -226,6 +294,7 @@ function ranking(board, openMember, help, expanded = false, guest = false, loadM
         pendingScore(board.personal, help),
       );
       own.append(el('small', 'you-chip', 'You'), pair);
+      if (board.breakdown) own.append(scoreDetails(board));
       box.append(own);
     }
   }
@@ -345,7 +414,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
     const same = shown && board.endsAt === shown.endsAt && board.id === shown.id;
     const previous = same ? shown.leaders.length : 0;
     shown = board;
-    const help = (n) => pendingHelp(host, n, invite, board.pointsPerPhoto ?? 1);
+    const help = (n) => pendingHelp(host, n, invite, board.pointsPerPhoto ?? 1, board.sameTierPenalty);
     const more = board.leaders.length > 0 || !!board.comparison;
     const paged = board.next || board.leaders.length > 25;
     modal.setAttribute('aria-label', paged ? 'Leaderboard' : 'Top 25 reviewers');

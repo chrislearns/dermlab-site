@@ -128,7 +128,7 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
       case 'prefetch':
         return json({
           previews: state.preview
-            .slice(state.votes.length + Number(input.token === 'corrected'), state.votes.length + 5)
+            .slice(state.votes.length + Number(input.token === 'corrected'), state.votes.length + (input.limit || 5))
             .map(({ id }) => ({ id, until: lease.until })),
         });
       case 'preview': {
@@ -698,15 +698,16 @@ test('the queue refills one at a time, reuses an approved undo and recovers from
   });
   const done = (count) => expect.poll(() => page.evaluate(() => window.downloaded)).toBe(count);
   await page.locator('#begin').click();
-  await done(5);
+  await done(2);
+  expect(actions('prefetch')[0].limit).toBe(2);
   expect(actions('image')).toHaveLength(1);
   const answer = page.locator('#yes');
   for (let n = 1; n <= 2; n++) {
     await answer.click();
     await expect(page.locator('.confirmation')).toBeVisible();
     await expect(answer).toBeEnabled();
-    await done(n + 5);
-    expect(actions('vote').at(-1).ready).toHaveLength(5);
+    await done(n + 2);
+    expect(actions('vote').at(-1).ready).toHaveLength(2);
     expect(actions('image')).toHaveLength(1);
     expect(actions('next')).toHaveLength(1);
   }
@@ -717,7 +718,7 @@ test('the queue refills one at a time, reuses an approved undo and recovers from
   await page.locator('#no').click();
   await expect(answer).toBeEnabled();
   expect(actions('image')).toHaveLength(1);
-  await done(8);
+  await done(5);
   state.corrupt = true;
   await answer.click();
   await expect(answer).toBeEnabled();
@@ -735,7 +736,7 @@ test('the queue refills one at a time, reuses an approved undo and recovers from
 test('the browser retains only five previous photos and drops background work on stop', async ({ page }) => {
   await visit(page, '', 'unreleased');
   const result = await page.evaluate(async () => {
-    const { previewBuffer } = await import('/account/review/buffer.mjs?v=1');
+    const { previewBuffer } = await import('/account/review/buffer.mjs?v=2');
     const until = Date.now() + 10000;
     const pending = [];
     const buffer = previewBuffer(async (action, data, signal) => {

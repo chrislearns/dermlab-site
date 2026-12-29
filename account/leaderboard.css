@@ -199,3 +199,18 @@ body:has(.competitions[open]){overflow:hidden}
   #home>.guest-board{grid-row:1/span 3}
   #home:has(>.guest-board){grid-template-rows:max-content max-content 1fr}
 }
+
+.ranking-name:has(.accuracy-chip){flex-wrap:wrap;row-gap:4px}
+.ranking-name .accuracy-chip{background:#c0d9fd13;color:#cadffd;border:1px solid #bcdaff30;border-radius:20px;padding:3px 7px;font:520 11px/1.25 DM,Arial,sans-serif;position:relative;cursor:help;max-width:100%}
+.ranking-row:has(.point-details){row-gap:5px}
+.point-details{grid-column:3/-1;display:flex;gap:5px 7px;align-items:center;flex-wrap:wrap;min-width:0;position:relative;z-index:2;width:fit-content;max-width:100%}
+.private-points:has(.point-details){flex-wrap:wrap}
+.private-points .point-details{flex-basis:100%;justify-content:flex-end}
+.point-change{min-height:27px;padding:3px 9px;font:580 13px/1.2 DM,Arial,sans-serif;font-variant-numeric:tabular-nums;border-radius:24px;letter-spacing:.01em;border:1px solid transparent}
+.point-change.earned{color:#9be8c8;border-color:#8ff5c62c;background:#73f5b812}
+.point-change.deducted{color:#ffaaa5;border-color:#ff7d7d33;background:#ff626219}
+.point-change[aria-expanded=true]{border-color:currentColor}
+.point-explanation{flex-basis:100%;font:450 13px/1.45 DM,Arial,sans-serif;color:#e5ded7;padding:3px 0 5px;text-align:left}
+.point-explanation:empty{display:none}
+@media(max-width:979px){.point-change{min-height:33px}}
+@media(max-width:400px){.ranking-row .point-details{grid-column:2/-1}}

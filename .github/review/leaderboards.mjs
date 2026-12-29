@@ -15,6 +15,7 @@ export const schedules = [
     endsBefore: '2027-02-01T00:00:00-05:00',
     prize: 'Dermatology Surprise Gift Box',
     pointsPerPhoto: 10,
+    sameTierPenalty: 50,
     trophyRanks: [1, 2],
   },
 ];
@@ -178,6 +179,18 @@ function stream(tx, votes, field, cursor, limit) {
 // Reconstruct one photo from the same receipts as the audit report. Only the
 // deciding action supplies the competition timestamp. A late receipt is never
 // the deciding action, even if it arrived in a different period.
+export function decisionMetrics(docs, final) {
+  const binary = value => value === 'yes' || value === 'no';
+  const votes = docs.filter(v => v.active === true && v.counted !== false && binary(v.answer));
+  const judged = binary(final) ? votes : [];
+  const ids = rows => rows.map(v => v.uid).sort();
+  return {
+    penalties: ids(votes.filter(v => !counts(v))),
+    judged: ids(judged),
+    matches: ids(judged.filter(v => v.answer === final)),
+  };
+}
+
 function outcome(ctx, docs) {
   const closing = docs.find((vote) => {
     return vote.active && vote.final && vote.decisionActions?.at(-1) === vote.id;
@@ -192,6 +205,7 @@ function outcome(ctx, docs) {
     bucket: closing ? period?.id || 'outside' : 'pending',
     action: closing?.id || null,
     credits,
+    ...(period ? decisionMetrics(docs, closing.final) : {}),
   };
 }
 
@@ -201,13 +215,15 @@ function scoreChanges(tx, ctx) {
   const deltas = new Map();
   function change(result, sign) {
     if (!result || result.bucket === 'outside') return;
-    for (const uid of result.credits) {
-      const ref =
-        result.bucket === 'pending'
-          ? pending(ctx, uid)
+    for (const field of ['credits', 'penalties', 'judged', 'matches']) {
+      const key = field === 'credits' ? 'score' : field;
+      for (const uid of result[field] || []) {
+        const ref = result.bucket === 'pending' ? pending(ctx, uid)
           : entry(ctx.ref.collection('leaderboards').doc(result.bucket), uid);
-      const previous = deltas.get(ref.path);
-      deltas.set(ref.path, { ref, delta: (previous?.delta || 0) + sign });
+        if (!deltas.has(ref.path)) deltas.set(ref.path, { ref, delta: {} });
+        const { delta } = deltas.get(ref.path);
+        delta[key] = (delta[key] || 0) + sign;
+      }
     }
   }
   return {
@@ -222,7 +238,9 @@ function scoreChanges(tx, ctx) {
     },
     commit() {
       for (const { ref, delta } of deltas.values()) {
-        if (delta) tx.set(ref, { score: FieldValue.increment(delta) }, { merge: true });
+        const updates = Object.entries(delta).filter(([, n]) => n)
+          .map(([field, n]) => [field, FieldValue.increment(n)]);
+        if (updates.length) tx.set(ref, Object.fromEntries(updates), { merge: true });
       }
     },
   };
@@ -236,7 +254,7 @@ export async function prepareScoreCorrection(tx, ctx, receipts) {
   const [before, votes] = await Promise.all([
     tx.getAll(...refs),
     tx.get(ctx.ref.collection('votes').where('photo', 'in', [...new Set(receipts.map(v => v.photo))])
-      .select('uid','at','active','batch','photo','final','decisionActions','sameTier','overturns')),
+      .select('uid','at','active','batch','photo','final','decisionActions','sameTier','overturns','answer','counted')),
   ]);
   return corrections => {
     const tally = scoreChanges(tx, ctx);
@@ -287,6 +305,8 @@ async function advance(ctx, admin) {
               'decisionActions',
               'sameTier',
               'overturns',
+              'answer',
+              'counted',
             ),
         ),
       );
@@ -315,9 +335,57 @@ async function advance(ctx, admin) {
         next[name] = { time: doc.get(field), id: doc.id };
       }
     }
+    // An older index keeps its published scores until the one-time
+    // historical tally is complete. New indexes start with all metrics.
+    if (!prior.created) next.metricsReady = true;
     tx.set(checkpoint, next, { merge: true });
     return done.size < groups.size || created.size === 120 || undone.size === 20;
   });
+}
+
+async function scoring(tx, ctx, period) {
+  const state = (await tx.get(projection(ctx))).data();
+  const ready = !state?.created || state.metricsReady === true;
+  return { ...period, ready, sameTierPenalty: ready ? period.sameTierPenalty || 0 : 0 };
+}
+
+function breakdown(doc, period) {
+  const earned = (doc.get('score') || 0) * period.pointsPerPhoto;
+  const lost = (doc.get('penalties') || 0) * period.sameTierPenalty;
+  return { earned, lost };
+}
+
+function points(doc, period) {
+  const { earned, lost } = breakdown(doc, period);
+  return earned - lost;
+}
+
+// Raw credits times the rate bound every unseen net score. Read another
+// page only while it could outrank a candidate. Keep Firestore tie order.
+async function* scorePages(tx, board, period, admin) {
+  const size = 40;
+  const base = board.collection('participants').where('score', '>', 0).orderBy('score', 'desc')
+    .select('score', 'excluded', 'penalties', ...(admin ? ['judged', 'matches'] : []));
+  let last, waiting = [];
+  do {
+    const page = await tx.get((last ? base.startAfter(last) : base).limit(size));
+    last = page.size === size && page.docs.at(-1);
+    if (!period.sameTierPenalty) {
+      yield page.docs;
+      continue;
+    }
+    for (const doc of page.docs) {
+      const score = points(doc, period);
+      if (score > 0) waiting.push({ doc, score });
+    }
+    waiting.sort((a, b) => b.score - a.score);
+    const bound = last ? last.get('score') * period.pointsPerPhoto : 0;
+    while (waiting.length && waiting[0].score >= bound) {
+      let length = 1;
+      while (length < size && waiting[length]?.score >= bound) length++;
+      yield waiting.splice(0, length).map(row => row.doc);
+    }
+  } while (last);
 }
 
 const topCount = 25;
@@ -326,25 +394,21 @@ const radius = 2;
 // Position counts eligible people, not distinct scores. Verify the previous
 // order before appending a page. A rank alone cannot disambiguate ties.
 // Only the requested window and the viewer's neighbors need profile reads.
-async function topRows(ctx, tx, board, viewer, request) {
+async function topRows(ctx, tx, board, p, viewer, request) {
   const rows = [], nearby = [];
-  const pageSize = 40;
-  const candidates = board.collection('participants').where('score', '>', 0).orderBy('score', 'desc')
-    .select('score', 'excluded');
   const after = request?.after;
   const [offset, checkpoint, prefix] = after?.split('.') || [];
   const start = Number(offset || 0);
   const end = start + topCount;
   let order = request && hash(JSON.stringify([board.path, ctx.user.uid, request.admin, ctx.calendarRevision]));
-  let last, previousScore, rank, ownSection, first, position = 0, remaining = radius, next;
+  let previousScore, rank, ownSection, first, position = 0, remaining = radius, next;
   const unchanged = matches => requireThat(matches, 409, 'Standings changed. Refresh the leaderboard.');
   const result = () => {
     unchanged(position >= start);
     return { rows: ownSection === nearby ? rows.concat(nearby) : rows, next };
   };
-  do {
-    const page = await tx.get((last ? candidates.startAfter(last) : candidates).limit(pageSize));
-    const ranked = page.docs.filter(doc => !doc.get('excluded') || doc.id === viewer);
+  for await (const page of scorePages(tx, board, p, request?.admin)) {
+    const ranked = page.filter(doc => !doc.get('excluded') || doc.id === viewer);
     if (ranked.length) {
       const memberships = await tx.getAll(
         ...ranked.map(doc => ctx.root.collection('applications').doc(doc.id)),
@@ -353,7 +417,7 @@ async function topRows(ctx, tx, board, viewer, request) {
       for (const [i, doc] of ranked.entries()) {
         if (!accepted(memberships[i].data())) continue;
         const excluded = doc.get('excluded');
-        const score = doc.get('score');
+        const score = points(doc, p);
         // A private comparison never uses an official slot or breaks a tie.
         const section = position < start ? null : position < end ? rows : nearby;
         if (!excluded && position === end) {
@@ -385,8 +449,7 @@ async function topRows(ctx, tx, board, viewer, request) {
         if (!request && position === end) return result();
       }
     }
-    last = page.size === pageSize && page.docs.at(-1);
-  } while (last);
+  }
   return result();
 }
 
@@ -402,9 +465,10 @@ async function standings(ctx, board, p, admin, after) {
       );
       // Always store eligible photos as units. Apply the selected period's rate only at read time.
       // An edit therefore affects the entire period without rewriting votes, ranks or undo events.
+      p = await scoring(tx, ctx, p);
       const { pointsPerPhoto } = p;
       const [own, waiting] = await tx.getAll(entry(board, ctx.user.uid), ...(!admin ? [pending(ctx, ctx.user.uid)] : []));
-      const {rows, next} = await topRows(ctx, tx, board, own.get('score') > 0 ? ctx.user.uid : undefined, {admin, after});
+      const {rows, next} = await topRows(ctx, tx, board, p, points(own, p) > 0 ? ctx.user.uid : undefined, {admin, after});
       let comparison;
       const leaders = [];
       if (rows.length) {
@@ -420,9 +484,12 @@ async function standings(ctx, board, p, admin, after) {
           const first = person?.firstName?.trim().split(/\s+/)[0] || 'Reviewer';
           const initial = Array.from(person?.lastName?.trim() || '')[0];
           const photo = photos[i].get('thumbnail');
-          const score = row.get('score') * pointsPerPhoto;
+          const score = points(row, p);
           const entryData = {
             ...(admin ? { member: row.id } : {}),
+            ...(admin && p.ready ? { accuracy: {
+              matches: row.get('matches') || 0, total: row.get('judged') || 0,
+            } } : {}),
             firstName: first.includes('@') ? 'Reviewer' : first,
             lastName: initial ? initial.toUpperCase() + '.' : '',
             thumbnail: Buffer.isBuffer(photo) ? photo.toString('base64') : null,
@@ -438,7 +505,7 @@ async function standings(ctx, board, p, admin, after) {
       let personal;
       if (!admin) {
         personal = {
-          score: (own.get('score') || 0) * pointsPerPhoto,
+          score: points(own, p),
           pending: (waiting.get('score') || 0) * pointsPerPhoto,
           excluded: !!own.get('excluded'),
         };
@@ -446,6 +513,7 @@ async function standings(ctx, board, p, admin, after) {
       return {
         endDate: p.endDate,
         pointsPerPhoto,
+        ...(p.ready ? { sameTierPenalty: p.sameTierPenalty, breakdown: breakdown(own, p) } : {}),
         winners,
         prize,
         trophyRanks,
@@ -558,7 +626,8 @@ export function leaderboardPreview(
         if (!p) return null;
         const board = boardRef(ref, p);
         const { prize, winners, trophyRanks } = config(p, (await tx.get(board)).data());
-        const {rows} = await topRows(ctx, tx, board);
+        const rule = await scoring(tx, ctx, p);
+        const {rows} = await topRows(ctx, tx, board, rule);
         // Do not fetch a name, profile, avatar version or profile photo URL.
         const images = rows.length
           ? await tx.getAll(...rows.map(({doc:row}) => db.doc('profiles/' + row.id + '/media/avatar')), {
@@ -572,7 +641,7 @@ export function leaderboardPreview(
           winners,
           trophyRanks,
           rows: rows.map(({doc:row}, i) => ({
-            score: row.get('score') * p.pointsPerPhoto,
+            score: points(row, rule),
             bytes: images[i].get('thumbnail'),
           })),
         };

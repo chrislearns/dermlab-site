@@ -1,5 +1,5 @@
 import { trackTutorial } from './tutorial.mjs?v=1';
-import { previewBuffer } from './buffer.mjs?v=1';
+import { previewBuffer } from './buffer.mjs?v=2';
 
 const get = (id) => document.getElementById(id);
 const el = (tag, text, cls) => {
@@ -432,11 +432,17 @@ export function review(call, adjudicate, openTutorial = false) {
     if (document.hidden || lease.until <= Date.now()) return pause();
     if (!assignment) get('photoMessage').hidden = false;
     totals();
-    const cached = enabled() && (await buffer.take(lease, undoVote, assignment));
+    const buffered = enabled();
+    const pending = buffered && buffer.take(lease, undoVote, assignment);
+    const refill = () => buffer.start({ token: lease.token, until: lease.until });
+    // A server-unlocked photo is already marked served. Refill the two
+    // upcoming slots while decrypting and decoding the current photo.
+    if (buffered && lease.preview) refill();
+    const cached = await pending;
     if (paused) return;
     const blob = cached || (await request('image', { token: lease.token }));
     if (paused || !photo.isConnected) return;
-    if (enabled()) buffer.start({ token: lease.token, until: lease.until });
+    if (buffered && !lease.preview) refill();
     const image = new Image();
     stagedURL = URL.createObjectURL(blob);
     image.src = stagedURL;

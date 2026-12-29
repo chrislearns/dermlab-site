@@ -38,12 +38,13 @@ export async function calendar(tx, ref, defaults) {
   const record = (await tx.get(settingsRef(ref))).data();
   const initial = defaults.filter((p) => p.project === ref.parent.parent.id && p.task === ref.id);
   // Calendars saved before scoring rates existed retain the configured rate for their stable period ID.
-  const rates = new Map(initial.map((p) => [p.id, p.pointsPerPhoto]));
+  const rules = new Map(initial.map((p) => [p.id, p]));
   return {
     revision: record?.revision || 0,
     periods: (record?.periods ?? initial).map((p) => ({
       ...p,
-      pointsPerPhoto: p.pointsPerPhoto ?? rates.get(p.id) ?? 1,
+      pointsPerPhoto: p.pointsPerPhoto ?? rules.get(p.id)?.pointsPerPhoto ?? 1,
+      sameTierPenalty: rules.get(p.id)?.sameTierPenalty ?? 0,
     })),
   };
 }

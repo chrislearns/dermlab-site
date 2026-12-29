@@ -1879,7 +1879,7 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   }),{profile,study,path});
   const leaders=Array.from({length:25},(_,i)=>({rank:i+1,firstName:i===2?'MaximilianusLongFirstname':'Reviewer'+i,
     lastName:'J.',you:i===2,score:325-i,thumbnail:i===1?tinyImage:null}));
-  const leaderboard={leaders,pointsPerPhoto:10,personal:{score:323,pending:77,excluded:false},endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box'};
+  const leaderboard={leaders,pointsPerPhoto:10,sameTierPenalty:50,breakdown:{earned:380,lost:50},personal:{score:330,pending:77,excluded:false},endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box'};
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
     const req=route.request();
     const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
@@ -1917,6 +1917,14 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   await expect(card.locator('.ranking-gift + .ranking-score')).toHaveCount(3);
   await expect(card.locator('.ranking-self .you-chip')).toBeVisible();
   await expect(card.locator('.ranking-self .you-chip')).toHaveText('You');
+  await expect(card.locator('.ranking-row:not(.ranking-self) .point-change,.accuracy-chip')).toHaveCount(0);
+  const red=card.locator('.point-change.deducted'),green=card.locator('.point-change.earned');
+  await expect(green).toHaveText('+380');
+  await expect(red).toHaveText('−50');
+  if(isMobile)await green.tap(); else await green.hover();
+  await expect(card.locator('.point-explanation')).toContainText('38 finalized credits × 10 points');
+  if(isMobile)await red.tap(); else await red.focus();
+  await expect(card.locator('.point-explanation')).toContainText('1 same-tier overturn × 50 points');
   await expect(card.locator('.ranking-score').first()).toHaveText('325');
   await expect(card.locator('.member-avatar img')).toHaveCount(1);
   await expect(page.locator('.personal-counts strong').first()).toHaveText('456');
@@ -2430,6 +2438,8 @@ test('a changing 27-person admin board refreshes stale pages and keeps the unnum
   const shared={id:'winter',endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box',
     periods:[{id:'winter',endDate:'2027-01-31'},{id:'past',endDate:'2026-11-30'}]};
   const rows=Array.from({length:27},(_,i)=>({rank:i+1,member:'id-'+i,firstName:'Reviewer'+(i+1),lastName:'A.',score:1000-i*10}));
+  rows[0].accuracy={matches:39,total:40};
+  rows[1].accuracy={matches:0,total:0};
   const comparison={firstName:'Me',lastName:'A.',score:735,you:true,member:'self'};
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
     const req=route.request();
@@ -2454,6 +2464,7 @@ test('a changing 27-person admin board refreshes stale pages and keeps the unnum
   const board=isMobile?page.getByRole('dialog',{name:'Leaderboard',exact:true}):panel;
   const list=board.locator('.ranking-list');
   await expect(list.locator('.ranking-row:has(~ .ranking-more)')).toHaveCount(25);
+  await expect(list.locator('.accuracy-chip')).toHaveText(['97.5% accuracy','— accuracy']);
   await page.evaluate(()=>{
     const fetch=window.fetch.bind(window);
     window.fetch=(url,opts)=>String(url).endsWith('/review') && JSON.parse(opts.body).after==='old'

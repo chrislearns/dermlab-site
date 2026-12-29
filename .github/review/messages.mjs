@@ -1,6 +1,7 @@
 import { FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { completeAccount, requireThat } from './batches.mjs';
 import { hash } from './policy.mjs';
+import { projectNotice } from './project-notices.mjs';
 
 const idOK = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
 const projectOK = (id) => typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(id);
@@ -35,6 +36,10 @@ const fields = {
   projects: ['after'],
   contacts: ['project', 'after', 'query'],
   inbox: ['after'],
+  previewAnnouncement: ['project', 'group', 'text', 'requestId'],
+  sendAnnouncement: ['project', 'group', 'text', 'requestId', 'confirm'],
+  announcement: ['project', 'id'],
+  readAnnouncement: ['project', 'id'],
   thread: ['project', 'peer', 'before'],
   send: ['project', 'peer', 'text', 'requestId'],
   read: ['project', 'peer', 'ids'],
@@ -151,7 +156,7 @@ export function messaging(db, clock = Date.now) {
           id: doc.id,
           project,
           projectName,
-          peer,
+          ...(doc.get('announcement') === true ? { announcement: true } : { peer }),
           ...person,
           preview,
           mine,
@@ -172,16 +177,22 @@ export function messaging(db, clock = Date.now) {
         Object.hasOwn(fields, action) &&
         Object.keys(input).every((key) => key === 'action' || fields[action].includes(key)),
     );
-    const writes = ['send', 'read', 'block', 'nudge'].includes(action);
-    return db.runTransaction(
+    const writes = ['send', 'read', 'block', 'nudge', 'sendAnnouncement', 'readAnnouncement'].includes(action);
+    const run = () => db.runTransaction(
       async (tx) => {
         const profile = await tx.get(profiles.doc(uid));
         requireThat(completeAccount(profile.data()));
-        if (action === 'inbox') return conversations(tx, uid, after);
+        if (action === 'inbox') {
+          const [admin, list] = await Promise.all([tx.get(admins.doc(uid)), conversations(tx, uid, after)]);
+          if (admin.exists) list.canAnnounce = true;
+          return list;
+        }
         if (action === 'projects') return projectList(tx, uid, after);
         invalid(projectOK(project));
         const root = projects.doc(project);
         if (action === 'contacts') return contacts(tx, root, uid, after, input.query);
+        if (['previewAnnouncement', 'sendAnnouncement', 'announcement', 'readAnnouncement'].includes(action))
+          return projectNotice(tx, db, root, uid, input, notify);
         invalid(idOK(peer) && peer !== uid);
         const pair = [uid, peer].sort();
         const key = hash(JSON.stringify([project, ...pair]));
@@ -344,5 +355,14 @@ export function messaging(db, clock = Date.now) {
       },
       { readOnly: !writes },
     );
+    try {
+      return await run();
+    } catch (error) {
+      // Firestore may report a closed transaction instead of ABORTED.
+      // Only retry an idempotent send or receipt with its original key.
+      if (error.code !== 3 || error.details !== 'Transaction is invalid or closed.' ||
+          !['send', 'read', 'sendAnnouncement', 'readAnnouncement'].includes(action)) throw error;
+      return run();
+    }
   };
 }

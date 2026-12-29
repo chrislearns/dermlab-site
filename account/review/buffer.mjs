@@ -1,6 +1,7 @@
 // One buffer per signed-in review page. No storage, persistent URLs, or
 // speculative navigation. Only the server can unlock an upcoming preview.
-const size = 5;
+const historySize = 5;
+const lookahead = 2;
 const receiptLength = 36;
 const ivLength = 12;
 const tagLength = 16;
@@ -10,6 +11,14 @@ export function previewBuffer(request) {
   let ahead = new Map();
   let held, refresh, cleanup, plan;
   let downloading = 0;
+  let activeLease;
+  let retryDelay = 1000;
+
+  function schedule(lease, delay) {
+    clearTimeout(refresh);
+    if (activeLease === lease && lease.until > Date.now())
+      refresh = setTimeout(() => start(lease), Math.max(1000, delay));
+  }
 
   function prune() {
     clearTimeout(cleanup);
@@ -23,12 +32,13 @@ export function previewBuffer(request) {
   function remember(vote, photo) {
     if (!vote || !photo) return;
     past.set(vote, photo);
-    if (past.size > size) past.delete(past.keys().next().value);
+    if (past.size > historySize) past.delete(past.keys().next().value);
     prune();
   }
 
   function stop(keepHistory = false) {
     clearTimeout(refresh);
+    activeLease = null;
     plan?.abort();
     for (const entry of ahead.values()) entry.controller.abort();
     ahead.clear();
@@ -39,7 +49,7 @@ export function previewBuffer(request) {
 
   function fill() {
     for (const entry of ahead.values()) {
-      if (downloading >= 2) break;
+      if (downloading >= lookahead) break;
       if (entry.started || entry.until <= Date.now()) continue;
       entry.started = true;
       downloading++;
@@ -55,6 +65,12 @@ export function previewBuffer(request) {
         .finally(() => {
           entry.finished = true;
           downloading--;
+          if (activeLease && !controller.signal.aborted && ahead.get(id) === entry) {
+            if (!entry.bytes) {
+              schedule(activeLease, retryDelay);
+              retryDelay = Math.min(15000, retryDelay * 2);
+            } else if (ready().length === lookahead) retryDelay = 1000;
+          }
           fill();
         });
     }
@@ -62,15 +78,17 @@ export function previewBuffer(request) {
 
   async function start(lease) {
     clearTimeout(refresh);
+    activeLease = null;
     plan?.abort();
+    activeLease = lease;
     plan = new AbortController();
     const { signal } = plan;
     let delay = 15000;
     try {
-      const result = await request('prefetch', { token: lease.token }, signal);
+      const result = await request('prefetch', { token: lease.token, limit: lookahead }, signal);
       if (signal.aborted) return;
       const next = new Map();
-      for (const { id, until } of result.previews.slice(0, size - Number(!!held))) {
+      for (const { id, until } of result.previews.slice(0, lookahead)) {
         if (until <= Date.now()) continue;
         const existing = ahead.get(id);
         const retry = existing?.started && !existing.bytes && existing.finished;
@@ -79,12 +97,11 @@ export function previewBuffer(request) {
       for (const [id, entry] of ahead) if (!next.has(id)) entry.controller.abort();
       ahead = next;
       fill();
-      delay = Math.min(60000, ...Array.from(ahead.values(), (p) => p.until - Date.now()));
+      delay = Math.min(ahead.size < lookahead ? 15000 : 60000, ...Array.from(ahead.values(), (p) => p.until - Date.now()));
     } catch {
       // Background work never blocks a vote. Access failures lock the page in main.mjs.
     }
-    if (!signal.aborted && lease.until > Date.now())
-      refresh = setTimeout(() => start(lease), Math.max(1000, delay));
+    if (!signal.aborted) schedule(lease, delay);
   }
 
   function ready() {
@@ -95,17 +112,13 @@ export function previewBuffer(request) {
 
   async function take(lease, undoVote, current) {
     clearTimeout(refresh);
+    activeLease = null;
     plan?.abort();
     prune();
     if (undoVote) {
       const prior = past.get(undoVote);
       past.delete(undoVote);
       held = current;
-      if (held && ahead.size === size) {
-        const last = Array.from(ahead.keys()).at(-1);
-        ahead.get(last).controller.abort();
-        ahead.delete(last);
-      }
       prune();
       return lease.reuse && prior?.blob;
     }

@@ -119,7 +119,7 @@ export function inviteFriend(host, send, target) {
   load();
 }
 
-export function pendingHelp(host, points, invite, rate) {
+export function pendingHelp(host, points, invite, rate, penalty) {
   const dialog = modal(host, 'How do I get these points?', 'point-help');
   dialog.append(
     el('strong', '+' + points.toLocaleString() + ' pending', 'pending-total'),
@@ -136,7 +136,10 @@ export function pendingHelp(host, points, invite, rate) {
     ),
     el(
       'p',
-      'Unsure and late votes count too. You lose the points for a photo if you undo your vote or reviewers at the same stage overturn it.',
+      penalty
+        ? 'Unsure and late votes count too. A finalized same-tier overturn earns no credit and deducts ' +
+          penalty.toLocaleString() + ' points. A higher-tier change alone carries no penalty.'
+        : 'Unsure and late votes count too. You lose the points for a photo if you undo your vote or reviewers at the same stage overturn it.',
     ),
     button(
       'Invite a friend',
