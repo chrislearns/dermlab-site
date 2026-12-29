@@ -86,6 +86,8 @@ export function batchRef(ctx, id) {
 const countries = new Set('AD|AE|AF|AG|AI|AL|AM|AO|AQ|AR|AS|AT|AU|AW|AX|AZ|BA|BB|BD|BE|BF|BG|BH|BI|BJ|BL|BM|BN|BO|BQ|BR|BS|BT|BV|BW|BY|BZ|CA|CC|CD|CF|CG|CH|CI|CK|CL|CM|CN|CO|CR|CU|CV|CW|CX|CY|CZ|DE|DJ|DK|DM|DO|DZ|EC|EE|EG|EH|ER|ES|ET|FI|FJ|FK|FM|FO|FR|GA|GB|GD|GE|GF|GG|GH|GI|GL|GM|GN|GP|GQ|GR|GS|GT|GU|GW|GY|HK|HM|HN|HR|HT|HU|ID|IE|IL|IM|IN|IO|IQ|IR|IS|IT|JE|JM|JO|JP|KE|KG|KH|KI|KM|KN|KP|KR|KW|KY|KZ|LA|LB|LC|LI|LK|LR|LS|LT|LU|LV|LY|MA|MC|MD|ME|MF|MG|MH|MK|ML|MM|MN|MO|MP|MQ|MR|MS|MT|MU|MV|MW|MX|MY|MZ|NA|NC|NE|NF|NG|NI|NL|NO|NP|NR|NU|NZ|OM|PA|PE|PF|PG|PH|PK|PL|PM|PN|PR|PS|PT|PW|PY|QA|RE|RO|RS|RU|RW|SA|SB|SC|SD|SE|SG|SH|SI|SJ|SK|SL|SM|SN|SO|SR|SS|ST|SV|SX|SY|SZ|TC|TD|TF|TG|TH|TJ|TK|TL|TM|TN|TO|TR|TT|TV|TW|TZ|UA|UG|UM|US|UY|UZ|VA|VC|VE|VG|VI|VN|VU|WF|WS|XK|YE|YT|ZA|ZM|ZW'.split('|'));
 const states = new Set('AK|AL|AR|AS|AZ|CA|CO|CT|DC|DE|FL|GA|GU|HI|IA|ID|IL|IN|KS|KY|LA|MA|MD|ME|MI|MN|MO|MP|MS|MT|NC|ND|NE|NH|NJ|NM|NV|NY|OH|OK|OR|PA|PR|RI|SC|SD|TN|TX|UT|VA|VI|VT|WA|WI|WV|WY'.split('|'));
 
+export const inUS = country => countries.has(country) ? country === 'US' : null;
+
 export function completeAccount(data) {
   return (!needsSpecialty(data?.qualification?.type) || !!specialtyName(data.qualification)) &&
     data?.agreement?.version === 2 && !!data.agreement.acceptedAt?.toMillis &&
@@ -411,7 +413,7 @@ export async function projectProgress(tx, task, counts, releases) {
 }
 
 const inventoryQuery = ctx => ctx.ref.collection('batches')
-  .select('status', 'version', 'size', 'staged', 'extraTiers', 'initialStep');
+  .select('status', 'version', 'size', 'staged', 'extraTiers', 'initialStep', 'announcementQueued');
 
 function batchList(ctx, docs) {
   const states = new Map(docs.map(doc => {
@@ -427,12 +429,15 @@ function batchList(ctx, docs) {
 async function activity(ctx) {
   return ctx.db.runTransaction(async tx => {
     const { task } = await authorize(ctx, tx, true);
-    const [personal, inventory] = await Promise.all([contributions(ctx, tx), tx.get(inventoryQuery(ctx))]);
+    const [personal, inventory, mail] = await Promise.all([
+      contributions(ctx, tx), tx.get(inventoryQuery(ctx)), tx.get(ctx.db.doc('approvalMail/settings')),
+    ]);
     const released = inventory.docs.filter(doc => ['open', 'paused', 'complete'].includes(doc.get('status')));
     const summary = await projectProgress(tx, task, ctx.store.counts, released);
     const { activeVersion, current, staging, extraTiers = [] } = task;
     return {
       ...summary, personal, batches: batchList(ctx, inventory.docs), tasks: ctx.tasks,
+      ...(mail.get('enabled')===true && mail.get('batchAnnouncementsEnabled')===true ? {batchEmail:true} : {}),
       activeVersion, current, staging, extraTiers, browseEnabled: true, parallelReleases: true,
     };
   }, { readOnly: true });

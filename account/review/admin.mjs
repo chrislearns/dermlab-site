@@ -1,5 +1,6 @@
 import { releaseAlerts } from '../release-alerts.mjs?v=2';
 import { showContributions } from '../contributions.mjs?v=1';
+import { batchEmail } from './batch-email.mjs?v=1';
 import { inspector } from './inspector.mjs?v=2';
 
 const get = (id) => document.getElementById(id);
@@ -45,6 +46,7 @@ const state = (value) =>
 
 export function management(call, memberLink) {
   const gallery = inspector(call);
+  const email = batchEmail(call);
   const message = get('adminMessage');
   const list = get('batch');
   const viewed = get('viewBatch');
@@ -147,10 +149,11 @@ export function management(call, memberLink) {
     releaseAlerts(get('releaseAlerts'), snapshot.staging ? null : live, canRelease);
   }
 
-  // Selecting a batch here only chooses the target for Pause / Resume.
+  // The selected batch is the default for an announcement or Pause / Resume.
   // It never changes the activity counters, gallery, or contribution list.
   function batchControls() {
     const batch = data.batches.find(b => b.id === viewed.value);
+    email.configure(data, batch?.id);
     const toggle = get('toggleBatch');
     toggle.hidden = !batch || batch.status === 'complete' || !!data.staging;
     toggle.disabled = changedTiers();
@@ -410,7 +413,7 @@ export function management(call, memberLink) {
     try {
       const latest = await activity();
       if (closed || busy || prior !== data) return;
-      if (confirm.open || changedTiers() || !get('photoBrowser').hidden) showProgress(latest);
+      if (confirm.open || email.open || changedTiers() || !get('photoBrowser').hidden) showProgress(latest);
       else display(latest);
     } catch {
       if (!closed && prior === data) releaseAlerts(get('releaseAlerts'), null);
@@ -424,6 +427,7 @@ export function management(call, memberLink) {
     closed = true;
     clearInterval(timer);
     document.removeEventListener('visibilitychange', checkRelease);
+    email.dispose();
     gallery.dispose();
   };
 }

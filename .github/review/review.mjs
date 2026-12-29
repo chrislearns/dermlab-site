@@ -1,3 +1,4 @@
+import { announcement } from './announcements.mjs';
 import { logVote } from './activity.mjs';
 import { readCalendar, saveCompetition, competitionMembers } from './competitions.mjs';
 import { friendLink, referralReport } from './invites.mjs';
@@ -1162,6 +1163,9 @@ export function createService({ db, bucket, store = archive, projects = catalog,
       case 'comments':
       case 'adminComment':
         return inspect(ctx, input);
+      case 'previewBatchEmail':
+      case 'sendBatchEmail':
+        return announcement(ctx,input);
       case 'dashboard':
         return dashboard(ctx, input.focus, input.allReleased);
       case 'configure':

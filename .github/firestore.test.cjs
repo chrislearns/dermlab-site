@@ -553,6 +553,8 @@ test('task assignments, decisions, counters and archives are server-only, includ
   for (const db of [env.unauthenticatedContext().firestore(), user('legacy'), user('admin')]) {
     for (const path of ['', '/versions/1', '/votes/test', '/batches/00/items/photo', '/batches/00/queue/0',
       '/batches/00/participants/legacy', '/totals/legacy', '/exclusions/photo',
+      '/batchAnnouncements/00', '/batchAnnouncements/00/pages/0', '/batchAnnouncements/00/receipts/test',
+      '/batchAnnouncements/00/addresses/test',
       '/leaderboards/winter', '/leaderboards/winter/participants/legacy',
       '/leaderboardIndex/finalized-v1/pending/legacy', '/leaderboards/winter/changes/log', '/leaderboards/winter/uncredited/receipt',
       '/acknowledgements/legacy', '/tutorialProgress/legacy/versions/demo']) {

@@ -45,6 +45,8 @@ const actions = new Set([
   'pause',
   'resume',
   'release',
+  'previewBatchEmail',
+  'sendBatchEmail',
   'report',
   'history',
   'reconcile',

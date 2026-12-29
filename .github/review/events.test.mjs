@@ -95,6 +95,24 @@ test('signed delivery events are private, idempotent, order independent and link
   assert.doesNotMatch(JSON.stringify((await doc.get()).data()), /do not save/);
 });
 
+test('early delivery notifications attach to a batch receipt before the provider response arrives', async t => {
+  const {send}=await serve(t);
+  const id=randomBytes(32).toString('hex');
+  const email_id=randomUUID();
+  const doc=db.doc('emailLog/'+id);
+  const recipient='one@example.test';
+  const subject='New photos for Derm1M Review';
+  await doc.create({kind:'batch-announcement',recipient,subject});
+  const event={type:'email.delivered',created_at:new Date().toISOString(),data:{
+    from:'DermLab <notifications@dermlab.ai>',to:[recipient],subject,email_id,tags:{dermlab_id:id},
+  }};
+  assert.equal(await send(event),204);
+  const receipt=(await doc.get()).data();
+  assert.equal(receipt.providerId,email_id);
+  assert.equal(receipt.deliveryStatus,'delivered');
+  assert.equal((await db.doc('emailLog/resend-'+email_id).get()).exists,false);
+});
+
 test('direct provider sends can be found by receipt and bounce reason without storing raw details', async (t) => {
   const { send } = await serve(t);
   const email_id = randomUUID();

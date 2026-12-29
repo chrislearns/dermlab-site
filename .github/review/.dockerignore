@@ -21,5 +21,8 @@
 !invites.mjs
 !approval-mail.mjs
 !mail-worker.mjs
+!mail-template.mjs
+!batch-mail.mjs
+!announcements.mjs
 !mail-events.mjs
 !activity.mjs
