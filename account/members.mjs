@@ -294,6 +294,9 @@ function activityHistory(panel, read, signal, current, denied, unavailable) {
   const dates = new Intl.DateTimeFormat('en-US',{dateStyle:'medium'});
   const clock = new Intl.DateTimeFormat('en-US',{timeStyle:'medium'});
   const sources = {firebase:'Verified sign-in',browser:'Browser',service:'Server'};
+  const devices = new Map([
+    ['computer','Computer'], ['iphone','iPhone'], ['android','Android'], ['other','Other'],
+  ]);
   let pending, next, cursors;
   function draw(events) {
     const content = document.createDocumentFragment();
@@ -313,7 +316,17 @@ function activityHistory(panel, read, signal, current, denied, unavailable) {
       const project = event.project === 'derm1m-review' ? 'Derm1M Review' : event.project;
       const meta = [project, event.commented && 'With comment', sources[event.source]].filter(Boolean);
       text.append(el('strong',event.label), el('small',meta.join(' · ')));
-      line.append(text,time);
+      const stampGroup = el('div','','history-stamp');
+      const label = devices.get(event.device);
+      const device = el('span',label || 'Unknown', 'history-device');
+      if (label) {
+        device.title = event.device === 'computer' ? 'Estimated device · Laptop or desktop' : 'Estimated device · ' + label;
+      } else {
+        device.title = 'Device not recorded';
+        device.classList.add('unrecorded');
+      }
+      stampGroup.append(time,device);
+      line.append(text,stampGroup);
       item.append(line);
       content.append(item);
     }

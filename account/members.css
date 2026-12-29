@@ -112,6 +112,9 @@
 .history-line small,.history-line time{font-size:13px;color:#c9c3bc;letter-spacing:0;line-height:1.45}
 .history-line small{display:block;margin-top:4px}
 .history-line time{white-space:nowrap;font-variant-numeric:tabular-nums}
+.history-stamp{display:grid;justify-items:end;gap:5px}
+.history-device{display:inline-block;font:500 12px/1.4 DM,Arial,sans-serif;color:#d9e7f5;padding:1px 8px;border:1px solid #bfdbff29;background:#a6cfff0d;border-radius:20px}
+.history-device.unrecorded{background:none;border-color:transparent;color:#bbb5b0;padding-inline:0}
 @media(max-width:480px){
   .history-filters{grid-template-columns:1fr;gap:10px}
   .history-line strong{font-size:15px}

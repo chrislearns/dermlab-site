@@ -63,9 +63,25 @@ const serverActions = new Set([
   'memberList',
   'memberProfile',
 ]);
+// Coarse, best-effort display data only. Never persist the request headers
+// or use them for identity, permissions, votes or contest scoring.
+const devices = new Set(['computer', 'iphone', 'android', 'other']);
+export function activityDevice(headers) {
+  const ua = headers['user-agent'] || '';
+  const platform = headers['sec-ch-ua-platform'] || '';
+  if (/\b(?:Windows Phone|iPad|iPod|Smart-TV|HbbTV|Android TV)\b/i.test(ua)) return 'other';
+  if (/\biPhone\b/i.test(ua)) return 'iphone';
+  if (/\bAndroid\b/i.test(ua) || /^"Android"$/i.test(platform)) return 'android';
+  if (/\b(?:Mobile|Tablet|Kindle|Silk|KaiOS)\b/i.test(ua) || headers['sec-ch-ua-mobile'] === '?1') return 'other';
+  if (/^"(?:macOS|Windows|Linux|Chrome OS)"$/i.test(platform) ||
+      /\b(?:Windows NT|Macintosh|CrOS|X11|Linux|FreeBSD)\b/i.test(ua)) return 'computer';
+  return 'other';
+}
+
 const at = FieldValue.serverTimestamp;
-const fields = (uid, source, action, project) => ({
-  uid,
+const fields = (user, source, action, project) => ({
+  uid: user.uid,
+  device: devices.has(user.activityDevice) ? user.activityDevice : 'other',
   source,
   action,
   at: at(),
@@ -78,10 +94,10 @@ function latest(batch, db, uid) {
   batch.set(db.collection('memberActivity').doc(uid), { lastAt: at() });
 }
 
-export function logModeration(tx, db, uid, project, action, member, requestId) {
-  latest(tx, db, uid);
+export function logModeration(tx, db, user, project, action, member, requestId) {
+  latest(tx, db, user.uid);
   tx.create(db.collection('activityLog').doc(hash([project, 'moderation', requestId].join('/'))), {
-    ...fields(uid, 'service', action, project), member, requestId,
+    ...fields(user, 'service', action, project), member, requestId,
   });
 }
 
@@ -89,7 +105,7 @@ export function logVote(tx, ctx, id, action, commented = false) {
   latest(tx, ctx.db, ctx.user.uid);
   // This write and the vote share one commit and one idempotency boundary.
   tx.create(ctx.db.collection('activityLog').doc(hash([ctx.root.id, ctx.ref.id, id].join('/'))), {
-    ...fields(ctx.user.uid, 'service', action, ctx.root.id),
+    ...fields(ctx.user, 'service', action, ctx.root.id),
     task: ctx.ref.id,
     commented,
   });
@@ -117,18 +133,18 @@ export function activity(db, now = Date.now) {
         Number.isSafeInteger(auth_time) &&
         authenticated <= time + 60000 &&
         authenticated >= time - 300000;
-      const key = hash(JSON.stringify([uid, action, project || '', auth_time, Math.floor(time / 1500)]));
+      const key = hash(JSON.stringify([uid, action, project || '', auth_time, user.activityDevice, Math.floor(time / 1500)]));
       const activity = log.doc(key);
       const receipt = login && log.doc(hash(JSON.stringify(['login', uid, auth_time])));
       await db.runTransaction(async (tx) => {
         const [event, prior] = await tx.getAll(activity, ...(receipt ? [receipt] : []));
         if (receipt && !prior.exists)
           tx.create(receipt, {
-            ...fields(uid, 'firebase', 'signIn'),
+            ...fields(user, 'firebase', 'signIn'),
             authenticatedAt: new Date(authenticated),
           });
         if (!event.exists) {
-          tx.create(activity, fields(uid, 'browser', action, project));
+          tx.create(activity, fields(user, 'browser', action, project));
           latest(tx, db, uid);
         }
       });
@@ -136,7 +152,7 @@ export function activity(db, now = Date.now) {
     async service(user, action, project) {
       if (!serverActions.has(action)) return;
       const batch = db.batch();
-      batch.create(log.doc(), fields(user.uid, 'service', action, project));
+      batch.create(log.doc(), fields(user, 'service', action, project));
       latest(batch, db, user.uid);
       await batch.commit();
     },
@@ -191,7 +207,7 @@ const groups = {
   },
 };
 const labels = new Map(Object.values(groups).flatMap(group => Object.entries(group)));
-const logFields = ['at','action','source','project','commented'];
+const logFields = ['at','action','source','project','commented','device'];
 const pageSize = 30;
 
 // The caller checks the live site directory grant and the selected profile in
@@ -232,11 +248,12 @@ export async function activityPage(tx, log, { member, activity, after, from, unt
   });
   const rows = docs.slice(0,pageSize);
   const events = rows.map(doc => {
-    const {action,source,at,project,commented} = doc.data();
+    const {action,source,at,project,commented,device} = doc.data();
     const origin = ['browser','firebase','service'].includes(source) ? source : 'unknown';
     const reviewed = origin === 'service' && (action === 'vote' || action === 'lateVote');
     return {
       at: at.toMillis(), source: origin,
+      ...(devices.has(device) ? {device} : {}),
       label: labels.get(action) ?? 'Other activity',
       ...(typeof project === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(project) ? {project} : {}),
       ...(reviewed && commented === true ? {commented:true} : {}),

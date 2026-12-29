@@ -2772,8 +2772,14 @@ test('the site directory opens one member’s activity on demand, filters days a
     {id:'taylor',firstName:'Taylor',lastName:'Jones',country:'CA',lastActive:1710000000000},
   ];
   const queries=[];
-  const vote={at:Date.parse('2026-12-28T18:14:08Z'),source:'service',label:'Reviewed a photo',project:'derm1m-review',commented:true};
-  const login={at:Date.parse('2026-12-26T02:30:01Z'),source:'firebase',label:'Signed in'};
+  const vote={at:Date.parse('2026-12-28T18:14:08Z'),device:'iphone',source:'service',label:'Reviewed a photo',project:'derm1m-review',commented:true};
+  const login={at:Date.parse('2026-12-26T02:30:01Z'),device:'computer',source:'firebase',label:'Signed in'};
+  const older=[login,
+    {at:login.at-60000,source:'browser',label:'Opened a project',device:'android'},
+    {at:login.at-90000,source:'service',label:'Undid a review',device:'other'},
+    {at:login.at-120000,source:'browser',label:'Opened the account dashboard'},
+    {at:login.at-200000,source:'browser',label:'Opened a project',device:'private data'},
+  ];
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/site-members',async route=>{
     const req=route.request();
     const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
@@ -2782,7 +2788,7 @@ test('the site directory opens one member’s activity on demand, filters days a
     if(!input.activity)return route.fulfill({headers,json:input.member?people.find(p=>p.id===input.member):{members:people,next:null}});
     queries.push(input);
     const json=input.member==='taylor'||input.from ? {events:[],next:null} :
-      input.after||input.activity==='signins' ? {events:[login],next:null} : {events:[vote],next:'next-cursor'};
+      input.after||input.activity==='signins' ? {events:input.after?older:[login],next:null} : {events:[vote],next:'next-cursor'};
     return route.fulfill({headers,json});
   });
   await signIn(page,{profile,admin:true,canBrowseSiteMembers:true,projects:[]});
@@ -2797,17 +2803,25 @@ test('the site directory opens one member’s activity on demand, filters days a
   const panel=dialog.getByRole('region',{name:'Member activity history'});
   await expect(panel).toContainText('Reviewed a photo');
   await expect(panel).toContainText('Derm1M Review · With comment · Server');
+  const device=panel.locator('.history-device');
+  await expect(device).toHaveText('iPhone');
   await expect(panel.locator('time')).toHaveAttribute('datetime','2026-12-28T18:14:08.000Z');
   expect(queries).toEqual([{member:'alex',activity:'all'}]);
   await button('Older →').click();
   await expect(panel).toContainText('Signed in');
   await expect(panel).not.toContainText('Reviewed a photo');
+  await expect(device).toHaveText(['Computer','Android','Other','Unknown','Unknown']);
+  await expect(device.first()).toHaveAttribute('title',/Laptop or desktop/);
+  await expect(device.last()).toHaveAttribute('title','Device not recorded');
+  await expect(panel).not.toContainText('private data');
+  expect(await dialog.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
   expect(queries.at(-1)).toEqual({member:'alex',activity:'all',after:'next-cursor'});
   await button('← Newer').click();
   await expect(panel).toContainText('Reviewed a photo');
   const select=panel.getByLabel('Activity type');
   await select.selectOption('signins');
   await expect(panel).toContainText('Verified sign-in');
+  await expect(device).toHaveText('Computer');
   expect(queries.at(-1)).toEqual({member:'alex',activity:'signins'});
   await panel.getByLabel('Date',{exact:true}).fill('2026-12-20');
   await expect(panel).toContainText('No matching activity.');

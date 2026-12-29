@@ -80,7 +80,7 @@ test('project activity needs the separate directory permission and active projec
   const {request,member,entry,grant}=await fixture();
   await db.doc('memberActivity/'+member).set({lastAt:new Date(8100)});
   const log=db.collection('activityLog');
-  await log.add({uid:member,at:new Date(8100),action:'vote',source:'service',answer:'yes',comment:'private-text'});
+  await log.add({uid:member,at:new Date(8100),action:'vote',source:'service',device:'android',answer:'yes',comment:'private-text'});
   const timeline=()=>request({member,activity:'all'});
   const denied=(promise,status=403)=>assert.rejects(promise,e=>e.status===status);
   await grant.update({canApproveOwnApplications:true});
@@ -92,6 +92,7 @@ test('project activity needs the separate directory permission and active projec
   assert.equal((await request({member})).lastActive,8100);
   const page=await timeline();
   assert.equal(page.events[0].at,8100);
+  assert.equal(page.events[0].device,'android');
   assert.doesNotMatch(JSON.stringify(page), /answer|private-text/);
   await denied(request({activity:'all'}),400);
   await denied(request({member:randomUUID(),activity:'all'}),404);
@@ -268,9 +269,9 @@ test('activity history isolates members, paginates equal timestamps and applies 
   for(let i=0;i<32;i++)create(member+'-'+String(i).padStart(2,'0'),{commented:i===31});
   create(member+'-late',{at:new Date(4500),action:'lateVote'});
   create(member+'-undo',{at:new Date(4000),action:'undo'});
-  create(member+'-signin',{at:new Date(3000),source:'firebase',action:'signIn',project:null});
+  create(member+'-signin',{at:new Date(3000),source:'firebase',action:'signIn',device:'iphone',project:null});
   create(member+'-browser',{at:new Date(2500),source:'browser',action:'session',project:null});
-  create(member+'-unknown',{at:new Date(2000),action:'private',project:'../secret'});
+  create(member+'-unknown',{at:new Date(2000),action:'private',device:'hidden@example.test',project:'../secret'});
   create(other,{uid:other,at:new Date(7000)});
   await batch.commit();
   const first=await load();
@@ -283,7 +284,7 @@ test('activity history isolates members, paginates equal timestamps and applies 
   assert.deepEqual(second.events.map(x=>x.at),[5000,5000,4500,4000,3000,2500,2000]);
   assert.equal(second.events.at(-1).label,'Other activity');
   assert.doesNotMatch(JSON.stringify([first,second]),/hidden@example|secret|private|userEmail|answer|token/);
-  assert.deepEqual((await load({activity:'signins'})).events,[{at:3000,source:'firebase',label:'Signed in'}]);
+  assert.deepEqual((await load({activity:'signins'})).events,[{at:3000,source:'firebase',device:'iphone',label:'Signed in'}]);
   assert.deepEqual((await load({activity:'account'})).events.map(x=>x.at),[5100,2500]);
   assert.deepEqual((await load({activity:'reviews',from:4000,until:5000})).events.map(x=>x.at),[4500,4000]);
   assert.deepEqual((await load({from:2000,until:4000})).events.map(x=>x.at),[3000,2500,2000]);
@@ -317,7 +318,7 @@ test('member history requires the site grant, logs the read and stays private ov
   t.after(()=>new Promise(r=>api.close(r)));
   const url='http://127.0.0.1:'+api.address().port+'/site-members';
   const read=async(origin,auth,expected)=>{
-    const response=await fetch(url,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',
+    const response=await fetch(url,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','User-Agent':'Mozilla/5.0 (Windows NT 10.0)',
       ...(auth?{Authorization:'Bearer test'}:{})},body:JSON.stringify({member,activity:'all'})});
     assert.equal(response.status,expected);
     assert.equal(response.headers.get('Cache-Control'),'private, no-store');
@@ -331,5 +332,6 @@ test('member history requires the site grant, logs the read and stays private ov
   await read('https://dermlab.ai',true,200);
   const recorded=await db.collection('activityLog').where('uid','==',user.uid).get();
   assert.deepEqual(recorded.docs.map(doc=>doc.get('action')),['siteMemberActivity']);
+  assert.equal(recorded.docs[0].get('device'),'computer');
   assert(!JSON.stringify(recorded.docs[0].data()).includes(member));
 });

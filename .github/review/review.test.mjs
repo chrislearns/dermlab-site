@@ -803,13 +803,29 @@ test('a resident who saw an expired Tier 1 assignment never gets it in Tier 2', 
   assert.equal((await f.admin('dashboard')).batches[0].status, 'complete');
 });
 
+test('each review and undo keeps its own device even if the request is replayed elsewhere',async()=>{
+  const f=await fixture();
+  await f.release();
+  const {token}=await f.lease('a');
+  const data={batch:'00',version:1,token,answer:'yes',requestId:randomUUID()};
+  const {vote}=await f.call('a','vote',data,{activityDevice:'iphone'});
+  await f.call('a','vote',data,{activityDevice:'computer'});
+  await f.call('a','undo',{batch:'00',version:1,vote,requestId:randomUUID()},{activityDevice:'android'});
+  const log=await db.collection('activityLog').where('uid','==',f.uid('a')).get();
+  assert.deepEqual(log.docs.map(doc=>[doc.get('action'),doc.get('device')]).sort(),
+    [['undo','android'],['vote','iphone']]);
+});
+
 test('late credit at a lower tier cannot unlock the same photo for the next tier', async () => {
   const f = await fixture([100, 0]);
   await overlap(f, ['resident/1']);
   await f.vote('a', 'yes');
   const seen = await f.lease('resident');
   await f.vote('b', 'yes');
-  assert.equal((await f.vote('resident', 'yes', seen)).vote, null);
+  const late={batch:'00',version:1,token:seen.token,answer:'yes',requestId:randomUUID()};
+  assert.equal((await f.call('resident','vote',late,{activityDevice:'computer'})).vote, null);
+  const events=await db.collection('activityLog').where('uid','==',f.uid('resident')).get();
+  assert.deepEqual(events.docs.map(doc=>[doc.get('action'),doc.get('device')]),[['lateVote','computer']]);
   assert.equal((await f.call('resident', 'info')).totals.creditOnly, 1);
   assert.deepEqual(await f.submit('resident', 'next'), { cursor: null });
   await f.application('c').update({ 'qualification.type': 'resident' });
@@ -2548,7 +2564,7 @@ test('moderation separates access from votes, protects admins and rejects stale 
   const refs=['reviewers','invitations'].map(group=>root.collection(group).doc(f.uid('a')));
   for (const group of ['projectReviews','projectInvitations']) refs.push(f.profile('a').collection(group).doc(f.project));
   for(const doc of refs)await doc.set({});
-  assert.ok((await m.call('removeMember',payload)).removed);
+  assert.ok((await m.call('removeMember',payload,{activityDevice:'android'})).removed);
   assert.ok((await m.call('removeMember',payload)).removed);
   for(const doc of refs)assert.ok(!(await doc.get()).exists);
   assert.equal((await f.application('a').get()).get('status'),'revoked');
@@ -2563,6 +2579,9 @@ test('moderation separates access from votes, protects admins and rejects stale 
   assert.equal((await vote.get()).get('active'),false);
   assert.equal((await m.preview()).total,0);
   assert.equal((await root.collection('memberActions').get()).size,2);
+  const log=await db.collection('activityLog').where('uid','==',f.uid('admin')).get();
+  assert.deepEqual(log.docs.map(doc=>[doc.get('action'),doc.get('device')]).sort(),
+    [['membershipRevoked','android'],['votesInvalidated','other']]);
   assert.ok((await f.admin('reconcile',{uid:f.uid('a')})).matches);
 });
 

@@ -259,6 +259,8 @@ Open **Admin → All members**, choose a member and select **Activity history**.
 
 Events appear newest first, 30 per page. The date filter covers midnight to midnight in the viewer’s time zone. Verified sign-ins are separate from restored sessions. Browser activity describes what the client reported. Review events record the action and whether the reviewer added a comment. The response omits comment text, selections, photos, credentials and contact data. Viewing history records an operator action. Any period before logging began has no entries.
 
+Each new entry includes an estimated device category from that request's browser headers. **Computer** covers laptops and desktops. **iPhone** and **Android** identify those platforms. **Other** covers remaining or unrecognized devices. **Unknown** marks entries without a recorded category. Desktop browsing modes can mask the actual device. The activity log stores only the category and uses it for display. Access to device information requires the same directory grant as the rest of the history.
+
 Use collection-scope indexes on `activityLog` for `uid ASC, at DESC` and `uid ASC, action ASC, at DESC`. The implicit descending document ID breaks ties. Filters apply before pagination. The cursor must belong to the same member and match the active filters.
 
 ## Project membership controls

@@ -211,7 +211,7 @@ export async function moderate(db, user, input, projects, contests, clock) {
       prior.finished = prior.index === prior.tasks.length;
       if (prior.finished) {
         tx.delete(locks);
-        logModeration(tx, db, user.uid, project, 'votesInvalidated', member, requestId);
+        logModeration(tx, db, user, project, 'votesInvalidated', member, requestId);
       }
       tx.update(record, {
         ...progress(prior),
@@ -246,7 +246,7 @@ export async function moderate(db, user, input, projects, contests, clock) {
         tx.delete(profiles.doc(member).collection(mirror).doc(project));
       }
       tx.create(record, { ...audit, finished: true });
-      logModeration(tx, db, user.uid, project, 'membershipRevoked', member, requestId);
+      logModeration(tx, db, user, project, 'membershipRevoked', member, requestId);
       return { removed: true };
     }
     changed(plan.total > 0);
