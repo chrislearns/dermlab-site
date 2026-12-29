@@ -7,6 +7,7 @@
 !review.mjs
 !policy.mjs
 !reports.mjs
+!process-map.mjs
 !inspection.mjs
 !images.mjs
 !manifest.json
@@ -25,6 +26,7 @@
 !mail-template.mjs
 !rejection-copy.mjs
 !batch-mail.mjs
+!nudge-mail.mjs
 !announcements.mjs
 !mail-events.mjs
 !activity.mjs

@@ -9,9 +9,9 @@ import {
   getFirestore,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import { messages } from '../messages.mjs?v=2';
+import { messages } from '../messages.mjs?v=3';
 import { review } from './review.mjs?v=16';
-import { management } from './admin.mjs?v=11';
+import { management } from './admin.mjs?v=12';
 import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=3';
 
 const target = reviewTarget(location.search, true);
@@ -93,7 +93,7 @@ function start() {
         signal: AbortSignal.any([
           controller.signal,
           ...(signal ? [signal] : []),
-          AbortSignal.timeout(action === 'release' ? 125000 : action === 'tutorial' ? 90000 : 25000),
+          AbortSignal.timeout(action === 'release' ? 125000 : ['processMap','tutorial'].includes(action) ? 90000 : 25000),
         ]),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...fields, action, project, task, admin }),

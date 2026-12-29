@@ -438,7 +438,7 @@ async function activity(ctx) {
     return {
       ...summary, personal, batches: batchList(ctx, inventory.docs), tasks: ctx.tasks,
       ...(mail.get('enabled')===true && mail.get('batchAnnouncementsEnabled')===true ? {batchEmail:true} : {}),
-      activeVersion, current, staging, extraTiers, browseEnabled: true, parallelReleases: true,
+      activeVersion, current, staging, extraTiers, browseEnabled: true, parallelReleases: true, processMap: true,
     };
   }, { readOnly: true });
 }

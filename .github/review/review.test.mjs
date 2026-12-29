@@ -2686,3 +2686,54 @@ test('moderation can resolve open work by removing a dissent while an earlier le
   assert.deepEqual((await f.call('b','leaderboard')).leaderboard.leaders.map(v=>v.score),[1,1]);
   assert.ok((await f.admin('reconcile',{uid:f.uid('a')})).matches);
 });
+
+test('process map reflects direct voting paths, independent checks, late credit, correction and waiting photos',async()=>{
+ const f=await fixture([100,100]);
+ const get=()=>f.admin('processMap');
+ const empty=await get();
+ assert.deepEqual(empty.routes,[]);
+ assert.equal(empty.total,0);
+ await rejects(f.call('a','processMap',{admin:true}));
+ await rejects(f.call('admin','processMap',{admin:false}));
+ await rejects(f.admin('processMap',{batch:'00'}),400);
+ await f.release();
+ const first=await get();
+ assert.equal(first.total,1);
+ assert.deepEqual(first.routes,[{count:1,final:null,stages:[{tier:1,via:'initial',answers:[]}]}]);
+ await f.vote('a','unsure');
+ const late=await f.lease('c');
+ await f.vote('b','unsure');
+ await f.vote('c','no',late);
+ const check=await f.vote('resident','yes');
+ const route=(await get()).routes[0];
+ assert.deepEqual(route,{count:1,final:null,stages:[
+  {tier:1,via:'initial',answers:['unsure','unsure']},
+  {tier:2,via:'escalation',answers:['yes']},
+  {tier:3,via:'sample',answers:[]},
+ ]});
+ assert.ok(!JSON.stringify(route).includes(f.uid('a')));
+ await f.undo('resident',check.vote);
+ assert.deepEqual((await get()).routes[0].stages.at(-1),{tier:2,via:'escalation',answers:[]});
+ await db.doc('projectAdmins/'+f.uid('admin')).delete();
+ await rejects(get());
+});
+
+test('process map groups complete and paused releases, excludes staging and reopens a decision after undo',async()=>{
+ const f=await fixture();
+ await f.release();
+ await f.vote('a','yes');
+ const last=await f.vote('b','yes');
+ assert.equal((await f.admin('processMap')).routes[0].final,'yes');
+ await f.release('01');
+ await f.admin('pause',{batch:'01'});
+ await f.ref.collection('batches').doc('staging').set({status:'staging',size:500});
+ const result=await f.admin('processMap');
+ assert.equal(result.total,2);
+ assert.equal(result.batches,2);
+ assert.equal(result.routes.filter(row=>row.final==='yes').length,1);
+ assert.equal(result.routes.find(row=>!row.final).stages[0].answers.length,0);
+ await f.undo('b',last.vote);
+ const reopened=await f.admin('processMap');
+ assert.ok(reopened.routes.every(row=>row.final===null));
+ assert.equal(reopened.routes.find(row=>row.stages[0].answers.length===1).count,1);
+});

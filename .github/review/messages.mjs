@@ -11,6 +11,13 @@ const invalid = (ok) => requireThat(ok, 400, 'Check the message and try again.')
 const unavailable = (ok) => requireThat(ok, 409, 'This conversation is unavailable.');
 const approved = (snap) =>
   snap.get('status') === 'accepted' && !snap.get('revokedAt') && !!snap.get('decidedAt');
+const alphabet = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+const byName = (a, b) =>
+  alphabet.compare(a.firstName, b.firstName) ||
+  alphabet.compare(a.lastName, b.lastName) ||
+  (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const searchKey = (value) =>
+  value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim().replace(/\s+/gu, ' ');
 const name = (doc) => ({
   firstName: doc.get('firstName')?.trim() || 'Member',
   lastName: Array.from(doc.get('lastName')?.trim() || '')[0] || '',
@@ -22,15 +29,17 @@ const publicMessage = (doc, uid) => ({
   text: doc.get('text'),
   sentAt: doc.get('sentAt').toMillis(),
   readAt: doc.get('readAt')?.toMillis() ?? null,
+  ...(doc.get('sender') === uid && doc.get('nudgeId') ? { nudged: true } : {}),
 });
 const fields = {
   projects: ['after'],
-  contacts: ['project', 'after'],
+  contacts: ['project', 'after', 'query'],
   inbox: ['after'],
   thread: ['project', 'peer', 'before'],
   send: ['project', 'peer', 'text', 'requestId'],
   read: ['project', 'peer', 'ids'],
   block: ['project', 'peer', 'blocked'],
+  nudge: ['project', 'peer', 'entry'],
 };
 
 // The client watches only its aggregate signal. Content, receipts, and
@@ -67,6 +76,7 @@ export function messaging(db, clock = Date.now) {
         (admin.exists || approved(member)) &&
         (!peer || otherAdmin.exists || approved(otherMember)),
       name: study.get('name'),
+      admin: admin.exists,
     };
   }
 
@@ -88,33 +98,42 @@ export function messaging(db, clock = Date.now) {
     return { projects: rows.filter(Boolean), next: result.size > pageSize ? page.at(-1).id : null };
   }
 
-  async function contacts(tx, root, uid, after) {
-    invalid(after === undefined || idOK(after));
+  async function contacts(tx, root, uid, after, query = '') {
+    invalid((after === undefined || idOK(after)) && typeof query === 'string' && query.length <= 80);
     const grant = await access(tx, root, uid);
     unavailable(grant.allowed);
-    const query = root
-      .collection('applications')
-      .where('status', '==', 'accepted')
-      .orderBy(order)
-      .select('status', 'revokedAt', 'decidedAt');
-    const result = await tx.get((after ? query.startAfter(after) : query).limit(pageSize + 1));
-    const page = result.docs.slice(0, pageSize);
-    const staff = (await tx.get(admins.select())).docs.map((doc) => doc.id);
-    const ids = new Set([
-      ...(after ? [] : staff),
-      ...page
-        .filter(approved)
-        .map((doc) => doc.id)
-        .filter((id) => !staff.includes(id)),
+    const [accepted, staff] = await Promise.all([
+      tx.get(
+        root
+          .collection('applications')
+          .where('status', '==', 'accepted')
+          .select('status', 'revokedAt', 'decidedAt'),
+      ),
+      tx.get(admins.select()),
     ]);
+    const staffIds = new Set(staff.docs.map((doc) => doc.id));
+    const ids = new Set([...staffIds, ...accepted.docs.filter(approved).map((doc) => doc.id)]);
     ids.delete(uid);
-    const people = await getProfiles(tx, [...ids]);
-    return {
-      people: people
-        .filter((doc) => doc.exists)
-        .map((doc) => ({ id: doc.id, ...name(doc), admin: staff.includes(doc.id) })),
-      next: result.size > pageSize ? page.at(-1).id : null,
-    };
+    // Resolve current display names within this authorized project snapshot.
+    // Filtering and paging both follow the same global sort, including staff.
+    const needle = searchKey(query);
+    const people = [];
+    const roster = [...ids];
+    for (let i = 0; i < roster.length; i += 250) {
+      const profiles = await getProfiles(tx, roster.slice(i, i + 250));
+      for (const doc of profiles) {
+        if (!doc.exists) continue;
+        const firstName = doc.get('firstName')?.trim() || 'Member';
+        const lastName = doc.get('lastName')?.trim() || '';
+        if (needle && !searchKey(firstName + ' ' + lastName).includes(needle)) continue;
+        people.push({ id: doc.id, firstName, lastName, admin: staffIds.has(doc.id) });
+      }
+    }
+    people.sort(byName);
+    const start = after === undefined ? 0 : people.findIndex((person) => person.id === after) + 1;
+    invalid(after === undefined || start > 0);
+    const page = people.slice(start, start + pageSize);
+    return { people: page, next: people.length > start + page.length ? page.at(-1).id : null };
   }
 
   async function conversations(tx, uid, after) {
@@ -153,7 +172,7 @@ export function messaging(db, clock = Date.now) {
         Object.hasOwn(fields, action) &&
         Object.keys(input).every((key) => key === 'action' || fields[action].includes(key)),
     );
-    const writes = ['send', 'read', 'block'].includes(action);
+    const writes = ['send', 'read', 'block', 'nudge'].includes(action);
     return db.runTransaction(
       async (tx) => {
         const profile = await tx.get(profiles.doc(uid));
@@ -162,7 +181,7 @@ export function messaging(db, clock = Date.now) {
         if (action === 'projects') return projectList(tx, uid, after);
         invalid(projectOK(project));
         const root = projects.doc(project);
-        if (action === 'contacts') return contacts(tx, root, uid, after);
+        if (action === 'contacts') return contacts(tx, root, uid, after, input.query);
         invalid(idOK(peer) && peer !== uid);
         const pair = [uid, peer].sort();
         const key = hash(JSON.stringify([project, ...pair]));
@@ -218,7 +237,43 @@ export function messaging(db, clock = Date.now) {
         const [other] = await getProfiles(tx, [peer]);
         unavailable(current.exists || other.exists);
         const allowed = grant.allowed && other.exists && !deny.length;
+        if (action === 'nudge') {
+          requireThat(grant.admin);
+          invalid(keyOK(input.entry));
+          unavailable(allowed && current.exists);
+          const entry = messages.doc(input.entry);
+          const id = hash(JSON.stringify(['message-nudge', key, input.entry]));
+          const limit = db.collection('messageNudgeLimits').doc(peer);
+          const [message, settings, recent] = await tx.getAll(entry, db.doc('approvalMail/settings'), limit);
+          unavailable(message.exists && message.get('sender') === uid);
+          if (message.get('nudgeId') === id) return { queued: true };
+          requireThat(!message.get('readAt'), 409, 'This message was already read.');
+          requireThat(
+            settings.get('enabled') === true && settings.get('messageNudgesEnabled') === true,
+            409,
+            'Email nudges are unavailable.',
+          );
+          requireThat(
+            !recent.exists || clock() - recent.get('at').toMillis() >= 3600000,
+            429,
+            'Please wait an hour between reminders.',
+          );
+          tx.create(db.doc('messageNudges/' + id), {
+            status: 'queued',
+            project,
+            actor: uid,
+            uid: peer,
+            thread: key,
+            entry: input.entry,
+            queuedAt: FieldValue.serverTimestamp(),
+          });
+          tx.update(entry, { nudgeId: id });
+          tx.set(limit, { at: FieldValue.serverTimestamp() });
+          notify(tx, signals.doc(uid), 0);
+          return { queued: true };
+        }
         if (action === 'thread') {
+          const settings = grant.admin && allowed ? await tx.get(db.doc('approvalMail/settings')) : null;
           const { before } = input;
           invalid(before === undefined || (Number.isSafeInteger(before) && before > 0));
           const query = messages.orderBy('seq', 'desc');
@@ -228,10 +283,15 @@ export function messaging(db, clock = Date.now) {
             id: key,
             project,
             peer,
-            ...(grant.allowed && other.exists ? name(other) : self.get('person')),
+            ...(grant.allowed && other.exists
+              ? { ...name(other), lastName: other.get('lastName')?.trim() || '', fullName: true }
+              : self.get('person')),
             projectName: grant.allowed ? grant.name : self.get('projectName'),
             allowed,
             blocked: ownBlock,
+            ...(settings?.get('enabled') === true && settings.get('messageNudgesEnabled') === true
+              ? { canNudge: true }
+              : {}),
             exists: current.exists,
             unread: self.get('unread') || 0,
             before: snapshot.size > pageSize ? page.at(-1).get('seq') : null,

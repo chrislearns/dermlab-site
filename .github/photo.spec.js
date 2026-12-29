@@ -273,6 +273,11 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
         return json(queued?{model,queued,total:65,submitted:12,suppressed:1,failed:0,uncertain:0}:
           {model,queued,total:65,available:34,preview:'preview-'+input.batch});
       }
+      case 'processMap':
+        expect(input.admin).toBe(true);
+        expect(Object.keys(input).sort()).toEqual(['action','admin','project','task']);
+        if(state.flowFailure){state.flowFailure=false;return route.abort('failed');}
+        return json(state.flow);
       case 'configure':
       case 'pause':
       case 'resume':
@@ -303,7 +308,7 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
         return json({
           batchEmail: true,
           batches: [{ id: '00', status: state.status, size: 1626, announcementQueued:state.announced==='00' }],
-          browseEnabled: true,
+          browseEnabled: true, processMap:true,
           personal: { count: 10, yes: 5, no: 2, unsure: 2, exclude: 1 },
           activeVersion: 1,
           current: state.status === 'unreleased' ? null : '00',
@@ -1263,4 +1268,78 @@ test('message badge is live on the admin and photo management page',async({page}
   await expect(page.locator('header #inbox-count')).toBeInViewport();
   await expect(page.locator('header #inbox-count')).toHaveText('8');
   await checkLayout(page);
+});
+
+function sampleFlow(){
+  const route=(count,final,first,...extra)=>({count,final,stages:[{tier:1,via:'initial',answers:first.split(' ').filter(Boolean)},
+    ...extra.map(([via,answer],i)=>({tier:i+2,via,answers:answer?[answer]:[]}))]});
+  const routes=[
+    route(620,'yes','yes yes'),
+    route(110,'no','no no'),
+    route(90,null,''),
+    route(50,null,'yes'),
+    route(40,'yes','yes yes',['sample','yes']),
+    route(20,'yes','yes no yes yes'),
+    route(18,null,'unsure unsure',['escalation']),
+    route(15,'no','unsure unsure',['escalation','no']),
+    route(12,'yes','yes yes',['sample','no'],['escalation','yes']),
+    route(8,null,'yes no yes'),
+    route(6,null,'yes no'),
+    route(5,'yes','yes yes',['sample','yes'],['sample','yes']),
+    route(3,null,'no no',['sample','unsure'],['escalation']),
+    route(2,null,'unsure unsure',['escalation','unsure'],['escalation','unsure'],['escalation']),
+    route(1,'exclude','yes yes',['sample','unsure'],['escalation','unsure'],['escalation','exclude']),
+  ];
+  return {total:1000,asOf:Date.now(),batches:2,routes};
+}
+
+test('directly-follows graph counts immediate transitions, partitions outcomes and supports vote detail',async({page})=>{
+  const state=await visit(page,'admin');
+  state.flow=sampleFlow();
+  const trigger=page.locator('#viewProcess');
+  const dialog=page.locator('#processMap');
+  await expect(trigger).toBeVisible();
+  expect(state.events.some(e=>e.action==='processMap')).toBe(false);
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('#flowTotal')).toHaveText('823 of 1,000 complete · 82.3%');
+  const activity=key=>page.locator('#flowGraph [data-key="'+key+'"]');
+  await expect(activity('t1')).toHaveAccessibleName('Tier 1, 1,000 · 100%');
+  await expect(activity('t1/t2/sample')).toHaveAccessibleName('Sampled to Tier 2, 61 · 6.1%');
+  await expect(activity('t1/t2/escalation')).toHaveAccessibleName('Escalated to Tier 2, 35 · 3.5%');
+  await expect(activity('t1/t3/escalation')).toHaveCount(0);
+  await expect(activity('t4')).toHaveAccessibleName('Admin, 3 · 0.3%');
+  await expect(activity('t1-complete')).toHaveAccessibleName('Complete, 750 · 75%');
+  expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1)).toBe(true);
+  await activity('t1/t2/sample').click();
+  await expect(page.locator('#flowDetail')).toContainText('61 photos');
+  await page.locator('#flowFilters').getByRole('button',{name:'Tier 1'}).click();
+  await expect(activity('v0')).toHaveAccessibleName('Vote 1, 910 · 91%');
+  await expect(activity('v3')).toHaveAccessibleName('Vote 4, 20 · 2%');
+  await expect(activity('v1-via')).toHaveCount(0);
+  expect(await page.locator('#flowGraph [data-key]').evaluateAll(nodes=>{
+    const box=nodes.map(n=>n.querySelector('rect').getBoundingClientRect());
+    return box.every((a,i)=>box.slice(i+1).every(b=>a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top));
+  })).toBe(true);
+  await activity('v1').press('Enter');
+  await expect(page.locator('#flowDetail')).toContainText('Answers for this vote');
+  await expect(page.locator('#flowDetail')).toContainText('Next step from here');
+  state.flowFailure=true;
+  await page.locator('#flowRefresh').click();
+  await expect(page.locator('#flowStatus')).toContainText('Couldn’t load');
+  state.flow={total:0,asOf:Date.now(),batches:0,routes:[]};
+  await page.locator('#flowRefresh').click();
+  await expect(page.locator('#flowStatus')).toContainText('after the first batch is released');
+  await page.locator('#flowClose').click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#flowGraph')).toBeEmpty();
+  expect(state.votes).toEqual([]);
+});
+
+test('the process map is absent from ordinary photo review',async({page})=>{
+  const state=await visit(page);
+  await page.locator('#begin').click();
+  await expect(page.locator('#yes')).toBeEnabled();
+  await expect(page.locator('#viewProcess')).toBeHidden();
+  expect(state.events.some(e=>e.action==='processMap')).toBe(false);
 });

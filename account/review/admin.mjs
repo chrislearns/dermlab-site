@@ -1,3 +1,4 @@
+import { processMap } from './process-map.mjs?v=1';
 import { releaseAlerts } from '../release-alerts.mjs?v=2';
 import { showContributions } from '../contributions.mjs?v=1';
 import { batchEmail } from './batch-email.mjs?v=1';
@@ -45,6 +46,7 @@ const state = (value) =>
   value.final || [roles[value.tier], value.route, value.step].filter(Boolean).join(' · ');
 
 export function management(call, memberLink) {
+  const disposeMap = processMap(call);
   const gallery = inspector(call);
   const email = batchEmail(call);
   const message = get('adminMessage');
@@ -128,6 +130,7 @@ export function management(call, memberLink) {
     progress.hidden = !released.size;
     progress.max = released.size || 1;
     progress.value = queues[0];
+    get('viewProcess').hidden = !snapshot.processMap;
     get('browseAll').hidden = !released.size || !snapshot.browseEnabled;
     get('resolveCases').hidden = !(snapshot.openAdmin ?? (live?.size && queues[4]));
     const host = get('queues');
@@ -428,6 +431,7 @@ export function management(call, memberLink) {
     clearInterval(timer);
     document.removeEventListener('visibilitychange', checkRelease);
     email.dispose();
+    disposeMap();
     gallery.dispose();
   };
 }

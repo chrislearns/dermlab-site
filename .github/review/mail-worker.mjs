@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
+import { deliverNudge, nudgeId, queueNudge } from './nudge-mail.mjs';
 import { batchMailId, deliverBatchMail, queueBatchPage } from './batch-mail.mjs';
 import { approvalId, deliverApproval, queueApproval, submitApproval } from './approval-mail.mjs';
 
@@ -30,9 +31,10 @@ export function eventPath(headers, batch = false) {
 
 export function taskDefinition(id, job, time) {
   const batchJob = Object.hasOwn(job, 'batch');
-  if (id !== (batchJob ? batchMailId(job) : approvalId(job))) throw Error('Task mismatch');
+  const nudge = Object.hasOwn(job,'nudge');
+  if (id !== (nudge ? nudgeId(job) : batchJob ? batchMailId(job) : approvalId(job))) throw Error('Task mismatch');
   const { project, uid, attempt, task, batch, page } = job;
-  const body = batchJob ? { project, uid, task, batch, page } : {
+  const body = nudge ? {nudge:id}:batchJob ? { project, uid, task, batch, page } : {
     project, uid, attempt, ...(job.decision === 'rejected' ? { decision: 'rejected' } : {}),
   };
   return {
@@ -41,7 +43,7 @@ export function taskDefinition(id, job, time) {
     dispatchDeadline: '45s',
     httpRequest: {
       httpMethod: 'POST',
-      url: origin + (batchJob ? '/batch-send' : '/send'),
+      url: origin + (nudge ? '/nudge-send' : batchJob ? '/batch-send' : '/send'),
       headers: { 'Content-Type': 'application/json' },
       oidcToken: { serviceAccountEmail: trigger, audience: origin },
       body: Buffer.from(JSON.stringify(body)).toString('base64'),
@@ -91,17 +93,19 @@ export function mailWorker(db, services) {
     try {
       if (req.method !== 'POST') return finish(405, 'method');
       let outcome;
-      if (req.url === '/event' || req.url === '/batch-event') {
+      if (req.url === '/event' || req.url === '/batch-event' || req.url==='/nudge-event') {
         req.resume();
         const batch = req.url === '/batch-event';
-        const path = eventPath(req.headers, batch);
+        const nudge = req.url==='/nudge-event';
+        const path = eventPath(req.headers, batch || nudge);
         if (!path) return finish(400, 'unexpected-event');
-        outcome = await (batch ? queueBatchPage : queueApproval)(db, path, services.enqueue);
+        outcome = await (nudge ? queueNudge : batch ? queueBatchPage : queueApproval)(db, path, services.enqueue);
       } else if (
-        ['/send', '/batch-send'].includes(req.url) &&
+        ['/send', '/batch-send','/nudge-send'].includes(req.url) &&
         req.headers['x-cloudtasks-queuename'] === queue
       ) {
         const batch = req.url === '/batch-send';
+        const nudge = req.url === '/nudge-send';
         let data = '';
         req.setEncoding('utf8');
         for await (const chunk of req) {
@@ -111,12 +115,12 @@ export function mailWorker(db, services) {
         let job;
         try {
           job = JSON.parse(data);
-          if ((batch ? batchMailId(job) : approvalId(job)) !== req.headers['x-cloudtasks-taskname'])
+          if ((nudge ? nudgeId(job):batch ? batchMailId(job) : approvalId(job)) !== req.headers['x-cloudtasks-taskname'])
             return finish(400, 'task-mismatch');
         } catch {
           return finish(400, 'invalid-task');
         }
-        outcome = await (batch ? deliverBatchMail : deliverApproval)(db, job, services);
+        outcome = await (nudge ? deliverNudge:batch ? deliverBatchMail : deliverApproval)(db, job, services);
       } else {
         return finish(403, 'forbidden');
       }

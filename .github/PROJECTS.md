@@ -18,13 +18,25 @@ Create an admin only through a trusted operator after matching a verified Fireba
 
 ## Direct messages
 
-Open **Messages** from any signed-in page. The unread count appears in the header and browser tab, including within the review tutorial and pause screen. Public pages wait for an authorized Firestore signal before displaying the control. Opening Messages pauses the tutorial video and hides the photo while preserving the current review draft. Select **New message** to choose a project and another current member or admin. Contacts show a first name and last initial. Conversations are per project and pair. Each person can block contact from the other across all projects. Previous conversations remain readable by their participants when a project closes or a membership ends. Sending requires current access for both people.
+Open **Messages** from any signed-in page. The unread count appears in the header and browser tab, including within the review tutorial and pause screen. Public pages wait for an authorized Firestore signal before displaying the control. Opening Messages pauses the tutorial video and hides the photo while preserving the current review draft. Select **New message** to choose a project and another current member or admin. The picker and active conversation show full names. The server sorts the project by first name, last name and a stable identifier before paging. Search covers the whole approved roster, including admins. Inbox previews retain the last initial. Conversations are per project and pair. Each person can block contact from the other across all projects. Previous conversations remain readable by their participants when a project closes or a membership ends. Sending requires current access for both people.
 
 The review API verifies the presenting account for every POST to `/messages` and resolves membership in Firestore. There is no administrative inbox access. Text and receipts are stored server-side. Operators with database access can read them. Keep patient data out of messages. No message text goes into activity events, URLs, browser storage or emails.
 
 The client watches its own `messageSignals/{uid}` for unread totals and a refresh version. Only the service accesses its inbox subcollection, `directThreads` and entries, `directBlocks` and `messageLimits`. Each send commits the entry, both inbox rows and notifications together. Retrying an unconfirmed send reuses the same request ID. The service caps text at 1,600 UTF-16 code units and 30 sends per minute per sender.
 
 **Sent** confirms storage. **Read** records the first time the recipient's client acknowledged that specific incoming message in a focused, visible conversation. Inbox previews do not trigger receipts. The server verifies message ownership and prevents duplicate acknowledgements from changing counts. A receipt confirms that the recipient had the message on screen.
+
+### Admin email nudges
+
+Choose **Email nudge** beside your latest unread outgoing message, then confirm **Send email nudge**. Only project admins have this control. Template 4 sends a generic reminder with an **Open messages** button linked to `https://dermlab.ai/messages/`. Signing in returns to the inbox. Opening the inbox leaves individual messages unread.
+
+The API checks current access and writes a private `messageNudges/{id}` receipt with one request per message and one per recipient per hour. A creation-only Firestore trigger routes those receipts to `/nudge-event` on the existing internal mail worker. The task for `/nudge-send` carries just the receipt ID. The worker checks eligibility again, including the sender's admin grant, blocking, expiry after 24 hours and whether the message has already been read. The existing verified-address lookup, quota, idempotency and email log apply. Enable `approvalMail/settings.messageNudgesEnabled` only after deploying the API, worker and trigger. Clearing the flag suppresses pending nudges.
+
+## Review process map
+
+In **Manage photo reviews**, choose **View process map**. The directly-follows graph shows consecutive steps on the current decision path for each released photo, including waiting photos in open, paused and completed batches. Overview percentages use all released photos. Choose a tier to see ordered votes as a percentage of the photos that entered it. Select a node or transition label to inspect its counts and observed paths. The next-step breakdown uses the selected group as its denominator.
+
+This admin-only view reads a consistent snapshot on demand. It excludes credit-only arrivals, undone votes, and invalidated decisions. The API returns aggregate path frequencies without reviewer identities, photos, captions or comments. A bounded in-memory cache reuses counts for unchanged queue pages. Use **Refresh** to request a new snapshot.
 
 ## Shared details
 

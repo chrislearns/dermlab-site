@@ -53,7 +53,7 @@ test('contacts are scoped to active shared projects and return only display fiel
   const people = (await call('alex', 'contacts', { project: 'lab' })).people;
   assert.deepEqual(
     people.find((row) => row.id === 'ben'),
-    { id: 'ben', firstName: 'ben', lastName: 'P', admin: false },
+    { id: 'ben', firstName: 'ben', lastName: 'Private', admin: false },
   );
   assert.ok(people.some((row) => row.id === 'admin' && row.admin));
   for (const peer of ['pending', 'rejected', 'revoked', 'stranger']) {
@@ -153,6 +153,42 @@ test('mutual block spans projects, removal closes sending, histories remain priv
   assert.equal((await call('dee', 'thread', { project: 'two', peer: 'em' })).entries.length, 0);
 });
 
+test('contacts sort all approved profiles and admins before pagination and search beyond page one', async () => {
+  const project = 'az';
+  const members = Array.from({ length: 46 }, (_, i) => 'alphabet' + String(i).padStart(2, '0'));
+  await seed(project, 'viewer', ...members);
+  const batch = db.batch();
+  for (const [i, id] of members.entries())
+    batch.update(db.doc('profiles/' + id), {
+      firstName: i === 0 ? 'Zoe' : i === 45 ? 'Áaron' : 'Taylor',
+      lastName: i === 0 ? 'Díaz' : i === 45 ? 'Zhao' : i < 8 ? 'Young' : 'Adams',
+    });
+  await batch.commit();
+  const get = (params) => call('viewer', 'contacts', { project, ...params });
+  const p1 = await get();
+  assert.equal(p1.people.length, 40);
+  assert.deepEqual(
+    p1.people.slice(0, 2).map((person) => person.id),
+    ['alphabet45', 'admin'],
+  );
+  assert.equal(p1.next, 'alphabet01');
+  const p2 = await get({ after: p1.next });
+  assert.equal(p2.next, null);
+  assert.deepEqual(
+    [...p1.people, ...p2.people].map((p) => p.id),
+    ['alphabet45', 'admin', ...members.slice(8, 45), ...members.slice(1, 8), 'alphabet00'],
+  );
+  const result = await get({ query: '   zoE    diaZ ' });
+  assert.deepEqual(result.people, [{ id: 'alphabet00', firstName: 'Zoe', lastName: 'Díaz', admin: false }]);
+  assert.equal((await get({ query: 'young' })).people.length, 7);
+  assert.deepEqual((await get({ query: '@example.test' })).people, []);
+  await assert.rejects(get({ query: 'x'.repeat(81) }), { status: 400 });
+  await assert.rejects(get({ query: 3 }), { status: 400 });
+  await assert.rejects(get({ after: 'someoneElse' }), { status: 400 });
+  await application(project, 'alphabet00').update({ revokedAt: new Date() });
+  assert.equal((await get({ query: 'diaz' })).people.length, 0);
+});
+
 test('pagination is stable with identical timestamps and limits are enforced across projects', async () => {
   const members = Array.from({ length: 44 }, (_, i) => 'member' + i);
   await seed('many', 'writer', ...members);
@@ -224,4 +260,123 @@ test('messages route enforces authentication, no-store, explicit origin and no a
   assert.match(result.headers.get('cache-control'), /no-store/);
   assert.deepEqual(await result.json(), { threads: [], next: null });
   assert.deepEqual(logs, []);
+});
+
+test('nudges are explicit, admin-only, private, idempotent and checked again before delivery', async (t) => {
+  const { queueNudge, deliverNudge } = await import('./nudge-mail.mjs');
+  const { taskDefinition, mailWorker } = await import('./mail-worker.mjs');
+  const config = db.doc('approvalMail/settings');
+  await config.set({ enabled: true, messageNudgesEnabled: true });
+  const api = messaging(db);
+  const sender = user('admin');
+  const project = 'reminder';
+  await seed(project, 'target', 'member', 'later', 'blocked', 'left', 'sleep', 'independent');
+  const thread = (u, peer) => api(user(u), { action: 'thread', project, peer });
+  assert.equal((await thread('admin', 'target')).canNudge, true);
+  assert.equal((await thread('member', 'target')).canNudge, undefined);
+  const send = async (uid, peer) =>
+    (
+      await api(user(uid), {
+        action: 'send',
+        project,
+        peer,
+        text: 'private contents',
+        requestId: randomUUID(),
+      })
+    ).entry.id;
+  const nudge = (uid, peer, entry, extra = {}) =>
+    api(user(uid), { action: 'nudge', project, peer, entry, ...extra });
+  const first = await send('admin', 'target');
+  const incoming = await send('target', 'admin');
+  assert.equal((await db.collection('messageNudges').get()).size, 0);
+  await assert.rejects(nudge('target', 'admin', incoming), { status: 403 });
+  await assert.rejects(nudge('admin', 'target', incoming), { status: 409 });
+  await assert.rejects(nudge('admin', 'target', first, { email: 'other@example.test' }), { status: 400 });
+  await config.update({ messageNudgesEnabled: false });
+  await assert.rejects(nudge('admin', 'target', first), { status: 409 });
+  await config.update({ messageNudgesEnabled: true });
+  for (let i = 0; i < 2; i++) assert.equal((await nudge('admin', 'target', first)).queued, true);
+  const rows = await db.collection('messageNudges').get();
+  assert.equal(rows.size, 1);
+  assert.equal((await thread('admin', 'target')).entries[0].nudged, true);
+  assert.equal((await thread('target', 'admin')).entries[0].nudged, undefined);
+  const again = await send('admin', 'target');
+  await assert.rejects(nudge('admin', 'target', again), { status: 429 });
+  const jobs = [];
+  const enqueue = (id, job) => jobs.push(taskDefinition(id, job).httpRequest);
+  const row = rows.docs[0];
+  const workerServices = { enqueue };
+  const http = mailWorker(db, workerServices);
+  await new Promise((resolve) => http.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => http.close(resolve)));
+  const postJob = async (path, headers, body = '') =>
+    (await fetch('http://127.0.0.1:' + http.address().port + path, { method: 'POST', headers, body })).status;
+  const creation = {
+    'ce-type': 'google.cloud.firestore.document.v1.created',
+    'ce-project': 'dermlab-223b5',
+    'ce-database': '(default)',
+    'ce-document': row.ref.path,
+  };
+  assert.equal(
+    await postJob('/nudge-event', { ...creation, 'ce-type': 'google.cloud.firestore.document.v1.updated' }),
+    400,
+  );
+  assert.equal(
+    await postJob('/nudge-event', { ...creation, 'ce-document': 'projects/reminder/applications/target' }),
+    204,
+  );
+  assert.equal(jobs.length, 0);
+  assert.equal(await postJob('/nudge-event', creation), 204);
+  assert.equal(await queueNudge(db, row.ref.path, enqueue), 'ignored');
+  assert.equal(await queueNudge(db, 'projects/foo/applications/bar', enqueue), 'ignored');
+  assert.equal(jobs.length, 1);
+  const task = jobs[0];
+  assert.ok(task.url.endsWith('/nudge-send'));
+  const body = JSON.parse(Buffer.from(task.body, 'base64').toString());
+  assert.deepEqual(body, { nudge: row.id });
+  const delivered = [];
+  const services = {
+    lookup: async (uid) => ({ uid, email: uid + '@example.test', emailVerified: true }),
+    submit: async (id, address, study, message) => {
+      delivered.push({ id, address, message });
+      return { status: 'submitted', providerId: randomUUID() };
+    },
+  };
+  Object.assign(workerServices, services);
+  const headers = { 'x-cloudtasks-queuename': 'dermlab-approvals', 'x-cloudtasks-taskname': row.id };
+  assert.equal(await postJob('/nudge-send', {}, JSON.stringify(body)), 403);
+  assert.equal(await postJob('/nudge-send', headers, JSON.stringify({ ...body, uid: 'someoneElse' })), 400);
+  assert.equal(
+    await postJob('/nudge-send', { ...headers, 'x-cloudtasks-taskname': 'other' }, JSON.stringify(body)),
+    400,
+  );
+  assert.equal(delivered.length, 0);
+  assert.equal(await postJob('/nudge-send', headers, JSON.stringify(body)), 204);
+  assert.equal(await deliverNudge(db, body, services), 'ignored');
+  assert.equal(delivered.length, 1);
+  const { address, message } = delivered[0];
+  assert.equal(address, 'target@example.test');
+  assert.doesNotMatch(JSON.stringify(message), /private contents|target@example|Project reminder/);
+  assert.match(message.html, /href="https:\/\/dermlab\.ai\/messages\/"/);
+  assert.ok(message.text.includes('Open messages\nhttps://dermlab.ai/messages/'));
+  const audit = (await db.doc('emailLog/' + row.id).get()).data();
+  assert.equal(audit.kind, 'message-nudge');
+  assert.equal(audit.templateId, 4);
+  assert.equal(audit.actionUrl, 'https://dermlab.ai/messages/');
+  const read = (uid, entry) => api(user(uid), { action: 'read', project, peer: 'admin', ids: [entry] });
+  const readFirst = await send('admin', 'member');
+  await read('member', readFirst);
+  await assert.rejects(nudge('admin', 'member', readFirst), { status: 409 });
+  for (const peer of ['later', 'blocked', 'left', 'sleep', 'independent']) {
+    const entry = await send('admin', peer);
+    await nudge('admin', peer, entry);
+    const event = (await db.collection('messageNudges').where('entry', '==', entry).get()).docs[0];
+    if (peer === 'later') await read(peer, entry);
+    if (peer === 'blocked') await api(user(peer), { action: 'block', project, peer: 'admin', blocked: true });
+    if (peer === 'left') await application(project, peer).update({ status: 'revoked' });
+    if (peer === 'sleep') await event.ref.update({ queuedAt: new Date(0) });
+    if (peer === 'independent') await db.doc('projectAdmins/' + sender.uid).delete();
+    assert.equal(await deliverNudge(db, { nudge: event.id }, services), 'suppressed');
+  }
+  assert.equal(delivered.length, 1);
 });

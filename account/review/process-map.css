@@ -1,0 +1,62 @@
+#processMap{width:min(1150px,96vw);max-width:none;max-height:94dvh;padding:0;overscroll-behavior:contain;background:#11100f;scrollbar-color:#ffffff38 transparent;scrollbar-width:thin}
+#processMap .topline{display:flex;gap:12px;align-items:center;position:sticky;top:0;z-index:1;padding:18px 24px;background:#151413;border-bottom:1px solid var(--line)}
+#processMap #flowTitle{font-size:clamp(23px,3vw,34px);margin:0 auto 0 0;letter-spacing:-.045em;font-weight:540}
+#flowRefresh{min-height:36px;padding:6px 14px}
+#flowStatus{padding:20px 24px 36px;margin:0}
+#flowContent{scroll-margin-top:85px}
+#processMap .flow-summary,#processMap .flow-row,#flowFilters{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#processMap .flow-summary{padding:16px 24px;flex-wrap:wrap;gap:14px}
+#flowTime,#flowBase,#flowDetail .flow-note{color:var(--dim);font-size:13px;line-height:1.5}
+#flowTotal{display:block;font-size:clamp(17px,2vw,22px);font-weight:530;margin-top:3px;letter-spacing:-.035em}
+#flowFilters{background:#1f1e1d;border-radius:40px;padding:4px;gap:1px;border:1px solid #ffffff15}
+#flowFilters button{font-size:13px;min-height:34px;padding:0 13px;color:#ccc6c1;border-radius:28px}
+#flowFilters button[aria-pressed="true"]{background:var(--ink);color:#211d1a;font-weight:570}
+#flowFilters button:disabled{opacity:.48}
+#processMap .flow-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(245px,28%);gap:14px;padding:0 22px 22px}
+#processMap .flow-figure,#flowDetail{background:#171615;border:1px solid #ffffff1c;border-radius:18px;min-width:0}
+#processMap .flow-figure{padding:19px 18px 12px;background:radial-gradient(#ffffff0a .9px,transparent 1px) 0 0/16px 16px,#161514}
+#processMap .flow-sub{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#ffab8b;font-weight:560;margin-bottom:5px}
+#flowGraph{margin-top:6px}
+#flowGraph svg{stroke:none;stroke-width:1;width:100%;height:auto;display:block;overflow:visible;max-height:68dvh;min-height:248px}
+#flowGraph g[role=button]{cursor:pointer;outline:none}
+#flowGraph g[role=button]:is(:focus-visible,:hover,[aria-pressed=true]) rect:first-of-type{stroke:var(--ink);stroke-opacity:1;stroke-width:2}
+#flowGraph g[role=button]:focus-visible rect:first-of-type{stroke:var(--accent);stroke-width:3}
+#flowGraph text{pointer-events:none;font-variant-numeric:tabular-nums}
+#flowDetail{padding:20px;max-height:calc(68dvh + 96px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:#ffffff38 transparent;scroll-margin-top:86px}
+#flowDetail .flow-big{font-size:28px;letter-spacing:-.045em;font-weight:520}
+#flowDetail h3{font-size:15px;margin:22px 0 12px;font-weight:600}
+#flowDetail .flow-row{color:#d6d0cb;font-size:13px}
+#flowDetail .flow-row strong{color:var(--ink);white-space:nowrap;font-weight:540}
+#flowDetail svg{display:block;height:4px;width:100%;stroke:none;margin:6px 0 12px}
+#flowDetail .pill{margin-top:8px;font-size:13px;min-height:38px;width:100%}
+#processMap .flow-path{border-top:1px solid #ffffff1c;padding:10px 0;color:#ebe5de;font-size:13px;line-height:1.6}
+#processMap .flow-path span{color:var(--dim)}
+#processMap .flow-finished{color:#9ce6c3}
+#processMap .flow-open{color:#efca7b}
+#processMap .flow-path strong{font-size:15px;font-weight:550}
+@media(max-width:849px){
+ #processMap{border-radius:16px;max-height:96dvh}
+ #processMap .flow-body{display:block;padding:0 12px 12px}
+ #flowDetail{margin-top:12px;max-height:none}
+ #flowGraph svg{max-height:none}
+ #processMap .topline{padding:12px;gap:6px}
+ #processMap .flow-summary{padding:14px}
+ #processMap .flow-figure{padding:15px 8px 6px}
+ #processMap .flow-figure>div:not(#flowGraph){margin-inline:6px}
+ #flowFilters{width:100%}
+ #flowFilters button{font-size:clamp(11px,3.2vw,13px);padding:0 4px;flex:1;white-space:nowrap}
+ #processMap #open-messages{width:32px;padding:0;min-height:36px}
+ #processMap #open-messages span:first-of-type{display:none}
+ #processMap #inbox-count{position:absolute;top:-4px;right:-4px}
+ #flowRefresh{padding:6px 10px;font-size:12px}
+ #processMap #flowTitle{font-size:20px;line-height:1.1}
+ #flowBase{font-size:12px}
+ #batchActions{gap:10px}
+ #viewProcess{padding:6px 12px}
+}
+@media(max-width:450px){
+ #processMap{width:100vw;height:100dvh;max-height:none;inset:0;border:none;border-radius:0;margin:0}
+ #processMap .flow-body{padding-inline:6px}
+ #processMap .flow-figure{padding-inline:3px}
+ #processMap .topline{padding-top:calc(14px + env(safe-area-inset-top))}
+}
