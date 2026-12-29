@@ -1,3 +1,4 @@
+import { acceptanceLabel, compareMembers, memberOrder } from './member-order.mjs?v=1';
 import { memberFlow } from './member-flow.mjs?v=2';
 import { locationLabel, states, countries } from './location.mjs?v=1';
 import { types } from './qualification.mjs?v=19';
@@ -18,7 +19,6 @@ function region(person) {
 }
 const fullName = person => [person.firstName, person.lastName].filter(Boolean).join(' ') || 'Project member';
 const role = (key, other) => (key === 'other' && other) || (Object.hasOwn(types, key) ? types[key] : '');
-const collator = new Intl.Collator('en', {sensitivity:'base'});
 const normalized = value => value.normalize('NFKD').replace(/\p{Mark}/gu, '').toLowerCase();
 
 function el(tag, text = '', style = '') {
@@ -400,7 +400,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
   dialog.oncancel = event => { event.preventDefault(); close(); };
   window.addEventListener('pagehide', close);
 
-  function open(project, selected, removedName) {
+  function open(project, selected, removedName, initial) {
     close();
     const site = project === null;
     const user = viewer();
@@ -433,29 +433,22 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
     search.type = 'search';
     search.autocomplete = 'off';
     search.placeholder = site ? 'Search by name or location' : 'Search by name or institution';
-    const sort = el('select');
-    sort.setAttribute('aria-label',site ? 'Sort site members' : 'Sort project members');
-    for(const [value,title] of [['recent','Recently active'],['name','First name (A–Z)'],['surname','Last name (A–Z)'],['location','Location (A–Z)']])
-      if (site || value !== 'location') sort.add(new Option(title,value));
+    const sort = memberOrder(site ? 'Sort site members' : 'Sort project members', { activity:activityAllowed, site, initial });
+    const label = el('label', 'Sort by', 'member-order');
+    label.append(sort);
     search.setAttribute('aria-label',site ? 'Search by name, location, role or institution' : 'Search by name, role or institution');
     const state = el('p','','member-state');
     state.setAttribute('role','status');
     const list = el('div','','member-list');
-    const more = button('Load more members', () => load());
-    const refresh = button('Refresh', () => open(project));
+    const retry = button('Try again', () => load());
+    const refresh = button('Refresh', () => open(project, undefined, undefined, sort.value));
     const tools = el('div','','member-bar member-footer');
-    tools.append(refresh, more);
+    tools.append(refresh, retry);
     const directory = el('section');
     const flow = el('section', '', 'member-flow');
     flow.setAttribute('aria-label', 'Onboarding and reviews');
     flow.hidden = true;
-    directory.append(heading,flow,search);
-    if(activityAllowed) {
-      const label=el('label','Sort by','member-order');
-      label.append(sort);
-      directory.append(label);
-    }
-    directory.append(state,list,tools);
+    directory.append(heading,flow,search,label,state,list,tools);
     const profile = el('section');
     profile.hidden = true;
     const back = button('← Members', returnToList);
@@ -464,7 +457,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
     bar.append(projectName, exit);
     dialog.replaceChildren(bar, directory, profile);
     dialog.showModal();
-    let cursor, loading=false, failed=false, focusRow, scrollTop=0, searched=0;
+    let cursor, loading=false, failed=false, focusRow, scrollTop=0;
     const entries = new Map();
     let tracked = false;
     let stage;
@@ -559,32 +552,23 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
       });
     }
     function paint() {
+      refresh.disabled = loading;
+      retry.hidden = !failed;
+      // A page follows document IDs. It cannot establish the first name or newest acceptance.
+      if (loading || failed) {
+        state.textContent = failed ? 'Could not load members. Try again.' : 'Loading members…';
+        return;
+      }
       const query = normalized(search.value.trim());
       const filtering = !!(query || type.value || residence.value || stage);
       const rows = [...entries.values()]
         .filter(item => matchesFilters(item) && (!stage || stage.test(item)) && item.match.includes(query))
-        .sort((a,b) => {
-          const byName=collator.compare(a.name,b.name);
-          if (!activityAllowed) return byName;
-          if(sort.value==='recent') return b.active-a.active || byName;
-          if(sort.value==='surname') return collator.compare(a.surname,b.surname)||byName;
-          if(sort.value==='location') return Number(!a.region)-Number(!b.region) || collator.compare(a.region,b.region) || byName;
-          return byName;
-        });
+        .sort(compareMembers(sort.value));
+      list.classList.toggle('by-acceptance', sort.value === 'newest' || sort.value === 'oldest');
       list.replaceChildren(...rows.map(item=>item.row));
-      const total = entries.size + (cursor ? '+' : '');
-      count.textContent = filtering && rows.length !== entries.size ? rows.length + ' of ' + total : total;
-      state.textContent = failed ? 'Could not load members. Try again.' : loading ? 'Loading members…' :
-        rows.length ? '' : filtering ? (cursor ? 'No matches yet. Load more to keep searching.' : 'No matching members.') :
-          site ? 'No members yet.' : 'No approved members yet.';
-      more.hidden = loading || (!failed && !cursor);
-      more.textContent = failed ? 'Try again' : filtering ? 'Search more members' : 'Load more members';
-      refresh.disabled = loading;
-      // Bound extra reads when searching or filtering a paginated roster.
-      if (filtering && !failed && !loading && cursor && rows.length < 10 && searched < 2) {
-        searched++;
-        load();
-      }
+      count.textContent = rows.length !== entries.size ? rows.length + ' of ' + entries.size : entries.size;
+      state.textContent = rows.length ? '' : filtering ? 'No matching members.' :
+        site ? 'No members yet.' : 'No approved members yet.';
     }
     async function load() {
       if (!active() || loading) return;
@@ -605,6 +589,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
           const location=site?locationLabel(person):'';
           const regionName=site?region(person):'';
           if(site) copy.append(el('small',location || 'Location not provided'));
+          else copy.append(el('small', acceptanceLabel(person.joinedAt), 'member-accepted'));
           if(activityAllowed) copy.append(el('small',when(person),'member-seen'));
           const { onboarded, reviewed } = person;
           if (tracked) copy.append(el('small', (onboarded ? 'Onboarded' : 'Needs onboarding') +
@@ -612,7 +597,8 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
           row.append(portrait(person),copy);
           const domestic = site ? (countries.includes(person.country) ? person.country === 'US' : null) : person.inUS;
           const area = domestic === true ? 'us' : domestic === false ? 'non-us' : 'unknown';
-          entries.set(person.id, {row, name, residence:area, role:person.role, onboarded, reviewed, surname:person.lastName||'', region:regionName,
+          const { id, firstName, lastName, joinedAt } = person;
+          entries.set(id, {row, id, firstName, lastName, joinedAt, residence:area, role:person.role, onboarded, reviewed, region:regionName,
             active:person.lastActive||0,match:normalized([name,subtitle,location,regionName].join(' '))});
         }
         cursor = result.next || undefined;
@@ -623,8 +609,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
       } finally {
         loading = false;
         if (active()) {
-          // Never present a partial roster as a complete flow.
-          if ((activityAllowed || tracked) && cursor && !failed) void load();
+          if (cursor && !failed) void load();
           else {
             drawFlow();
             paint();
@@ -634,11 +619,10 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
     }
     sort.onchange=paint;
     type.onchange = residence.onchange = () => {
-      searched = 0;
       drawFlow();
       paint();
     };
-    search.oninput = () => { searched = 0; paint(); };
+    search.oninput = paint;
     if (selected) show(selected);
     else load();
   }

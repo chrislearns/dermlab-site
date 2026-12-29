@@ -30,6 +30,7 @@ function summary(id, profile, application) {
     institution: text(profile?.institution) || text(application.institution),
     role: text(profile?.qualification?.type) || text(application.qualification?.type),
     other: text(profile?.qualification?.other),
+    ...(application.status === 'accepted' ? { joinedAt: application.decidedAt?.toMillis?.() ?? null } : {}),
   };
 }
 
@@ -94,13 +95,12 @@ export function projectMembers(db, projects = catalog, schedule = contests, cloc
           graduationYear: Number.isInteger(role?.year) ? role.year : null,
           approvedRole: text(application.qualification?.type),
           approvedOther: text(application.qualification?.other),
-          joinedAt: application.decidedAt?.toMillis?.() || null,
           thumbnail: thumbnail(picture),
         };
       }
 
       let query = applications.where('status', '==', 'accepted').orderBy(FieldPath.documentId())
-        .select('firstName', 'lastName', 'institution', 'qualification.type', 'status', 'revokedAt');
+        .select('firstName', 'lastName', 'institution', 'qualification.type', 'status', 'revokedAt', 'decidedAt');
       if (after) query = query.startAfter(after);
       const { docs } = await tx.get(query.limit(size + 1));
       const page = docs.slice(0, size).filter(doc => active(doc.data()));

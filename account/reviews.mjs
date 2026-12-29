@@ -1,5 +1,6 @@
 import { describe, eligibleType } from './qualification.mjs?v=19';
-import { portrait } from './members.mjs?v=10';
+import { portrait } from './members.mjs?v=11';
+import { acceptanceLabel, compareMembers, memberOrder } from './member-order.mjs?v=1';
 import { reasonLimit, rejectionCopy, validReason } from './rejection-copy.mjs?v=1';
 const states = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', revoked: 'Revoked' };
 
@@ -119,10 +120,13 @@ export function applicationReview(api, canApproveOwn = () => false, members, bad
     const filters = node('div', '', 'review-tools');
     filters.setAttribute('role', 'group');
     filters.setAttribute('aria-label', 'Application status');
+    const sort = memberOrder('Sort accepted applications', { initial:'newest' });
+    const order = node('label', 'Sort by', 'member-order');
+    order.append(sort);
     const notice = node('p');
     notice.setAttribute('role', 'status');
     const list = node('div');
-    const more = action('Load more applications', () => load(cursor), 'text review-more');
+    const more = action('Load more applications', null, 'text review-more');
     const refresh = action('Refresh', () => load(), 'text review-more');
     const footer = node('div', '', 'review-tools');
     footer.append(refresh, more);
@@ -141,14 +145,17 @@ export function applicationReview(api, canApproveOwn = () => false, members, bad
       filters.append(filter);
     }
 
-    function card(doc, current) {
+    function card(doc, current, joinedAt) {
       const data = doc.data();
       const person = data.firstName + ' ' + data.lastName;
       const row = node('details');
       const summary = node('summary');
       const identity = node('span', person);
       identity.append(node('small', data.institution));
-      if (data.status === 'accepted') summary.append(portrait(data));
+      if (data.status === 'accepted') {
+        summary.append(portrait(data));
+        identity.append(node('small', acceptanceLabel(joinedAt)));
+      }
       summary.append(identity);
       row.append(summary, submission(data));
       if (data.status === 'accepted' && !watchAssignment) {
@@ -266,6 +273,54 @@ export function applicationReview(api, canApproveOwn = () => false, members, bad
       return row;
     }
 
+    async function acceptedList(current) {
+      // Firestore pages follow document IDs. Establish the complete ordering first,
+      // then build cards and request thumbnails only for the pages actually shown.
+      const people = [];
+      let after;
+      do {
+        const { docs } = await api.applications(project.id, 'accepted', after);
+        if (!current()) return;
+        for (const doc of docs) {
+          const { firstName, lastName, decidedAt } = doc.data();
+          people.push({ doc, id:doc.id, firstName, lastName, joinedAt:decidedAt?.toMillis?.() ?? decidedAt });
+        }
+        after = docs.length === 50 ? docs.at(-1) : null;
+      } while (after);
+
+      function nextPage() {
+        const start = list.childElementCount;
+        const added = new Map();
+        for (const person of people.slice(start, start + 50)) {
+          if (!person.row) {
+            person.row = card(person.doc, current, person.joinedAt);
+            added.set(person.id, person);
+          }
+          list.append(person.row);
+        }
+        more.hidden = list.childElementCount >= people.length;
+        if (!watchAssignment && added.size) {
+          members.portraits(project.id, [...added.keys()], portraits.signal).then(images => {
+            if (!current()) return;
+            for (const {id, thumbnail} of images) {
+              const person = added.get(id);
+              if (person && thumbnail) person.row.querySelector('.member-avatar')?.replaceWith(
+                portrait({ firstName:person.firstName, lastName:person.lastName, thumbnail }));
+            }
+          }).catch(() => { /* Keep the initials if thumbnails are unavailable. */ });
+        }
+      }
+      function reorder() {
+        const shown = Math.max(1, list.childElementCount);
+        people.sort(compareMembers(sort.value));
+        list.replaceChildren();
+        for (let start = 0; start < shown; start += 50) nextPage();
+      }
+      more.onclick = nextPage;
+      sort.onchange = reorder;
+      reorder();
+    }
+
     async function load(after) {
       const request = after ? version : ++version;
       const current = () => generation === session && request === version;
@@ -273,6 +328,10 @@ export function applicationReview(api, canApproveOwn = () => false, members, bad
         portraits?.abort();
         portraits = new AbortController();
         list.replaceChildren();
+        order.hidden = status !== 'accepted';
+        sort.onchange = null;
+        sort.disabled = true;
+        more.onclick = () => load(cursor);
       }
       for (const filter of filters.children) filter.setAttribute('aria-pressed', String(filter.value === status));
       notice.textContent = 'Loading applications…';
@@ -281,26 +340,17 @@ export function applicationReview(api, canApproveOwn = () => false, members, bad
       list.inert = true;
       try {
         if (!after && !watchAssignment) badges.refresh(project.id);
-        const { docs } = await api.applications(project.id, status, after);
-        if (!current()) return;
-        const added = new Map();
-        for (const doc of docs) {
-          const row = card(doc, current);
-          added.set(doc.id, {row, data:doc.data()});
-          list.append(row);
+        if (status === 'accepted') {
+          await acceptedList(current);
+          if (!current()) return;
+          sort.disabled = false;
+        } else {
+          const { docs } = await api.applications(project.id, status, after);
+          if (!current()) return;
+          for (const doc of docs) list.append(card(doc, current));
+          cursor = docs.at(-1);
+          more.hidden = docs.length < 50;
         }
-        if (status === 'accepted' && !watchAssignment && docs.length) {
-          members.portraits(project.id, [...added.keys()], portraits.signal).then(images => {
-            if (!current()) return;
-            for (const person of images) {
-              const record = added.get(person.id);
-              if (record && person.thumbnail) record.row.querySelector('.member-avatar')?.replaceWith(
-                portrait({firstName:record.data.firstName,lastName:record.data.lastName,thumbnail:person.thumbnail}));
-            }
-          }).catch(() => { /* Keep the initials if thumbnails are unavailable. */ });
-        }
-        cursor = docs.at(-1);
-        more.hidden = docs.length < 50;
         notice.textContent = list.childElementCount ? '' : 'No ' + status + ' applications.';
       } catch {
         if (!current()) return;
@@ -311,7 +361,7 @@ export function applicationReview(api, canApproveOwn = () => false, members, bad
       }
     }
 
-    dialog.append(head, title, filters, notice, list, footer);
+    dialog.append(head, title, filters, order, notice, list, footer);
     dialog.showModal();
     dialog.scrollTop = 0;
     if (watchAssignment) {

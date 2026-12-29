@@ -747,6 +747,59 @@ test('assigned reviewers see only their queue and lose the open view on removal'
   expect((await readState(page)).reads).not.toContain('projects/web/applications');
 });
 
+test('accepted applications sort across pages by first name, last name and actual acceptance time', async ({page}) => {
+  const calls = await mockDirectory(page);
+  const prefix = 'projects/signed/applications/';
+  const accepted = { ...applicant, status:'accepted', submittedAt:Date.UTC(2026,10,2) };
+  const records = {};
+  for (let i = 0; i < 50; i++) records[prefix + i] = {
+    ...accepted, firstName:'Morgan', lastName:'Lane ' + i, decidedAt:Date.UTC(2026,11,12,12,i),
+  };
+  records[prefix+'a'] = { ...accepted, firstName:'Ána', lastName:'Zimmer', decidedAt:Date.UTC(2026,11,23,12) };
+  records[prefix+'b'] = { ...accepted, firstName:'Zoe', lastName:'Adams', decidedAt:Date.UTC(2026,11,5,12) };
+  records[prefix+'c'] = { ...accepted, firstName:'Nia', lastName:'Chen' };
+  records[prefix+'d'] = { ...accepted, firstName:'Lea', lastName:'Jones', decidedAt:Date.UTC(2026,11,23,12) };
+  records[prefix+'pending'] = { ...applicant, firstName:'Pending' };
+  await adminQueue(page, records);
+  const dialog = reviewDialog(page);
+  const order = dialog.getByLabel('Sort accepted applications');
+  await expect(order).toBeHidden();
+  await choose(page, 'Accepted');
+  await expect(order).toHaveValue('newest');
+  const rows = dialog.locator('summary');
+  await expect(rows).toHaveCount(50);
+  await expect(rows.first()).toContainText('Ána Zimmer');
+  await expect(rows.first()).toContainText('Accepted Dec 23, 2026');
+  await expect(rows.nth(1)).toContainText('Lea Jones');
+  await expect(rows.nth(2)).toContainText('Morgan Lane 49');
+  const reads = async () => (await readState(page)).reads.filter(name => name === prefix.slice(0,-1)).length;
+  const loaded = await reads();
+  for (const [value,first] of [['oldest','Zoe Adams'],['name','Ána Zimmer'],['name-desc','Zoe Adams'],
+    ['surname','Zoe Adams'],['surname-desc','Ána Zimmer']]) {
+    await order.selectOption(value);
+    await expect(rows.first()).toContainText(first);
+  }
+  await choose(page,'Load more applications');
+  await expect(rows).toHaveCount(54);
+  await expect(rows.last()).toContainText('Zoe Adams');
+  for (const value of ['newest','oldest']) {
+    await order.selectOption(value);
+    await expect(rows).toHaveCount(54);
+    await expect(rows.last()).toContainText('Acceptance date unavailable');
+  }
+  expect(await reads()).toBe(loaded);
+  expect(calls.every(call=>call.portraits.length<=50)).toBe(true);
+  await choose(page,'Refresh');
+  await expect(rows.first()).toContainText('Zoe Adams');
+  await expect(order).toHaveValue('oldest');
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await choose(page,'Pending');
+  await expect(order).toBeHidden();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('Pending Patel');
+  expect((await readState(page)).writes).toEqual([]);
+});
+
 test('review pages protect self-review and refuse stale decisions', async ({ page }) => {
   const records = { 'projects/signed/applications/sample': { ...applicant, ...profile } };
   for (let i = 1; i <= 50; i++) records['projects/signed/applications/' + i] = { ...applicant, lastName: 'Person' + i };
@@ -1633,8 +1686,8 @@ test('saved avatar supports original download, invalid file, undo, cancel, repla
 async function mockDirectory(page, moderate) {
   const calls=[];
   const people=[
-    {id:'sam',firstName:'Sam',lastName:'Patel',institution:'Sample Hospital',role:'resident',thumbnail:tinyImage},
-    {id:'mel',firstName:'Mélanie',lastName:'Lee',institution:'Independent',role:'ai_engineer'},
+    {id:'sam',firstName:'Sam',lastName:'Patel',institution:'Sample Hospital',role:'resident',thumbnail:tinyImage,joinedAt:Date.UTC(2026,11,10,12)},
+    {id:'mel',firstName:'Mélanie',lastName:'Lee',institution:'Independent',role:'ai_engineer',joinedAt:Date.UTC(2026,11,20,12)},
   ];
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/project-members',async route=>{
     const req=route.request();
@@ -1654,8 +1707,10 @@ async function mockDirectory(page, moderate) {
       ...people.find(p=>p.id===input.member),phone:'+442079460123',applicationEmail:'sam@example.test',specialty:'Dermatology',
       institutionalEmail:'sam@lab.edu',graduationMonth:7,graduationYear:2090,approvedRole:'medical',joinedAt:1711209600000,
     }});
-    if((await readState(page)).canBrowseSiteMembers) people[0].lastActive=1720000000000;
-    return route.fulfill({headers,json:input.after?{members:people.slice(1),next:null}:{members:[people[0]],next:'sam'}});
+    const state=await readState(page);
+    if(state.canBrowseSiteMembers) people[0].lastActive=1720000000000;
+    const revoked=state.records?.['projects/signed/applications/sam']?.status==='revoked';
+    return route.fulfill({headers,json:input.after||revoked?{members:people.slice(1),next:null}:{members:[people[0]],next:'sam'}});
   });
   return calls;
 }
@@ -1688,7 +1743,7 @@ test('the directory grant adds recent activity and history to project members an
   await expect(dialog).toBeEmpty();
 });
 
-test('user type searches additional member pages and keeps the filter when returning from a profile', async ({page})=>{
+test('project members sort across pages and keep the order and filter when returning from a profile', async ({page})=>{
   const calls=await mockDirectory(page);
   const records={'projects/signed/applications/mel':{...applicant,status:'accepted'}};
   await signIn(page,{profile,projects:[signedStudy],admin:true,records});
@@ -1698,7 +1753,17 @@ test('user type searches additional member pages and keeps the filter when retur
   const dialog=page.getByRole('dialog',{name:'Project members'});
   const type=dialog.getByLabel('Filter by user type');
   const names=dialog.locator('.member-row strong');
-  await expect(names).toHaveText(['Sam Patel']);
+  const sort=dialog.getByLabel('Sort project members');
+  await expect(names).toHaveText(['Mélanie Lee','Sam Patel']);
+  await expect(sort.locator('option[value="recent"]')).toHaveCount(0);
+  await expect(sort.locator('option[value="location"]')).toHaveCount(0);
+  for (const value of ['name-desc','surname-desc','oldest']) {
+    await sort.selectOption(value);
+    await expect(names).toHaveText(['Sam Patel','Mélanie Lee']);
+  }
+  await expect(dialog.locator('.member-accepted').first()).toHaveText('Accepted Dec 10, 2026');
+  await sort.selectOption('newest');
+  await expect(names).toHaveText(['Mélanie Lee','Sam Patel']);
   await expect(type).toHaveValue('');
   await type.selectOption({label:'AI Engineer'});
   await expect(names).toHaveText(['Mélanie Lee']);
@@ -1714,7 +1779,11 @@ test('user type searches additional member pages and keeps the filter when retur
   await type.selectOption({label:'All user types'});
   await expect(names).toHaveCount(2);
   expect(calls).toHaveLength(3);
-  await expect(dialog.getByLabel('Sort project members')).toHaveCount(0);
+  await expect(sort).toHaveValue('newest');
+  await dialog.getByRole('button',{name:'Refresh'}).click();
+  await expect(names).toHaveText(['Mélanie Lee','Sam Patel']);
+  await expect(sort).toHaveValue('newest');
+  await checkLayout(page);
 });
 
 test('admins can search approved members, open a private profile, return and lose access immediately',async({page})=>{
@@ -1728,7 +1797,7 @@ test('admins can search approved members, open a private profile, return and los
   await members.click();
   const dialog=page.locator('#members-dialog');
   await expect(dialog.locator('.member-row img')).toHaveCount(1);
-  expect(calls).toEqual([{project:'signed'}]);
+  expect(calls).toEqual([{project:'signed'},{project:'signed',after:'sam'}]);
   const filter=dialog.getByRole('searchbox');
   await filter.fill('Melanie');
   await expect(dialog.locator('.member-row')).toContainText('Mélanie Lee');
@@ -1757,7 +1826,7 @@ test('admins can search approved members, open a private profile, return and los
   await dialog.getByRole('button',{name:'Close'}).click();
   await page.getByRole('link',{name:'View project'}).click();
   await members.click();
-  await expect(dialog.locator('.member-row')).toHaveCount(1);
+  await expect(dialog.locator('.member-row strong')).toHaveText(['Mélanie Lee']);
   await page.evaluate(()=>{window.fakeFirebase.admin=false;window.refreshRole()});
   await expect(dialog).toBeHidden();
   await expect(dialog).toBeEmpty();
