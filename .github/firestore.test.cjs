@@ -55,12 +55,12 @@ test('anonymous, unverified and other users cannot read or write the profile', a
   }
 });
 
-test('validated physician specialties and prior website profiles coexist during rollout',async()=>{
+test('physicians must select a listed specialty or enter a valid custom one, including updates',async()=>{
   const db=user('physician'), target=ref(db,'physician');
   const save=q=>setDoc(target,{...profile(),qualification:{email:'alex@lab.edu',...q}});
   for (const type of ['attending','resident']) {
     const q=type==='resident'?{type,month:5,year:2099}:{type};
-    for(const fields of [{specialty:''},{specialty:'unknown'},{specialty:'Other'},
+    for(const fields of [{},{specialty:''},{specialty:'unknown'},{specialty:'Other'},
       {specialty:'Other',specialtyOther:'   '},{specialty:'Other',specialtyOther:'\u00a0'},
       {specialty:'Other',specialtyOther:'a'.repeat(101)},{specialty:'Other',specialtyOther:'mixed\nfield'},
       {specialty:'Dermatology',specialtyOther:'extra'}])
@@ -69,7 +69,7 @@ test('validated physician specialties and prior website profiles coexist during 
   await assertFails(save({type:'medical',month:7,year:2099,specialty:'Dermatology'}));
   await assertSucceeds(save({type:'resident',month:7,year:2099,specialty:'Micrographic Dermatologic Surgery (Mohs)'}));
   const edit=qualification=>updateDoc(target,{qualification,updatedAt:serverTimestamp()});
-  await assertSucceeds(edit({type:'attending',email:'a@lab.edu'}));
+  await assertFails(edit({type:'attending',email:'a@lab.edu'}));
   await assertSucceeds(edit({type:'attending',email:'a@lab.edu',specialty:'Other',specialtyOther:'Clinical Dermatoimmunology'}));
   await assertSucceeds(edit({type:'attending',email:'a@lab.edu',specialty:'Otolaryngology – Head and Neck Surgery'}));
 });

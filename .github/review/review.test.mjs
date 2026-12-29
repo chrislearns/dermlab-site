@@ -131,6 +131,8 @@ test('private pre-release, immutable definitions, batch pinning, permissions and
   await rejects(f.submit('a', 'image', lease));
   await f.application('a').update({ status: 'accepted' });
   await f.profile('a').update({ qualification: { type: 'attending' } });
+  await rejects(f.call('a','info'));
+  await f.profile('a').update({ 'qualification.specialty': 'Dermatology' });
   assert.equal((await f.call('a', 'info')).tier, 1);
   await f.admin('pause', { batch: '00' });
   await rejects(f.submit('a', 'image', lease), 409);

@@ -1,5 +1,6 @@
 import { locationIssues } from './location.mjs?v=1';
 import { validPhone } from './phone.mjs?v=1';
+import { needsSpecialty, specialties, specialtyName } from './specialties.mjs?v=1';
 
 const technicalRoles = {
   ai_researcher: 'AI Researcher',
@@ -64,14 +65,22 @@ export function profileIssues(profile) {
     ? 'Check the country and number, including the area code.' : 'Enter your phone number.';
   Object.assign(errors, locationIssues(profile));
   if (!text(profile?.institution, 160)) errors.institution = 'Enter your institution.';
-  return { ...errors, ...qualificationIssues(profile?.qualification) };
+  // Historical application snapshots do not need to be resubmitted when a
+  // new profile field is introduced. Check the current profile at sign-in.
+  const q = profile?.qualification;
+  Object.assign(errors, qualificationIssues(q));
+  if (needsSpecialty(q?.type) && !specialtyName(q)) {
+    if (q.specialty === 'Other') errors.specialtyOther = 'Enter your specialty in 100 characters or fewer.';
+    else errors.specialty = 'Choose your specialty.';
+  }
+  return errors;
 }
 
 export function describe(q) {
   if (!q) return 'Profile update needed';
   const graduation =
     q.year && (q.month ? 'Graduating ' + months[q.month - 1] + ' ' + q.year : 'Class of ' + q.year);
-  return [types[q.type], q.other, q.email, graduation].filter(Boolean).join(' · ');
+  return [types[q.type], q.other, specialtyName(q), q.email, graduation].filter(Boolean).join(' · ');
 }
 export const eligibleType = (p, q) => completeQualification(q) && !!p.eligibleUserTypes?.includes(q.type);
 
@@ -79,6 +88,9 @@ export function typePicker(form) {
   const find = (id) => form.querySelector('#' + id);
   const type = find('userType'),
     email = find('institutionalEmail');
+  const specialty = find('specialty');
+  const custom = find('specialtyOther');
+  for (const name of [...specialties, 'Other']) specialty.add(new Option(name, name));
   const independent = find('independent');
   const institution = find('institution');
   const year = find('graduationYear'),
@@ -99,6 +111,8 @@ export function typePicker(form) {
     field(institution, !independent.checked);
     field(email, t && !optionalAffiliation);
     field(other, t === 'other');
+    field(specialty, needsSpecialty(t));
+    field(custom, needsSpecialty(t) && specialty.value === 'Other');
     const graduating = requiresDate(t);
     find('graduation').hidden = !graduating;
     field(month, graduating);
@@ -109,6 +123,8 @@ export function typePicker(form) {
     return {
       type: t,
       email: address,
+      ...(specialty.disabled ? {} : { specialty: specialty.value }),
+      ...(custom.disabled ? {} : { specialtyOther: custom.value.trim() }),
       ...(year.disabled ? {} : { month: Number(month.value), year: Number(year.value) }),
     };
   }
@@ -122,6 +138,8 @@ export function typePicker(form) {
       month.value = q?.month || '';
       year.value = q?.year || '';
       other.value = q?.other || '';
+      specialty.value = q?.specialty || '';
+      custom.value = q?.specialtyOther || '';
       read();
     },
   };

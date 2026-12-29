@@ -1,4 +1,5 @@
 import { evaluateRequirements } from './requirements.mjs';
+import { needsSpecialty, specialtyName } from './specialties.mjs';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -86,7 +87,8 @@ const countries = new Set('AD|AE|AF|AG|AI|AL|AM|AO|AQ|AR|AS|AT|AU|AW|AX|AZ|BA|BB
 const states = new Set('AK|AL|AR|AS|AZ|CA|CO|CT|DC|DE|FL|GA|GU|HI|IA|ID|IL|IN|KS|KY|LA|MA|MD|ME|MI|MN|MO|MP|MS|MT|NC|ND|NE|NH|NJ|NM|NV|NY|OH|OK|OR|PA|PR|RI|SC|SD|TN|TX|UT|VA|VI|VT|WA|WI|WV|WY'.split('|'));
 
 export function completeAccount(data) {
-  return data?.agreement?.version === 2 && !!data.agreement.acceptedAt?.toMillis &&
+  return (!needsSpecialty(data?.qualification?.type) || !!specialtyName(data.qualification)) &&
+    data?.agreement?.version === 2 && !!data.agreement.acceptedAt?.toMillis &&
     countries.has(data.country) && (data.country === 'US' ? states.has(data.state) : !Object.hasOwn(data, 'state')) &&
     typeof data.phone === 'string' && /^\+[1-9]\d{3,14}$/.test(data.phone);
 }
@@ -117,6 +119,7 @@ export async function authorize(ctx, tx, admin = false) {
         !data.revokedAt &&
         data.decidedAt &&
         ['medical', 'resident', 'attending'].includes(role) &&
+        (!needsSpecialty(role) || !!specialtyName(profile.data()?.qualification)) &&
         project.data().eligibleUserTypes?.includes(role),
     );
   return { task: current.data(), role };

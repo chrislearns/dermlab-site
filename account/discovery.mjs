@@ -1,13 +1,13 @@
 import { projectPath } from './project-routes.mjs?v=1';
 import { releaseAlerts } from './release-alerts.mjs?v=2';
 import { inviteCode, invitation, welcome } from './invites.mjs?v=3';
-import { showGuestLeaderboard, showLeaderboard } from './leaderboard.mjs?v=7';
+import { showGuestLeaderboard, showLeaderboard } from './leaderboard.mjs?v=8';
 import { showContributions } from './contributions.mjs?v=1';
 import { reviewPath, screening } from './review-link.mjs?v=3';
 import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=18';
 import { plainCopy } from './markdown.mjs?v=12';
 
-import { audience, describe, eligibleType, completeQualification } from './qualification.mjs?v=16';
+import { audience, describe, eligibleType, completeQualification } from './qualification.mjs?v=19';
 const outcomes = { pending: 'Pending review', accepted: 'Member', rejected: 'Not accepted', revoked: 'Membership ended' };
 const el = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -524,18 +524,23 @@ function showResults(host, stage, title, read) {
       if (!dialog.open || !dialog.isConnected) return;
       if (data.stage !== stage || !data.counts) throw Error();
       const { yes, no, unsure, excluded } = data.counts;
-      const answers = [['Yes', yes], ['No', no], ['Unsure', unsure]];
+      const answers = stage === 1
+        ? data.counts.byVotes.map((n, i) => [i === 0 ? 'No votes' : i === 1 ? '1 vote' : i + ' votes', n])
+        : [['Yes', yes], ['No', no], ['Unsure', unsure]];
       if (excluded) answers.push(['Excluded', excluded]);
       const counts = answers.map(([, n]) => n);
       const total = counts.reduce((a, b) => a + b, 0);
       const shares = stageShares(counts, total);
       const source = stage === 0 ? 'Final decisions' : 'Tier ' + (stage - 1) + ' results';
       const quantity = total.toLocaleString() + (total === 1 ? ' photo' : ' photos');
-      content.replaceChildren(el('p', source + ' · ' + quantity));
+      const any = data.counts.anyVotes;
+      content.replaceChildren(el('p', stage === 1
+        ? any.toLocaleString() + ' of ' + quantity + (total === 1 ? ' has' : ' have') + ' at least one vote.'
+        : source + ' · ' + quantity));
       if (!total) return;
       const results = el('ul');
       answers.forEach(([label, n], index) => {
-        const line = el('li', '', 'answer-' + label.toLowerCase());
+        const line = el('li', '', stage === 1 ? 'votes-' + index : 'answer-' + label.toLowerCase());
         const track = el('span', '', 'result-track');
         track.setAttribute('aria-hidden', 'true');
         const fill = el('span');
@@ -545,7 +550,7 @@ function showResults(host, stage, title, read) {
         results.append(line);
       });
       content.append(results);
-      if (stage) content.append(el('p', 'Ties and disagreements count as Unsure.', 'result-note'));
+      if (stage > 1) content.append(el('p', 'Ties and disagreements count as Unsure.', 'result-note'));
     } catch {
       if (dialog.open && dialog.isConnected) content.replaceChildren(
         el('p', 'Couldn’t load these results.'), button('Try again', load, 'text'));
@@ -596,9 +601,8 @@ function projectProgress({ released, all, queues }, open) {
     { key: 'admin', label: 'Admin / specialized review', photos: queues[4] },
     { key: 'unreleased', label: 'Unreleased', photos: all.size - released.size },
   ];
-  // The queue index is the workflow tier. Tier 1 and unreleased photos
-  // have no prior decision. The legend doubles as a larger tap target.
-  for (const index of [0, 2, 3, 4]) {
+  // Tier 1 shows vote counts. Later stages show the prior result.
+  for (const index of [0, 1, 2, 3, 4]) {
     const stage = stages[index];
     if (stage.photos) stage.open = () => open(index, stage.label);
   }

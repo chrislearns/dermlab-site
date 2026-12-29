@@ -91,11 +91,9 @@ function heading(board, notice) {
     el(
       'span',
       '',
-      board.ended
-        ? 'Contest prize'
-        : board.winners > 1
-          ? 'Top ' + board.winners + ' reviewers each get a'
-          : 'The winner gets a',
+      board.ended ? 'Contest prize' : board.prize === 'Dermatology Surprise Gift Box'
+        ? 'Top winners gets a '
+        : board.winners > 1 ? 'Top ' + board.winners + ' reviewers each get a ' : 'The winner gets a ',
     ),
     prizeTitle(board.prize, notice),
   );

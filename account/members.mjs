@@ -1,6 +1,6 @@
 import { memberFlow } from './member-flow.mjs?v=1';
 import { locationLabel, states, countries } from './location.mjs?v=1';
-import { types } from './qualification.mjs?v=18';
+import { types } from './qualification.mjs?v=19';
 import { displayPhone } from './phone.mjs?v=1';
 
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/project-members';
@@ -116,8 +116,9 @@ function details(person, site = false) {
     fields.append(pair);
   }
   add('Institution', person.institution);
+  if (['resident','attending'].includes(person.role)) add('Specialty', person.specialty);
   if(!site) add('Phone number', displayPhone(person.phone));
-  if(site) add(person.profileUpdate ? 'Profile updated' : 'Last active',
+  if(site || Object.hasOwn(person, 'lastActive')) add(person.profileUpdate ? 'Profile updated' : 'Last active',
     person.lastActive ? timeFormat.format(new Date(person.lastActive)) : 'No activity recorded');
   add('Location', locationLabel(person));
   if(!site) add('Application email', person.applicationEmail);
@@ -257,6 +258,7 @@ function activityHistory(panel, read, signal, current, denied, unavailable) {
     profile.setAttribute('aria-pressed',String(!show));
     history.setAttribute('aria-pressed',String(show));
     fields.hidden = show;
+    for (const card of panel.querySelectorAll('.contest-access')) card.hidden = show;
     view.hidden = !show;
     list.replaceChildren();
     if (show) refresh();
@@ -291,10 +293,11 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
     close();
     const site = project === null;
     const user = viewer();
-    if (!user || (site && !canBrowse())) return;
+    const activityAllowed = canBrowse();
+    if (!user || (site && !activityAllowed)) return;
     dialog.setAttribute('aria-label',site ? 'All site members' : 'Project members');
     const {signal} = session = new AbortController();
-    const active = () => !signal.aborted && viewer()?.uid === user.uid && (!site || canBrowse());
+    const active = () => !signal.aborted && viewer()?.uid === user.uid && (!activityAllowed || canBrowse());
     const read = (fields, cancel) => site
       ? request(user,fields,cancel,siteEndpoint)
       : request(user,{project:project.id,...fields},cancel);
@@ -307,9 +310,9 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
     search.autocomplete = 'off';
     search.placeholder = site ? 'Search by name, location, role or institution' : 'Search by name, role or institution';
     const sort = el('select');
-    sort.setAttribute('aria-label','Sort site members');
+    sort.setAttribute('aria-label',site ? 'Sort site members' : 'Sort project members');
     for(const [value,title] of [['recent','Recently active'],['name','First name (A–Z)'],['surname','Last name (A–Z)'],['location','Location (A–Z)']])
-      sort.add(new Option(title,value));
+      if (site || value !== 'location') sort.add(new Option(title,value));
     search.setAttribute('aria-label',search.placeholder);
     const state = el('p','','member-state');
     state.setAttribute('role','status');
@@ -323,7 +326,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
     flow.setAttribute('aria-label', 'Onboarding and reviews');
     flow.hidden = true;
     directory.append(title,flow,search);
-    if(site) {
+    if(activityAllowed) {
       const label=el('label','Sort by','member-order');
       label.append(sort);
       directory.append(label);
@@ -400,7 +403,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
           },()=>show(id,row)));
         }
         profile.replaceChildren(panel);
-        if (site) activityHistory(panel, (filters, cancel) => read({member:id,...filters},cancel),
+        if (activityAllowed) activityHistory(panel, (filters, cancel) => read({member:id,...filters},cancel),
           controller.signal, current, close, unavailable);
       }).catch(error => {
         if (!current()) return;
@@ -414,7 +417,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
       const rows = [...entries.values()].filter(item => matchesStage(item) && item.match.includes(query))
         .sort((a,b) => {
           const byName=collator.compare(a.name,b.name);
-          if (!site) return byName;
+          if (!activityAllowed) return byName;
           if(sort.value==='recent') return b.active-a.active || byName;
           if(sort.value==='surname') return collator.compare(a.surname,b.surname)||byName;
           if(sort.value==='location') return Number(!a.region)-Number(!b.region) || collator.compare(a.region,b.region) || byName;
@@ -453,7 +456,8 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
           copy.append(el('strong',name),el('small',subtitle));
           const location=site?locationLabel(person):'';
           const regionName=site?region(person):'';
-          if(site) copy.append(el('small',location || 'Location not provided'), el('small',when(person),'member-seen'));
+          if(site) copy.append(el('small',location || 'Location not provided'));
+          if(activityAllowed) copy.append(el('small',when(person),'member-seen'));
           const { onboarded, reviewed } = person;
           if (tracked) copy.append(el('small', (onboarded ? 'Onboarded' : 'Needs onboarding') +
             (reviewed ? ' · Started reviewing' : ' · No reviews'), 'member-seen'));
@@ -470,7 +474,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
         loading = false;
         if (active()) {
           // Never present a partial roster as a complete flow.
-          if ((site || tracked) && cursor && !failed) void load();
+          if ((activityAllowed || tracked) && cursor && !failed) void load();
           else {
             drawFlow();
             paint();
