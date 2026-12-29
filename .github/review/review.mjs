@@ -366,18 +366,19 @@ async function* firstPassCandidates(ctx, s, person, preferred, excluded) {
   }
   const start = randomBytes(32).toString('hex');
   const query = s.ref.collection('items').where('state.step', 'in', steps)
-    .orderBy(FieldPath.documentId()).select('slot', 'ready').limit(32);
+    .orderBy(FieldPath.documentId()).select('slot', 'ready');
   const limit = readyKey(1, ctx.clock(), '~');
   for (const part of [query.startAt(start), query.endBefore(start)]) {
-    let cursor;
+    let cursor, size = 8;
     do {
-      const page = await (cursor ? part.startAfter(cursor) : part).get();
+      const page = await (cursor ? part.startAfter(cursor) : part).limit(size).get();
       for (const doc of page.docs) {
         const { slot, ready } = doc.data();
         if (!ready || ready > limit || seen.has(doc.id) || excluded(slot) || !independent(person, slot, 1)) continue;
         yield { tier: 1, slot, ready, photo: doc.id };
       }
-      cursor = page.size === 32 ? page.docs.at(-1) : null;
+      cursor = page.size === size ? page.docs.at(-1) : null;
+      size = Math.min(64, size * 2);
     } while (cursor);
   }
 }
@@ -389,8 +390,6 @@ async function* candidates(ctx, s, person, preferred) {
   const excluded = (slot) => !!(skip[slot >> 3] & (1 << slot % 8));
   const tiers = selectedTiers(s);
   if (!tiers.length) return;
-  if (s.queue === 'fresh' || s.queue === 'confirmation')
-    return yield* firstPassCandidates(ctx, s, person, preferred, excluded);
   const pages = [];
   for (let base = 0; base < s.batch.size; base += queueWidth) {
     const end = Math.min(s.batch.size, base + queueWidth);
@@ -401,6 +400,9 @@ async function* candidates(ctx, s, person, preferred) {
       }
     }
   }
+  if (!pages.length) return;
+  if (s.queue === 'fresh' || s.queue === 'confirmation')
+    return yield* firstPassCandidates(ctx, s, person, preferred, excluded);
   const limits = new Map(tiers.map((tier) => [tier, readyKey(tier, ctx.clock(), '~')]));
   const byTier = new Map(tiers.map((tier) => [tier, []]));
   const pending = new Set(tiers);
@@ -812,6 +814,7 @@ async function decide(ctx, input) {
       input.vote,
       ...(comment ? [comment] : []),
       ...(questionRevision !== undefined ? [questionRevision] : []),
+      ...(input.queue !== undefined ? [{ queue: input.queue }] : []),
     ]),
   );
   let attempt = 0;

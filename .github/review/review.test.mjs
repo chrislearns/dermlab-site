@@ -602,6 +602,21 @@ test('admin queue selection releases skipped leases, hides decisions and respect
   assert.equal((await f.submit('resident','next')).token,confirm.token);
 });
 
+test('an admin can find a single unreviewed slot across multiple pages of fresh candidates',async()=>{
+  const f=await fixture([0,0],70);
+  await f.release();
+  await f.ack('a');
+  await db.collection('projectAdmins').doc(f.uid('a')).set({createdAt:new Date()});
+  const person=f.ref.collection('batches').doc('00').collection('participants').doc(f.uid('a'));
+  const answered=Buffer.alloc(9,255);
+  answered[8]=255 ^ (1 << 5);
+  await person.set({answered});
+  const current=await f.submit('a','next',{queue:'fresh'});
+  assert(current.token);
+  assert.equal((await person.get()).get('review.current.photo'),hash('00-69'));
+  assert.equal((await f.submit('a','next',{queue:'fresh'})).token,current.token);
+});
+
 test('filtered reviews stay in their queue and allow corrections across tiers without revealing other decisions', async () => {
   const f=await fixture([100,0], 2);
   await overlap(f,['resident/1']);
