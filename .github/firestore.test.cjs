@@ -36,6 +36,27 @@ before(async () => {
 });
 after(async () => { if (env) await env.cleanup(); });
 
+test('only verified owners get their own message signal and no client can access message contents', async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await setDoc(doc(db,'messageSignals/reader'), {unread:2,version:1});
+    await setDoc(doc(db,'messageSignals/reader/inbox/thread'), {preview:'Private'});
+    await setDoc(doc(db,'directThreads/thread/entries/id'), {text:'Private'});
+  });
+  const owner = user('reader');
+  await assertSucceeds(getDoc(doc(owner,'messageSignals/reader')));
+  for (const db of [user('admin'),user('reviewer'),user('reader',false),env.unauthenticatedContext().firestore(),owner]) {
+    if (db !== owner) await assertFails(getDoc(doc(db,'messageSignals/reader')));
+    await assertFails(getDocs(collection(db,'messageSignals')));
+    await assertFails(setDoc(doc(db,'messageSignals/reader'),{unread:0}));
+    for (const path of ['messageSignals/reader/inbox/thread','directThreads/thread','directThreads/thread/entries/id',
+        'directBlocks/id','messageLimits/reader']) {
+      await assertFails(getDoc(doc(db,path)));
+      await assertFails(setDoc(doc(db,path),{readAt:serverTimestamp()}));
+    }
+  }
+});
+
 test('verified owners can create, read and update, but cannot enumerate or delete', async () => {
   const db = user('owner');
   const own = ref(db, 'owner');

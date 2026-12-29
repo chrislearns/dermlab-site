@@ -16,6 +16,16 @@ Use the projects(db, sdk) factory in account/projects.mjs with the account's mod
 
 Create an admin only through a trusted operator after matching a verified Firebase Auth UID. Remove the admin document to end that role. Reviewer and invitation records are independent of membership. Remove each applicable grant when offboarding someone. Never put applicant data, reviewer lists, secrets or private research material in the project description. Keep specialized study data in separately secured collections. The photo service checks current membership, the approved tier, the agreement and a single live assignment before serving a preview.
 
+## Direct messages
+
+Open **Messages** in the signed-in account or project navigation. Select **New message** to choose a project and another current member or admin. Contacts show a first name and last initial. Conversations are per project and pair. Each person can block contact from the other across all projects. Previous conversations remain readable by their participants when a project closes or a membership ends. Sending requires current access for both people.
+
+The review API verifies the presenting account for every POST to `/messages` and resolves membership in Firestore. There is no administrative inbox access. Text and receipts are stored server-side. Operators with database access can read them. Keep patient data out of messages. No message text goes into activity events, URLs, browser storage or emails.
+
+The client watches its own `messageSignals/{uid}` for unread totals and a refresh version. Only the service accesses its inbox subcollection, `directThreads` and entries, `directBlocks` and `messageLimits`. Each send commits the entry, both inbox rows and notifications together. Retrying an unconfirmed send reuses the same request ID. The service caps text at 1,600 UTF-16 code units and 30 sends per minute per sender.
+
+**Sent** confirms storage. **Read** records the first time the recipient's client acknowledged that specific incoming message in a focused, visible conversation. Inbox previews do not trigger receipts. The server verifies message ownership and prevents duplicate acknowledgements from changing counts. A receipt confirms that the recipient had the message on screen.
+
 ## Shared details
 
 Under Account → Admin → Home, use New project or expand a project and select Edit project.

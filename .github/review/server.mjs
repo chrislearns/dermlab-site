@@ -3,6 +3,7 @@ import { resolveInvite } from './invites.mjs';
 import { profilePhotos } from './profile-photos.mjs';
 import { projectMembers, siteMembers } from './members.mjs';
 import { createServer } from 'node:http';
+import { messaging } from './messages.mjs';
 import { activity } from './activity.mjs';
 import { mailEvents, webhookSecret } from './mail-events.mjs';
 import { initializeApp, applicationDefault } from 'firebase-admin/app';
@@ -150,12 +151,13 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       }
       const photo = req.url === '/profile-photo' && !!photoHandler;
       const members = req.url === '/project-members' && !!memberHandler;
+      const messages = req.url === '/messages' && !!extras.messaging;
       const directory = req.url === '/site-members' && !!extras.siteMembers;
       const invite = req.url === '/project-invite' && !!inviteHandler;
       const preview = req.url === '/leaderboard-preview' && !!extras.leaderboardPreview;
       const record = req.url === '/activity' && !!extras.activity;
       requireThat(
-        directory || preview || record || invite || photo || members || req.url === '/review',
+        messages || directory || preview || record || invite || photo || members || req.url === '/review',
         404,
         'Unknown endpoint',
       );
@@ -199,7 +201,11 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
           await log(req.method === 'POST' ? 'profilePhotoSaved' : 'profilePhotoRemoved');
         return;
       }
-      const input = await parse(req, members || directory || record);
+      const input = await parse(req, members || directory || record || messages);
+      if (messages) {
+        res.end(JSON.stringify(await extras.messaging(user, input)));
+        return;
+      }
       if (directory) {
         const result = await extras.siteMembers(user, input);
         await log(input.activity ? 'siteMemberActivity' : input.member ? 'siteMemberProfile' : 'siteMemberList');
@@ -258,6 +264,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         leaderboardPreview: leaderboardPreview(db),
         activity: activity(db),
         siteMembers: siteMembers(db),
+        messaging: messaging(db),
         mailEvents: mailEvents(db, webhookSecret(applicationDefault())),
       },
     ).listen(Number(process.env.PORT || 8080), '0.0.0.0');

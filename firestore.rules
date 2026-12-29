@@ -116,6 +116,12 @@ service cloud.firestore {
       return verifiedLogin() && profileReady(get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data);
     }
 
+    // Bodies, participants, block preferences and read receipts are server-only.
+    // A listener can watch its own aggregate unread count and refresh version.
+    match /messageSignals/{uid} {
+      allow get: if verified() && request.auth.uid == uid;
+    }
+
     // Only the trusted operator can provision administrators.
     function adminGrant() {
       return exists(/databases/$(database)/documents/projectAdmins/$(request.auth.uid));

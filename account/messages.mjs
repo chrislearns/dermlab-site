@@ -1,0 +1,569 @@
+const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/messages';
+const byId = (id) => document.getElementById('dm-' + id);
+const label = (person) => person.firstName + (person.lastName ? ' ' + person.lastName + '.' : '');
+const initials = (person) => (Array.from(person.firstName)[0] + person.lastName).toLocaleUpperCase();
+const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const date = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+const when = (ms) => (date(Date.now()) === date(ms) ? time(ms) : date(ms));
+function node(tag, cls, value) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  if (value !== undefined) el.textContent = value;
+  return el;
+}
+function action(text, onClick) {
+  const el = node('button', 'dm-action', text);
+  el.onclick = onClick;
+  return el;
+}
+function notice(el, text = '', retry) {
+  el.hidden = !text;
+  el.textContent = text;
+  if (retry) el.append(action('Retry', retry));
+}
+
+export function messages(watch) {
+  const launcher = document.getElementById('open-messages');
+  const badge = document.getElementById('inbox-count');
+  const dialog = document.getElementById('messages');
+  const list = byId('list'),
+    history = byId('history'),
+    entries = byId('entries');
+  const picker = byId('picker'),
+    select = byId('project'),
+    search = byId('search');
+  const status = byId('status'),
+    alert = byId('alert'),
+    block = byId('block');
+  const text = byId('text'),
+    send = byId('send');
+  let account, project, unsubscribe, session, chat, directory, version, disconnected;
+  let readTimer, refreshTimer, pollTimer;
+
+  async function api(action, params = {}) {
+    const token = await account.getIdToken();
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      cache: 'no-store',
+      redirect: 'error',
+      credentials: 'omit',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, ...params }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw Object.assign(new Error('Request failed'), { status: response.status });
+    return response.json();
+  }
+
+  function count(value) {
+    badge.hidden = !value;
+    badge.textContent = value > 99 ? '99+' : String(value);
+    launcher.setAttribute('aria-label', value ? 'Messages, ' + value + ' unread' : 'Messages');
+  }
+
+  function clearChat() {
+    clearTimeout(readTimer);
+    chat = null;
+    dialog.classList.remove('dm-active');
+    byId('chat').hidden = true;
+    byId('start').hidden = false;
+    byId('compose').hidden = true;
+    byId('earlier').hidden = true;
+    text.value = '';
+    text.disabled = false;
+    send.disabled = true;
+    block.hidden = true;
+    entries.replaceChildren();
+    for (const id of ['face', 'name', 'study']) byId(id).textContent = '';
+    notice(status);
+  }
+  function close() {
+    clearTimeout(refreshTimer);
+    clearInterval(pollTimer);
+    session = null;
+    directory = null;
+    clearChat();
+    list.replaceChildren();
+    select.replaceChildren();
+    search.value = '';
+    picker.hidden = true;
+    byId('new').hidden = false;
+    notice(alert);
+    if (dialog.open) dialog.close();
+  }
+  function refresh() {
+    if (!session || document.hidden) return;
+    if (!directory) loadInbox();
+    if (chat) loadThread(chat);
+  }
+  function schedule() {
+    clearTimeout(refreshTimer);
+    if (session) refreshTimer = setTimeout(refresh, 150);
+  }
+  function fallback() {
+    clearInterval(pollTimer);
+    if (!session || !disconnected) return;
+    notice(alert, 'Live updates are paused. Checking for new messages every 30 seconds.');
+    pollTimer = setInterval(refresh, 30000);
+  }
+  function bind(user, currentProject) {
+    project = currentProject;
+    launcher.hidden = !user;
+    if (user === account) return;
+    unsubscribe?.();
+    unsubscribe = null;
+    close();
+    account = user;
+    version = undefined;
+    disconnected = false;
+    count(0);
+    if (!user) return;
+    unsubscribe = watch(
+      user.uid,
+      (data) => {
+        if (account !== user) return;
+        count(data?.unread || 0);
+        if (version !== data?.version) schedule();
+        version = data?.version;
+      },
+      () => {
+        if (account !== user) return;
+        disconnected = true;
+        fallback();
+      },
+    );
+  }
+
+  function row(person, item) {
+    const button = node('button', 'dm-row');
+    const face = node('span', 'dm-face', initials(person));
+    face.setAttribute('aria-hidden', 'true');
+    const description = node('span', 'dm-description');
+    const heading = node('span', 'dm-line');
+    heading.append(node('strong', '', label(person)));
+    if (item) heading.append(node('time', '', when(item.at)));
+    description.append(
+      heading,
+      node('span', 'dm-project', item ? item.projectName : person.admin ? 'Project admin' : 'Member'),
+    );
+    if (item) {
+      description.append(node('span', 'dm-preview', (item.mine ? 'You · ' : '') + item.preview));
+      if (item.unread) {
+        const unread = node('span', 'dm-unread', item.unread);
+        unread.setAttribute('aria-label', item.unread + ' unread');
+        face.append(unread);
+        button.classList.add('dm-unseen');
+      }
+      if (chat?.id === item.id) button.setAttribute('aria-current', 'true');
+    }
+    button.append(face, description);
+    button.onclick = () =>
+      openChat(
+        item || {
+          ...person,
+          peer: person.id,
+          project: select.value,
+          projectName: select.selectedOptions[0].textContent,
+        },
+      );
+    return button;
+  }
+
+  function showInbox() {
+    if (directory || !session) return;
+    const { threads, next } = session;
+    const sorted = [...threads.values()].sort((a, b) => b.at - a.at);
+    list.replaceChildren(...sorted.map((item) => row(item, item)));
+    if (next) list.append(action('More conversations', () => loadInbox(next)));
+    if (!sorted.length)
+      list.append(node('div', 'dm-empty', 'No conversations yet. Choose New message to get started.'));
+  }
+
+  async function loadInbox(after) {
+    const active = session;
+    if (!active || directory) return;
+    const revision = ++active.revision;
+    try {
+      const { threads, next } = await api('inbox', { after });
+      if (session !== active || directory || active.revision !== revision) return;
+      for (const item of threads) active.threads.set(item.id, item);
+      if (after || !active.extended) active.next = next;
+      if (after) active.extended = true;
+      if (!disconnected) notice(alert);
+      showInbox();
+    } catch {
+      if (session === active && !directory && active.revision === revision)
+        notice(alert, 'Couldn’t load the inbox.', () => loadInbox(after));
+    }
+  }
+
+  function leavePicker() {
+    directory = null;
+    picker.hidden = true;
+    byId('new').hidden = false;
+    list.setAttribute('aria-label', 'Conversations');
+    search.value = '';
+    select.replaceChildren();
+    notice(alert);
+    showInbox();
+    loadInbox();
+  }
+  function showPeople() {
+    const query = search.value.trim().toLocaleLowerCase();
+    const people = directory.people
+      .filter((p) => label(p).toLocaleLowerCase().includes(query))
+      .sort((a, b) => Number(b.admin) - Number(a.admin) || label(a).localeCompare(label(b)));
+    list.replaceChildren(...people.map((p) => row(p)));
+    if (directory.next)
+      list.append(action(query ? 'Search more members' : 'More members', () => loadPeople(directory.next)));
+    if (!people.length)
+      list.prepend(
+        node(
+          'div',
+          'dm-empty',
+          query
+            ? directory.next
+              ? 'No matches in the members shown.'
+              : 'No matching members.'
+            : 'No other members yet.',
+        ),
+      );
+  }
+  async function loadPeople(after) {
+    if (!directory || !select.value) return;
+    if (!after) {
+      directory = { people: [], next: null };
+      list.textContent = 'Loading members…';
+      search.value = '';
+    }
+    const current = directory;
+    if (current.busy) return;
+    current.busy = true;
+    try {
+      const { people, next } = await api('contacts', { project: select.value, after });
+      if (directory !== current) return;
+      current.people.push(...people);
+      current.next = next;
+      notice(alert);
+      showPeople();
+    } catch {
+      if (directory === current) {
+        if (!after) list.replaceChildren();
+        notice(alert, 'Couldn’t load the members.', () => loadPeople(after));
+      }
+    } finally {
+      current.busy = false;
+    }
+  }
+  async function choose() {
+    clearChat();
+    const current = (directory = { people: [] });
+    picker.hidden = false;
+    byId('new').hidden = true;
+    list.setAttribute('aria-label', 'Project members');
+    list.textContent = 'Loading projects…';
+    select.replaceChildren();
+    search.value = '';
+    search.disabled = select.disabled = true;
+    try {
+      let after;
+      do {
+        const result = await api('projects', { after });
+        if (directory !== current) return;
+        for (const p of result.projects) select.add(new Option(p.name, p.id, false, p.id === project));
+        after = result.next;
+      } while (after);
+      notice(alert);
+      if (!select.length) {
+        list.textContent = 'Join an active project to start messaging other members.';
+        return;
+      }
+      search.disabled = select.disabled = false;
+      loadPeople();
+    } catch {
+      if (directory === current) notice(alert, 'Couldn’t load projects.', choose);
+    }
+  }
+
+  // A list preview, a hidden document and a scrolled-off bubble must never
+  // create a receipt. Acknowledge just the incoming rows visible in this tab.
+  function checkRead(delay = 280) {
+    clearTimeout(readTimer);
+    if (!chat || !session || chat.reading) return;
+    readTimer = setTimeout(markVisible, delay);
+  }
+  async function markVisible() {
+    if (!chat || !dialog.open || document.hidden || !document.hasFocus() || chat.reading) return;
+    const current = chat;
+    const bounds = history.getBoundingClientRect();
+    const ids = [];
+    for (const el of entries.querySelectorAll('[data-unread]')) {
+      const rect = el.getBoundingClientRect();
+      const overlap = Math.min(bounds.bottom, rect.bottom) - Math.max(bounds.top, rect.top);
+      if (overlap >= Math.min(rect.height * 0.8, bounds.height * 0.7) && overlap > 0)
+        ids.push(el.dataset.unread);
+      if (ids.length === 40) break;
+    }
+    if (!ids.length) return;
+    current.reading = true;
+    let retry = false;
+    try {
+      await api('read', { ...current.target, ids });
+      if (chat !== current) return;
+      for (const id of ids) current.rows.get(id).acknowledged = true;
+      for (const el of entries.querySelectorAll('[data-unread]'))
+        if (ids.includes(el.dataset.unread)) delete el.dataset.unread;
+      schedule();
+    } catch {
+      retry = true;
+    } finally {
+      current.reading = false;
+      if (chat === current) checkRead(retry ? 5000 : 280);
+    }
+  }
+
+  function render(current, mode) {
+    const previousHeight = history.scrollHeight;
+    const scroll = history.scrollTop;
+    const atBottom = previousHeight - scroll - history.clientHeight < 64;
+    const nodes = [];
+    let day;
+    const rows = [...current.rows.values()].sort((a, b) => a.seq - b.seq);
+    for (const entry of rows) {
+      const sentDay = date(entry.sentAt);
+      if (day !== sentDay) {
+        day = sentDay;
+        nodes.push(node('div', 'dm-date', day === date(Date.now()) ? 'Today' : day));
+      }
+      const line = node('div', 'dm-entry' + (entry.mine ? ' dm-mine' : ''));
+      const bubble = node('div', 'dm-bubble', entry.text);
+      bubble.dir = 'auto';
+      const stamp = node('div', 'dm-stamp', time(entry.sentAt));
+      if (entry.mine) {
+        const receipt = node('span', entry.readAt ? 'dm-read' : '', entry.readAt ? 'Read' : 'Sent');
+        if (entry.readAt) {
+          receipt.title = 'Read ' + date(entry.readAt) + ' at ' + time(entry.readAt);
+          receipt.setAttribute('aria-label', receipt.title);
+          receipt.textContent = 'Read ' + when(entry.readAt);
+        }
+        stamp.append(receipt);
+      } else if (!entry.readAt && !entry.acknowledged) bubble.dataset.unread = entry.id;
+      line.append(bubble, stamp);
+      nodes.push(line);
+    }
+    if (!nodes.length)
+      nodes.push(node('div', 'dm-empty', 'Send the first message to ' + byId('name').textContent));
+    entries.replaceChildren(...nodes);
+    byId('earlier').hidden = !current.before;
+    if (mode === 'earlier') history.scrollTop = scroll + history.scrollHeight - previousHeight;
+    else if (mode === 'first' || mode === 'sent' || atBottom) history.scrollTop = history.scrollHeight;
+    else history.scrollTop = scroll;
+    checkRead();
+  }
+
+  function controls(current) {
+    block.hidden = !current.exists;
+    block.disabled = !!current.pending;
+    block.textContent = current.blocked ? 'Unblock' : 'Block';
+    block.title = current.blocked
+      ? 'Allow messages across projects'
+      : 'Stop messages with this person across all projects';
+    byId('compose').hidden = !current.allowed;
+    if (!current.allowed) {
+      text.value = '';
+      current.pending = null;
+      notice(
+        status,
+        current.blocked ? 'You blocked this person across all projects.' : 'This conversation is read-only.',
+      );
+    } else if (!current.pending) notice(status);
+    text.disabled = !!current.pending;
+    send.disabled = !!current.pending || !text.value.trim();
+  }
+
+  async function loadThread(current, before) {
+    if (chat !== current) return;
+    if (current.loading) {
+      if (!before) current.refresh = true;
+      return;
+    }
+    current.loading = true;
+    byId('earlier').disabled = true;
+    try {
+      const result = await api('thread', { ...current.target, before });
+      if (chat !== current) return;
+      const first = !current.id;
+      // A sleeping device can miss an entire page of messages. Restore a
+      // contiguous history and a working earlier-page cursor after reconnect.
+      const gap = !before && current.latest && result.entries[0]?.seq > current.latest + 1;
+      if (gap) {
+        current.extended = false;
+        current.rows.clear();
+      }
+      if (!before) current.latest = result.entries.at(-1)?.seq || 0;
+      current.id = result.id;
+      current.allowed = result.allowed;
+      current.exists = result.exists || current.rows.size > 0;
+      current.blocked = result.blocked;
+      if (first || before || !current.extended) current.before = result.before;
+      if (before) current.extended = true;
+      byId('name').textContent = label(result);
+      byId('face').textContent = initials(result);
+      byId('study').textContent = result.projectName;
+      for (const entry of result.entries) {
+        const old = current.rows.get(entry.id);
+        current.rows.set(entry.id, {
+          ...entry,
+          acknowledged: old?.acknowledged,
+          readAt: entry.readAt || old?.readAt,
+        });
+      }
+      controls(current);
+      render(current, first || gap ? 'first' : before ? 'earlier' : 'update');
+      showInbox();
+    } catch (error) {
+      if (chat !== current) return;
+      if ([401, 403, 409].includes(error.status)) {
+        current.allowed = false;
+        controls(current);
+        notice(status, 'This conversation is unavailable.');
+      } else if (!current.pending)
+        notice(status, 'Couldn’t load messages.', () => loadThread(current, before));
+    } finally {
+      current.loading = false;
+      if (chat === current) {
+        byId('earlier').disabled = false;
+        if (current.refresh) {
+          current.refresh = false;
+          loadThread(current);
+        }
+      }
+    }
+  }
+
+  function openChat(person) {
+    const target = { project: person.project, peer: person.peer };
+    clearChat();
+    if (directory) leavePicker();
+    chat = { target, rows: new Map() };
+    byId('start').hidden = true;
+    byId('chat').hidden = false;
+    dialog.classList.add('dm-active');
+    byId('face').textContent = initials(person);
+    byId('name').textContent = label(person);
+    byId('study').textContent = person.projectName;
+    notice(status, 'Loading messages…');
+    history.focus({ preventScroll: true });
+    loadThread(chat);
+  }
+
+  async function deliver(current, pending) {
+    if (chat !== current || current.busy || !current.allowed) return;
+    current.busy = true;
+    current.pending = pending;
+    controls(current);
+    notice(status, 'Sending…');
+    try {
+      const { entry } = await api('send', { ...current.target, ...pending });
+      if (chat !== current) return;
+      current.pending = null;
+      current.exists = true;
+      text.value = '';
+      current.rows.set(entry.id, { ...entry, readAt: entry.readAt || current.rows.get(entry.id)?.readAt });
+      controls(current);
+      render(current, 'sent');
+      text.focus({ preventScroll: true });
+      schedule();
+    } catch (error) {
+      if (chat !== current) return;
+      if ([400, 401, 403, 409, 413, 429].includes(error.status)) {
+        current.pending = null;
+        controls(current);
+        if (error.status === 429) notice(status, 'Please wait a minute before sending another message.');
+        else if ([400, 413].includes(error.status))
+          notice(status, 'Check your message for unsupported characters.');
+        else {
+          current.allowed = false;
+          controls(current);
+          notice(status, 'Message not sent. This conversation is unavailable.');
+        }
+      } else {
+        // A timeout might come after the server committed. Retry this exact
+        // request instead of generating a new ID for a possible duplicate.
+        notice(status, 'Couldn’t confirm sending.', () => deliver(current, pending));
+      }
+    } finally {
+      current.busy = false;
+    }
+  }
+
+  block.onclick = async () => {
+    const current = chat;
+    if (!current?.exists || current.pending) return;
+    block.disabled = true;
+    try {
+      await api('block', { ...current.target, blocked: !current.blocked });
+      if (chat === current) loadThread(current);
+    } catch {
+      if (chat === current) notice(status, 'Couldn’t update blocking. Try again.');
+    } finally {
+      block.disabled = false;
+    }
+  };
+  text.oninput = () => {
+    send.disabled = !text.value.trim() || !!chat?.pending;
+  };
+  text.onkeydown = (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      send.click();
+    }
+  };
+  send.onclick = () => {
+    if (!chat?.allowed || chat.pending || !text.value.trim()) return;
+    deliver(chat, { text: text.value.trim(), requestId: crypto.randomUUID() });
+  };
+  byId('earlier').onclick = () => {
+    if (chat?.before) loadThread(chat, chat.before);
+  };
+  byId('back').onclick = () => {
+    clearChat();
+    showInbox();
+    byId('new').focus();
+  };
+  byId('new').onclick = choose;
+  byId('cancel').onclick = leavePicker;
+  select.onchange = () => loadPeople();
+  search.oninput = () => {
+    if (directory) showPeople();
+  };
+  byId('close').onclick = close;
+  dialog.oncancel = (event) => {
+    event.preventDefault();
+    close();
+  };
+  dialog.onclose = () => {
+    if (!dialog.open && session) close();
+  };
+  history.addEventListener('scroll', () => checkRead(), { passive: true });
+  window.addEventListener('resize', () => checkRead());
+  window.addEventListener('focus', () => {
+    checkRead();
+    schedule();
+  });
+  document.addEventListener('visibilitychange', () => {
+    checkRead();
+    schedule();
+  });
+  window.addEventListener('online', schedule);
+  window.addEventListener('pagehide', close);
+  launcher.onclick = () => {
+    if (!account || session) return;
+    session = { threads: new Map(), revision: 0 };
+    list.textContent = 'Loading conversations…';
+    dialog.showModal();
+    fallback();
+    loadInbox();
+  };
+  return { bind };
+}

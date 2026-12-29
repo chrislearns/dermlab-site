@@ -1,0 +1,288 @@
+import { FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { completeAccount, requireThat } from './batches.mjs';
+import { hash } from './policy.mjs';
+
+const idOK = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
+const projectOK = (id) => typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(id);
+const keyOK = (id) => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
+const pageSize = 40;
+const order = FieldPath.documentId();
+const invalid = (ok) => requireThat(ok, 400, 'Check the message and try again.');
+const unavailable = (ok) => requireThat(ok, 409, 'This conversation is unavailable.');
+const approved = (snap) =>
+  snap.get('status') === 'accepted' && !snap.get('revokedAt') && !!snap.get('decidedAt');
+const name = (doc) => ({
+  firstName: doc.get('firstName')?.trim() || 'Member',
+  lastName: Array.from(doc.get('lastName')?.trim() || '')[0] || '',
+});
+const publicMessage = (doc, uid) => ({
+  id: doc.id,
+  seq: doc.get('seq'),
+  mine: doc.get('sender') === uid,
+  text: doc.get('text'),
+  sentAt: doc.get('sentAt').toMillis(),
+  readAt: doc.get('readAt')?.toMillis() ?? null,
+});
+const fields = {
+  projects: ['after'],
+  contacts: ['project', 'after'],
+  inbox: ['after'],
+  thread: ['project', 'peer', 'before'],
+  send: ['project', 'peer', 'text', 'requestId'],
+  read: ['project', 'peer', 'ids'],
+  block: ['project', 'peer', 'blocked'],
+};
+
+// The client watches only its aggregate signal. Content, receipts, and
+// per-conversation indexes are served through the authenticated API.
+function notify(tx, ref, delta) {
+  tx.set(ref, { version: FieldValue.increment(1), unread: FieldValue.increment(delta) }, { merge: true });
+}
+
+export function messaging(db, clock = Date.now) {
+  const profiles = db.collection('profiles');
+  const admins = db.collection('projectAdmins');
+  const projects = db.collection('projects');
+  const signals = db.collection('messageSignals');
+  const inbox = (uid) => signals.doc(uid).collection('inbox');
+  const getProfiles = (tx, ids) =>
+    ids.length
+      ? tx.getAll(...ids.map((id) => profiles.doc(id)), { fieldMask: ['firstName', 'lastName'] })
+      : [];
+
+  // Resolve membership from current grants on the server. No contact email,
+  // phone number, application data or site directory is shared with peers.
+  async function access(tx, root, uid, peer) {
+    const membership = (id) => root.collection('applications').doc(id);
+    const [study, admin, member, otherAdmin, otherMember] = await tx.getAll(
+      root,
+      admins.doc(uid),
+      membership(uid),
+      ...(peer ? [admins.doc(peer), membership(peer)] : []),
+      { fieldMask: ['status', 'name', 'decidedAt', 'revokedAt'] },
+    );
+    return {
+      allowed:
+        study.get('status') === 'active' &&
+        (admin.exists || approved(member)) &&
+        (!peer || otherAdmin.exists || approved(otherMember)),
+      name: study.get('name'),
+    };
+  }
+
+  async function projectList(tx, uid, after) {
+    invalid(after === undefined || projectOK(after));
+    const admin = (await tx.get(admins.doc(uid))).exists;
+    const root = admin ? projects : profiles.doc(uid).collection('projectApplications');
+    const query = root.orderBy(order).select('name', 'status');
+    const result = await tx.get((after ? query.startAfter(after) : query).limit(pageSize + 1));
+    const page = result.docs.slice(0, pageSize);
+    const rows = await Promise.all(
+      page.map(async (doc) => {
+        const grant = admin
+          ? { allowed: doc.get('status') === 'active', name: doc.get('name') }
+          : await access(tx, projects.doc(doc.id), uid);
+        return grant.allowed ? { id: doc.id, name: grant.name } : null;
+      }),
+    );
+    return { projects: rows.filter(Boolean), next: result.size > pageSize ? page.at(-1).id : null };
+  }
+
+  async function contacts(tx, root, uid, after) {
+    invalid(after === undefined || idOK(after));
+    const grant = await access(tx, root, uid);
+    unavailable(grant.allowed);
+    const query = root
+      .collection('applications')
+      .where('status', '==', 'accepted')
+      .orderBy(order)
+      .select('status', 'revokedAt', 'decidedAt');
+    const result = await tx.get((after ? query.startAfter(after) : query).limit(pageSize + 1));
+    const page = result.docs.slice(0, pageSize);
+    const staff = (await tx.get(admins.select())).docs.map((doc) => doc.id);
+    const ids = new Set([
+      ...(after ? [] : staff),
+      ...page
+        .filter(approved)
+        .map((doc) => doc.id)
+        .filter((id) => !staff.includes(id)),
+    ]);
+    ids.delete(uid);
+    const people = await getProfiles(tx, [...ids]);
+    return {
+      people: people
+        .filter((doc) => doc.exists)
+        .map((doc) => ({ id: doc.id, ...name(doc), admin: staff.includes(doc.id) })),
+      next: result.size > pageSize ? page.at(-1).id : null,
+    };
+  }
+
+  async function conversations(tx, uid, after) {
+    invalid(after === undefined || keyOK(after));
+    const list = inbox(uid);
+    const cursor = after && (await tx.get(list.doc(after)));
+    if (after) unavailable(cursor.exists);
+    const query = list.orderBy('updatedAt', 'desc');
+    const snapshot = await tx.get((after ? query.startAfter(cursor) : query).limit(pageSize + 1));
+    const page = snapshot.docs.slice(0, pageSize);
+    return {
+      threads: page.map((doc) => {
+        const { project, projectName, peer, person, preview, mine, unread, updatedAt } = doc.data();
+        return {
+          id: doc.id,
+          project,
+          projectName,
+          peer,
+          ...person,
+          preview,
+          mine,
+          unread,
+          at: updatedAt.toMillis(),
+        };
+      }),
+      next: snapshot.size > pageSize ? page.at(-1).id : null,
+    };
+  }
+
+  return async (user, input) => {
+    const uid = user?.uid;
+    requireThat(idOK(uid) && !!user.email && user.email_verified === true);
+    const { action, project, peer, after } = input;
+    invalid(
+      typeof action === 'string' &&
+        Object.hasOwn(fields, action) &&
+        Object.keys(input).every((key) => key === 'action' || fields[action].includes(key)),
+    );
+    const writes = ['send', 'read', 'block'].includes(action);
+    return db.runTransaction(
+      async (tx) => {
+        const profile = await tx.get(profiles.doc(uid));
+        requireThat(completeAccount(profile.data()));
+        if (action === 'inbox') return conversations(tx, uid, after);
+        if (action === 'projects') return projectList(tx, uid, after);
+        invalid(projectOK(project));
+        const root = projects.doc(project);
+        if (action === 'contacts') return contacts(tx, root, uid, after);
+        invalid(idOK(peer) && peer !== uid);
+        const pair = [uid, peer].sort();
+        const key = hash(JSON.stringify([project, ...pair]));
+        const ref = db.collection('directThreads').doc(key);
+        const messages = ref.collection('entries');
+        const mine = inbox(uid).doc(key);
+        const theirs = inbox(peer).doc(key);
+        const block = db.collection('directBlocks').doc(hash(JSON.stringify(pair)));
+        const [current, blocked, self] = await tx.getAll(ref, block, mine);
+        const deny = blocked.get('by') || [];
+        const ownBlock = deny.includes(uid);
+        if (current.exists) requireThat(self.exists && current.get('members')?.includes(uid));
+        if (action === 'read') {
+          const { ids } = input;
+          invalid(
+            Array.isArray(ids) &&
+              ids.length > 0 &&
+              ids.length <= pageSize &&
+              new Set(ids).size === ids.length &&
+              ids.every(keyOK),
+          );
+          unavailable(current.exists);
+          const rows = await tx.getAll(...ids.map((id) => messages.doc(id)));
+          unavailable(rows.every((row) => row.exists && row.get('sender') === peer));
+          const unseen = rows.filter((row) => !row.get('readAt'));
+          if (unseen.length) {
+            unavailable(self.get('unread') >= unseen.length);
+            for (const row of unseen) tx.update(row.ref, { readAt: FieldValue.serverTimestamp() });
+            tx.update(mine, { unread: FieldValue.increment(-unseen.length) });
+            notify(tx, signals.doc(uid), -unseen.length);
+            notify(tx, signals.doc(peer), 0);
+          }
+          return { read: unseen.length };
+        }
+        if (action === 'block') {
+          unavailable(current.exists);
+          invalid(typeof input.blocked === 'boolean');
+          if (input.blocked !== ownBlock) {
+            tx.set(
+              block,
+              { by: input.blocked ? FieldValue.arrayUnion(uid) : FieldValue.arrayRemove(uid) },
+              { merge: true },
+            );
+            notify(tx, signals.doc(uid), 0);
+            notify(tx, signals.doc(peer), 0);
+          }
+          return { blocked: input.blocked };
+        }
+        const grant = await access(tx, root, uid, peer);
+        // Former members retain their own history. They cannot open a new
+        // conversation or send again without the corresponding active grants.
+        unavailable(current.exists || grant.allowed);
+        const [other] = await getProfiles(tx, [peer]);
+        unavailable(current.exists || other.exists);
+        const allowed = grant.allowed && other.exists && !deny.length;
+        if (action === 'thread') {
+          const { before } = input;
+          invalid(before === undefined || (Number.isSafeInteger(before) && before > 0));
+          const query = messages.orderBy('seq', 'desc');
+          const snapshot = await tx.get((before ? query.startAfter(before) : query).limit(pageSize + 1));
+          const page = snapshot.docs.slice(0, pageSize);
+          return {
+            id: key,
+            project,
+            peer,
+            ...(grant.allowed && other.exists ? name(other) : self.get('person')),
+            projectName: grant.allowed ? grant.name : self.get('projectName'),
+            allowed,
+            blocked: ownBlock,
+            exists: current.exists,
+            unread: self.get('unread') || 0,
+            before: snapshot.size > pageSize ? page.at(-1).get('seq') : null,
+            entries: page.reverse().map((row) => publicMessage(row, uid)),
+          };
+        }
+        const { text, requestId } = input;
+        invalid(
+          action === 'send' &&
+            typeof requestId === 'string' &&
+            /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId) &&
+            typeof text === 'string' &&
+            text.trim().length > 0 &&
+            text.length <= 1600 &&
+            !/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text),
+        );
+        const entry = messages.doc(hash(JSON.stringify([uid, requestId])));
+        const rate = db.collection('messageLimits').doc(uid);
+        const [prior, limit] = await tx.getAll(entry, rate);
+        if (prior.exists) {
+          unavailable(prior.get('sender') === uid && prior.get('text') === text.trim());
+          return { entry: publicMessage(prior, uid) };
+        }
+        unavailable(allowed);
+        const now = clock();
+        const recent = (limit.get('times') || []).filter((at) => at > now - 60000);
+        requireThat(recent.length < 30, 429, 'Please wait a minute before sending more messages.');
+        const seq = (current.get('seq') || 0) + 1;
+        const sentAt = Timestamp.fromMillis(now);
+        const body = text.trim();
+        const preview = Array.from(body.replace(/\s+/g, ' ')).slice(0, 110).join('');
+        const summary = {
+          project,
+          projectName: grant.name,
+          preview,
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        tx.set(rate, { times: [...recent, now] });
+        tx.set(ref, { members: pair, seq });
+        tx.create(entry, { seq, text: body, sender: uid, sentAt });
+        tx.set(mine, { ...summary, peer, person: name(other), mine: true, unread: self.get('unread') || 0 });
+        tx.set(
+          theirs,
+          { ...summary, peer: uid, person: name(profile), mine: false, unread: FieldValue.increment(1) },
+          { merge: true },
+        );
+        notify(tx, signals.doc(uid), 0);
+        notify(tx, signals.doc(peer), 1);
+        return { entry: { id: entry.id, seq, mine: true, text: body, sentAt: now, readAt: null } };
+      },
+      { readOnly: !writes },
+    );
+  };
+}
