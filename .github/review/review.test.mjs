@@ -3516,6 +3516,15 @@ test('selected feedback is one private message with explicit scope, idempotent d
   assert.deepEqual(shared.rows.map(x=>x.vote),feedback.items.map(x=>x.vote));
   assert(!JSON.stringify(shared).includes('path'));
   assert.equal(shared.next,null);
+  assert.deepEqual(Object.keys(shared).sort(),['next','practice','rows']);
+  assert.deepEqual(shared.practice.choices.map(x=>x.id),['no','yes','unsure']);
+  assert.deepEqual(shared.practice.question,f.projects[f.project][0].question);
+  await f.ref.update({displayQuestion:screeningQuestion});
+  const practice=(await f.call('a','feedback',options)).practice;
+  assert.deepEqual(practice.question,screeningQuestion);
+  assert.deepEqual(Object.keys(practice).sort(),['choices','question']);
+  await rejects(f.call('a','feedback',{...options,answer:'yes'}),400);
+  await rejects(f.call('a','feedbackImage',{...options,...items[0],answer:'yes'}),400);
   assert.equal((await f.admin('feedback',{message:{entry:entry.id,peer:f.uid('a')}})).rows[0].path.length,4);
   await rejects(f.call('a','feedback',{...options,filter:'all'}),400);
   await rejects(f.call('a','feedback',{...options,member:f.uid('b')}),400);
