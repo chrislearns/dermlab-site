@@ -203,3 +203,23 @@ export function replay(photo, votes, batch, definition) {
   });
   return { state, chain, results };
 }
+
+// Keep original decisions in order at the tier and on the route where they
+// were made. Work that no longer belongs on that path still earns credit.
+export function withoutVote(photo, original, remove, batch, definition) {
+  const before = replay(photo, original, batch, definition);
+  if (!original.some(v => v.id === remove)) throw Error('Missing vote');
+  const kept = [], detached = [];
+  let state = { ...initial, step: definition.first.initial };
+  for (const [i,v] of original.entries()) {
+    if (v.id === remove) continue;
+    if (state.tier !== v.tier || state.route !== v.route ||
+        (state.route === 'sample' && before.chain[i].before.target !== state.target)) {
+      detached.push(v.id);
+      continue;
+    }
+    kept.push(v);
+    state = advance({ ...state, id: photo }, v.answer, batch, definition);
+  }
+  return { kept, detached, before, after: replay(photo, kept, batch, definition) };
+}

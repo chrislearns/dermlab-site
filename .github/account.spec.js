@@ -1524,7 +1524,7 @@ test('saved avatar supports original download, invalid file, undo, cancel, repla
   expect((await readState(page)).writes).toHaveLength(0);
 });
 
-async function mockDirectory(page) {
+async function mockDirectory(page, moderate) {
   const calls=[];
   const people=[
     {id:'sam',firstName:'Sam',lastName:'Patel',institution:'Sample Hospital',role:'resident',thumbnail:tinyImage},
@@ -1538,6 +1538,10 @@ async function mockDirectory(page) {
     const input=req.postDataJSON();
     calls.push(input);
     expect(input.project).toBe('signed');
+    if(input.action) {
+      const {http=200,...json}=moderate(input);
+      return route.fulfill({status:http,headers,json});
+    }
     if(input.portraits)return route.fulfill({headers,json:{portraits:people.filter(p=>input.portraits.includes(p.id))}});
     if(input.activity) return route.fulfill({headers,json:{events:[{at:1720000000000,label:'Reviewed a photo',source:'service'}],next:null}});
     if(input.member) return route.fulfill({headers,json:{
@@ -1567,6 +1571,7 @@ test('the directory grant adds recent activity and history to project members an
   await order.selectOption('recent');
   await names.first().click();
   await expect(dialog).toContainText('Dermatology');
+  await expect(dialog.locator('.member-actions')).toHaveCount(0);
   await dialog.getByRole('button',{name:'Activity history'}).click();
   await expect(dialog).toContainText('Reviewed a photo');
   expect(calls.at(-1)).toEqual({project:'signed',member:'sam',activity:'all'});
@@ -2582,4 +2587,91 @@ test('a late activity response cannot populate a different member’s profile', 
   await update(page,{canBrowseSiteMembers:false});
   await page.evaluate(()=>window.refreshRole());
   await expect(page.locator('#members-dialog')).toBeEmpty();
+});
+
+test('project moderation previews changes, cancels safely, removes separately and invalidates only after confirmation',async({page})=>{
+  let status='accepted', ticket;
+  const calls=await mockDirectory(page, input=>{
+    expect(input.member).toBe('sam');
+    if(input.action==='memberPreview') return {status,preview:'snapshot',total:12};
+    if(input.action==='advanceInvalidation') {
+      expect(input.requestId).toBe(ticket);
+      return {requestId:ticket,step:input.step+1,total:12,invalidated:input.step?12:10,reopened:4,detached:1,finished:!!input.step};
+    }
+    expect(input.reason).toBe('Synthetic test');
+    expect(input.preview).toBe('snapshot');
+    if(input.action==='removeMember') {
+      status='revoked';
+      return {removed:true};
+    }
+    expect(input.action).toBe('startInvalidation');
+    ticket=input.requestId;
+    return {requestId:ticket,step:0,total:12,invalidated:0,finished:false};
+  });
+  const records={'projects/signed/applications/sam':{...applicant,status:'accepted'}};
+  await signIn(page,{profile,projects:[signedStudy],admin:true,canModerateMembers:true,canBrowseSiteMembers:true,records});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'View members',exact:true}).click();
+  const dialog=page.locator('#members-dialog');
+  await dialog.getByRole('button',{name:'View profile for Sam Patel'}).click();
+  const control=label=>dialog.getByRole('button',{name:label,exact:true});
+  const reason=dialog.getByLabel('Reason for the audit log');
+  await control('Activity history').click();
+  await expect(dialog.locator('.member-actions')).toBeHidden();
+  await control('Profile').click();
+  await control('Invalidate votes').click();
+  await expect(dialog).toContainText('Invalidate 12 votes by Sam Patel?');
+  await expect(control('Invalidate 12 votes')).toBeDisabled();
+  await reason.fill('  ');
+  await expect(control('Invalidate 12 votes')).toBeDisabled();
+  await expect(dialog).toContainText('Their access stays the same.');
+  await expect(dialog.locator('.member-actions')).toBeVisible();
+  await checkLayout(page);
+  await control('Cancel').click();
+  expect(calls.filter(c=>c.action)).toHaveLength(1);
+  await control('Remove from project').click();
+  await expect(dialog).toContainText('Remove Sam Patel?');
+  await expect(dialog).toContainText('existing votes will stay intact');
+  await expect(control('Confirm removal')).toBeDisabled();
+  await reason.fill('Synthetic test');
+  await control('Confirm removal').click();
+  await expect(dialog).toContainText('Removed from Members study.');
+  await expect(control('Remove from project')).toHaveCount(0);
+  expect(calls.at(-1).action).toBe('removeMember');
+  await control('Invalidate votes').click();
+  await expect(dialog).toContainText('They’ll stay removed.');
+  await reason.fill('Synthetic test');
+  await control('Invalidate 12 votes').click();
+  await expect(dialog).toContainText('12 votes invalidated. 4 photos reopened.');
+  expect(calls.filter(c=>c.action==='advanceInvalidation').map(c=>c.step)).toEqual([0,1]);
+  expect((await readState(page)).writes).toEqual([]);
+  await update(page,{canModerateMembers:false});
+  await page.evaluate(()=>window.refreshRole());
+  await expect(dialog).toBeHidden();
+  await expect(dialog).toBeEmpty();
+});
+
+test('project moderation can resume a confirmed correction from revoked applications and shows when no votes remain',async({page})=>{
+  let finished=false;
+  const calls=await mockDirectory(page,input=>{
+    if (input.action==='memberPreview') return finished?{status:'revoked',total:0}:
+      {status:'revoked',job:{requestId:'old',step:1,total:11,invalidated:10,finished:false}};
+    expect(input).toEqual({project:'signed',member:'sam',action:'advanceInvalidation',requestId:'old',step:1});
+    finished=true;
+    return {requestId:'old',step:2,total:11,invalidated:11,reopened:1,detached:0,finished:true};
+  });
+  await adminQueue(page,{'projects/signed/applications/sam':{...applicant,status:'revoked'}},{canModerateMembers:true});
+  await choose(page,'Revoked');
+  await reviewDialog(page).locator('summary').click();
+  await choose(page,'Manage votes');
+  const dialog=page.locator('#members-dialog');
+  await dialog.getByText('Invalidate votes',{exact:true}).click();
+  await expect(dialog).toContainText('10 of 11 votes by Sam Patel');
+  await dialog.getByText('Resume invalidation').click();
+  await expect(dialog).toContainText('11 votes invalidated. 1 photo reopened.');
+  await dialog.getByText('Invalidate votes',{exact:true}).click();
+  await expect(dialog).toContainText('Sam Patel has no active votes');
+  expect(calls.filter(c=>c.action==='startInvalidation')).toHaveLength(0);
+  await checkLayout(page);
 });

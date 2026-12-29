@@ -123,7 +123,7 @@ export function onSnapshot(path, options, change, fail) {
     change({
       metadata: { fromCache: !!state.cached, hasPendingWrites: !!state.pending },
       exists: () => !!state.admin,
-      data: () => ({ canApproveOwnApplications: state.canApproveOwnApplications, canBrowseSiteMembers:state.canBrowseSiteMembers }),
+      data: () => ({ canApproveOwnApplications: state.canApproveOwnApplications, canBrowseSiteMembers:state.canBrowseSiteMembers, canModerateMembers:state.canModerateMembers }),
     });
   };
   window.refreshRole = refresh;

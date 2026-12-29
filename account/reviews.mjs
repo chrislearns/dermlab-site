@@ -1,5 +1,5 @@
 import { describe, eligibleType } from './qualification.mjs?v=19';
-import { portrait } from './members.mjs?v=3';
+import { portrait } from './members.mjs?v=9';
 const states = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', revoked: 'Revoked' };
 
 function node(tag, text = '', style = '') {
@@ -105,6 +105,9 @@ export function applicationReview(api, canApproveOwn = () => false, members, bad
       row.append(summary, submission(data));
       if (data.status === 'accepted' && !watchAssignment) {
         row.append(action('View profile', () => members.open(project, doc.id), 'text member-profile-link'));
+      }
+      if (data.status === 'revoked' && !watchAssignment && members.canManage(doc.id)) {
+        row.append(action('Manage votes', () => members.open(project, doc.id, person), 'text member-profile-link'));
       }
       if (data.attempt > 1) {
         const history = node('div');

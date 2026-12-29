@@ -107,6 +107,13 @@ const projectData = id => ({ id, name: 'Research', type: 'clinical-review', desc
   startDate: new Date('2027-03-01T00:00:00Z') });
 const open = { status: 'active', privacy: 'public', applicationMethod: 'apply', eligibleUserTypes: ['attending'] };
 const entry = (db, id, uid) => doc(db, 'projects', id, 'applications', uid);
+const revoke = (db, id, uid, by) => updateDoc(entry(db,id,uid), {
+  status:'revoked', revokedBy:by, revokedAt:serverTimestamp(),
+});
+async function revokedByService(id, uid) {
+  await assertFails(revoke(user('admin'),id,uid,'admin'));
+  await env.withSecurityRulesDisabled(context=>revoke(context.firestore(),id,uid,'admin'));
+}
 async function applicant(uid) {
   const db = user(uid);
   await setDoc(ref(db, uid), profile());
@@ -184,7 +191,7 @@ test('private invitations gate submission and accepted membership is independent
   await assertSucceeds(api.get(id));
   await assertFails(api.applications(id));
   await assertFails(getDoc(doc(db, 'photos', 'example')));
-  await admin.revoke(id, who.uid, identity('admin'));
+  await revokedByService(id, who.uid);
   await assertFails(api.get(id));
   const outcome = (await api.getApplication(id, who.uid)).data();
   assert.equal(outcome.status, 'revoked');
@@ -240,7 +247,7 @@ test('each project has independent reviewers, decisions and membership. Stale re
   await admin.assignReviewer('first', who.uid);
   await assertFails(api.decide('first', who.uid, who, 'accepted', 1));
   await assertFails(review.decide('first', who.uid, identity('admin'), 'accepted', 1));
-  await assertFails(review.revoke('first', who.uid, reviewer));
+  await assertFails(revoke(db, 'first', who.uid, reviewer.uid));
   const decision = { status: 'accepted', decidedAt: serverTimestamp(), decidedBy: reviewer.uid };
   for (const changes of [{ decidedAt: new Date(0) }, { institution: 'other' }, { status: 'joined' }])
     await assertFails(updateDoc(entry(db, 'first', who.uid), { ...decision, ...changes }));
@@ -252,8 +259,9 @@ test('each project has independent reviewers, decisions and membership. Stale re
   await admin.decide('second', who.uid, identity('admin'), 'accepted', 1);
   assert.equal((await api.getApplication('first', who.uid)).data().status, 'accepted');
   assert.equal((await api.getApplication('second', who.uid)).data().status, 'accepted');
+  await assertFails(revoke(db, 'first', who.uid, reviewer.uid));
   await admin.removeReviewer('first', reviewer.uid);
-  await assertFails(review.revoke('first', who.uid, reviewer));
+  await assertFails(revoke(db, 'first', who.uid, reviewer.uid));
 });
 
 test('reapplication requires continued eligibility, an exact archive and a fresh review', async () => {
@@ -404,6 +412,12 @@ test('only a verified admin with the protected account flag can accept their own
   await grant(false);
   await assertFails(approve());
   await assertFails(updateDoc(role, { canApproveOwnApplications: true }));
+  await assertFails(updateDoc(role, { canModerateMembers: true }));
+  for (const collection of ['memberActions', 'memberModeration']) {
+    const job = doc(db, 'projects', id, collection, 'target');
+    await assertFails(getDoc(job));
+    await assertFails(setDoc(job, {finished:true}));
+  }
   await assertFails(updateDoc(ref(db, who.uid), { canApproveOwnApplications: true, updatedAt: serverTimestamp() }));
   await grant(true);
   await assertFails(service(user(who.uid, false)).decide(id, who.uid, who, 'accepted', 1));
@@ -422,7 +436,7 @@ test('only a verified admin with the protected account flag can accept their own
   assert.equal(saved.decidedBy, who.uid);
   assert.ok(saved.decidedAt);
   await assertFails(approve());
-  await assertFails(api.revoke(id, who.uid, who));
+  await assertFails(revoke(user(who.uid), id, who.uid, who.uid));
 });
 
 test('role requirements, eligibility, frozen applications and server-only tasks', async () => {
@@ -774,7 +788,7 @@ test('a referral is private and can be attributed only once with a brand new app
     await assertFails(setDoc(doc(db,receipt),data));
   }
   assert.equal((await invitee.api.getApplication(id,invitee.who.uid)).data().status,'pending');
-  await admin.revoke(id,by.who.uid,identity('admin'));
+  await revokedByService(id,by.who.uid);
   const another=await applicant('revoked-referral');
   await another.api.apply(id,another.who,[],[],undefined,code);
   await env.withSecurityRulesDisabled(async ctx=>{

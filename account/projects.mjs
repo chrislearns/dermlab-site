@@ -111,10 +111,5 @@ export function projects(db, sdk, record = () => {}) {
         ...(independentReview ? { independentReview: true } : {}),
       }).then(() => record(status === 'accepted' ? 'applicationAccepted' : 'applicationRejected', id));
     },
-    revoke(id, uid, reviewer) {
-      return updateDoc(application(id, uid), {
-        status: 'revoked', revokedBy: reviewer.uid, revokedAt: serverTimestamp(),
-      }).then(() => record('membershipRevoked', id));
-    },
   };
 }
