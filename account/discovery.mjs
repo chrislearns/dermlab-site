@@ -1,5 +1,5 @@
 import { projectPath } from './project-routes.mjs?v=1';
-import { releaseAlerts } from './release-alerts.mjs?v=2';
+import { releaseAlerts, reviewBadge } from './release-alerts.mjs?v=3';
 import { inviteCode, invitation, welcome } from './invites.mjs?v=3';
 import { showGuestLeaderboard, showLeaderboard } from './leaderboard.mjs?v=9';
 import { showContributions } from './contributions.mjs?v=1';
@@ -366,7 +366,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
     management.append(actions);
     if (p.id === screening.project) {
       const url = reviewPath({ ...screening, mode: 'admin' });
-      actions.append(link('Manage photo reviews', url, 'primary'), link('Browse photos', url + '#photos', 'text'));
+      actions.append(link('Manage photo reviews', url, 'primary manage-review'), link('Browse photos', url + '#photos', 'text'));
       const personal = box.querySelector('a.primary');
       if (personal) {
         personal.classList.replace('primary', 'text');
@@ -668,6 +668,7 @@ function taskSummary(user, panel, current, admin, tutorial) {
       showContributions(personal, data.personal);
       if (tutorial) tutorial.hidden = !data.tutorialAvailable;
       if (!admin) return;
+      reviewBadge(panel.querySelector('.manage-review'), data.openAdmin, data.canRelease && data.live?.alerts?.length);
       releaseAlerts(reminder, data.live, data.canRelease);
       if (!data.released || !data.all || !data.queues) {
         // An older service may still return only the latest release during rollout.
@@ -676,7 +677,10 @@ function taskSummary(user, panel, current, admin, tutorial) {
       }
       progress.replaceChildren(...projectProgress(data, (stage, label) => showResults(panel, stage, label, read)));
     } catch {
-      if (current() && admin) releaseAlerts(reminder,null);
+      if (current() && admin) {
+        reviewBadge(panel.querySelector('.manage-review'), 0);
+        releaseAlerts(reminder,null);
+      }
       if (current()) status.replaceChildren(button('Retry progress', load, 'text'));
     }
   }

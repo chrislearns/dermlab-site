@@ -186,8 +186,13 @@ h1 em:empty:after{content:none}
 .location-fields select{width:100%;min-width:0;height:50px;padding:0 12px;border:1px solid #ffffff36;border-radius:12px;background:#161514;color:white;font:400 16px DM,Arial,sans-serif;text-overflow:ellipsis}
 @media(max-width:530px){.location-fields{grid-template-columns:1fr;gap:12px}}
 
-.approval-badge{display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;height:21px;min-width:21px;padding:0 6px;margin-left:6px;border-radius:99px;color:white;background:#ef263b;box-shadow:0 0 0 2px #181414;font:650 12px/1 DM,Arial,sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums;pointer-events:none}
-#admin-view{position:relative}
+.approval-badge,#proposal-count:not(.unavailable),.review-badge{display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;height:21px;min-width:21px;padding:0 6px;margin-left:6px;border-radius:99px;color:white;background:#ef263b;box-shadow:0 0 0 2px #181414;font:650 12px/1 DM,Arial,sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums;pointer-events:none}
+#admin-view,#my-projects{position:relative}
+#my-projects .approval-badge{position:absolute;top:-8px;right:-2px;margin:0}
+#home .project-actions .review-badge{position:absolute;top:-6px;right:-4px}
+#home .project-actions .manage-review{position:relative}
+#home .project-actions .manage-review[data-release]:has(.review-badge):after{left:3px;right:auto}
+#home .project-actions .manage-review[data-release]:after{content:"";position:absolute;right:3px;top:1px;width:12px;height:12px;border-radius:50%;background:#ef263b;box-shadow:0 0 0 2px #171413}
 #admin-view .approval-badge{position:absolute;right:-7px;top:-7px;margin:0;height:23px;min-width:23px;font-size:13px}
 #project-list .approval-badge,.review-tools .approval-badge{margin-left:0}
 .review-tools button:has(.approval-badge){gap:7px}
@@ -197,4 +202,5 @@ h1 em:empty:after{content:none}
 .release-alerts:not([hidden]){display:grid;gap:5px;margin:17px 0;border:1px solid #ff906057;background:#ff81451a;border-radius:16px;padding:15px 18px;color:#e9dfd8;font:400 14px/1.4 DM,Arial,sans-serif}
 .release-alerts strong{font:580 17px/1.25 DM,Arial,sans-serif;letter-spacing:-.02em;color:#ffb086}
 .release-alerts strong:before{content:"";display:inline-block;vertical-align:2px;margin-right:9px;width:9px;height:9px;border-radius:50%;background:#ff4a50}
-#admin-view.release-due:not(:has(.approval-badge)):after{content:"";position:absolute;top:-2px;right:0;width:13px;height:13px;border-radius:50%;background:#ff3548;box-shadow:0 0 0 2px #151313}
+#admin-view.release-due:after{content:"";position:absolute;top:-2px;right:0;width:13px;height:13px;border-radius:50%;background:#ff3548;box-shadow:0 0 0 2px #151313}
+#admin-view.release-due:has(.approval-badge):after{left:0;right:auto;width:10px;height:10px}

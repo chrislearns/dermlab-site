@@ -143,6 +143,15 @@ service cloud.firestore {
         request.resource.data.keys().hasOnly(['readAt']) &&
         request.resource.data.readAt == request.time &&
         exists(/databases/$(database)/documents/collaborationProposals/$(id));
+      allow delete: if ownReceipt() &&
+        getAfter(/databases/$(database)/documents/projectAdmins/$(uid)/proposalInbox/lastUnread).data.unreadAt == request.time;
+    }
+
+    match /projectAdmins/{uid}/proposalInbox/lastUnread {
+      allow get: if admin() && uid == request.auth.uid;
+      allow create, update: if admin() && uid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['unreadAt']) &&
+        request.resource.data.unreadAt == request.time;
     }
 
     // Create the immutable index and private message in one batch. Only the

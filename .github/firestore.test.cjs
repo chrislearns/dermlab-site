@@ -739,6 +739,8 @@ test('collaboration proposals are atomic, profile-bound and private with per-adm
     await assertFails(getDocs(query(collection(peer,index),limit(20))));
     await assertFails(sdk.getCountFromServer(collection(peer,index)));
     await assertFails(proposals(peer,sdk).markRead('admin',id));
+    await assertFails(proposals(peer,sdk).markUnread('admin',id));
+    await assertFails(getDoc(doc(peer,'projectAdmins/admin/proposalInbox/lastUnread')));
   }
   await assertFails(getDocs(collection(a,key+'/private')));
   await assertFails(updateDoc(doc(a,body),{message:'replacement'}));
@@ -767,6 +769,41 @@ test('collaboration proposals are atomic, profile-bound and private with per-adm
     },()=>{});
   }).finally(()=>stop?.());
   assert.deepEqual([...new Set(notifications)],[1,0]);
+  const signal='projectAdmins/admin/proposalInbox/lastUnread';
+  await assertFails(inbox.markUnread('coadmin',id));
+  await assertFails(second.markUnread('admin',id));
+  await assertFails(getDoc(doc(user('coadmin'),signal)));
+  await assertFails(setDoc(doc(a,signal),{unreadAt:new Date(0)}));
+  await assertFails(setDoc(doc(a,signal),{unreadAt:serverTimestamp(),extra:'invalid'}));
+  await assertFails(deleteDoc(doc(a,'projectAdmins/admin/readProposals/'+id)));
+  await assertFails(deleteDoc(doc(a,body)));
+  const recent=randomUUID();
+  await assertSucceeds(send.submit(recent,who,profile(),'Another proposal',message));
+  await assertSucceeds(inbox.markRead('admin',recent));
+  // Changing an older receipt must reach the badge even when the top read receipt is unchanged.
+  let sent=false;
+  await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('No unread notification for an older receipt')),8000);
+    stop=inbox.watch('admin',(unread,total)=>{
+      if(total===2 && unread===0 && !sent){
+        sent=true;
+        inbox.markUnread('admin',id).catch(reject);
+      }
+      if(sent && total===2 && unread===1){clearTimeout(timer);resolve();}
+    },()=>{});
+  }).finally(()=>stop?.());
+  const rows=(await inbox.page('admin')).rows;
+  assert.equal(rows.find(row=>row.id===id).unread,true);
+  assert.equal(rows.find(row=>row.id===recent).unread,false);
+  assert.equal((await second.page('coadmin')).rows.find(row=>row.id===id).unread,false);
+  assert.deepEqual(await inbox.read(id),author);
+  assert.deepEqual(Object.keys((await getDoc(doc(a,signal))).data()),['unreadAt']);
+  await assertSucceeds(inbox.markRead('admin',id));
+  assert.equal((await inbox.page('admin')).rows.some(row=>row.unread),false);
+  await env.withSecurityRulesDisabled(async context=>{
+    await deleteDoc(doc(context.firestore(),'projectAdmins/coadmin'));
+  });
+  await assertFails(second.markUnread('coadmin',id));
 });
 
 test('unlisted active projects allow one guest lookup, signed-in discovery, and no anonymous enumeration', async () => {

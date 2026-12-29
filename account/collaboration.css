@@ -1,8 +1,8 @@
 #admin-actions{display:flex;align-items:center;gap:12px;margin-top:26px;flex-wrap:wrap}
 #admin-actions #project-new{margin:0}
-#proposal-inbox{border:1px solid #ffffff4d;padding:9px 16px;min-height:44px;border-radius:30px;background:#141313ba;font-size:15px;font-weight:530}
+#proposal-inbox{position:relative;border:1px solid #ffffff4d;padding:9px 16px;min-height:44px;border-radius:30px;background:#141313ba;font-size:15px;font-weight:530}
 #proposal-inbox:hover{border-color:var(--accent)}
-#proposal-count,.idea-unread{padding:3px 10px;border-radius:22px;color:#150e0c;background:#ff946e;font-size:13px;font-weight:600;white-space:nowrap}
+.idea-unread{padding:3px 10px;border-radius:22px;color:#150e0c;background:#ff946e;font-size:13px;font-weight:600;white-space:nowrap}
 .proposing:is([data-screen=signin],[data-screen=propose]) h1{font-size:clamp(47px,5.3vw,86px)}
 .proposing:is([data-screen=signin],[data-screen=propose]) h1 em{display:block}
 #proposal-section{margin-top:32px}
@@ -43,3 +43,21 @@
   #proposal-inbox svg{display:none}
 }
 @media(max-width:365px){#admin-actions{align-items:stretch;flex-direction:column}}
+
+#proposal-count:not(.unavailable){position:absolute;right:-7px;top:-7px;min-width:23px;height:23px;margin:0}
+#proposal-count.unavailable{font-size:12px;color:var(--muted)}
+.idea-a11y{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#proposal-dialog:not([data-can-unread]) .idea-mark{display:none}
+.idea-row{position:relative}
+.idea-mark{position:absolute;top:12px;right:27px;min-height:38px;line-height:1.25;padding:6px 10px;border-radius:20px;color:#ffc3ad;border:1px solid #ffac8c42;background:#ff926610;font-size:13px;font-weight:530}
+.idea-mark:hover{background:#ff926622;border-color:var(--accent)}
+.idea-mark:disabled{opacity:.6}
+[data-can-unread] .idea-row:has(.idea-mark:not([hidden])) .idea-title{padding-right:122px}
+@media(max-width:410px){
+  [data-can-unread] .idea-row:has(.idea-mark:not([hidden])) .idea-title{padding-right:0}
+  [data-can-unread] #proposal-list .idea-row:has(.idea-mark:not([hidden])) summary{padding-bottom:56px;position:relative}
+  .idea-row .idea-mark{top:auto;left:0;right:auto;bottom:10px}
+  .idea-row:has(details[open]) .idea-mark{bottom:30px;left:16px}
+  [data-can-unread] .idea-row:has(details[open]) .idea-content{padding-bottom:68px}
+  [data-can-unread] #proposal-list .idea-row:has(.idea-mark:not([hidden])) details[open] summary{padding-bottom:18px}
+}

@@ -40,3 +40,24 @@ export function releaseAlerts(host, data, canRelease = true) {
   if (!ready && canRelease) add('span', 'You can release more photos now. Unfinished photos will stay in review.');
   else if (canRelease) add('span', 'Review the next batch and confirm its release when ready.');
 }
+
+// A number is a live count of actionable cases. A dot signals release work.
+export function reviewBadge(control, cases, release = false) {
+  if (!control) return;
+  control.querySelector('.review-badge')?.remove();
+  control.toggleAttribute('data-release', !!release);
+  const labels = [];
+  if (Number.isInteger(cases) && cases > 0) {
+    const badge = document.createElement('span');
+    badge.className = 'review-badge';
+    badge.setAttribute('aria-hidden', 'true');
+    badge.textContent = cases > 99 ? '99+' : String(cases);
+    control.append(badge);
+    labels.push(cases.toLocaleString() + (cases === 1 ? ' photo needs admin review' : ' photos need admin review'));
+  }
+  if (release) labels.push('Batch release needs attention');
+  for (const attr of ['aria-description', 'title']) {
+    if (labels.length) control.setAttribute(attr, labels.join(', '));
+    else control.removeAttribute(attr);
+  }
+}

@@ -102,8 +102,12 @@ export function onSnapshot(path, options, change, fail) {
     queueMicrotask(refresh);
     return () => { delete window.refreshMessages; };
   }
-  if (typeof path !== 'string') {
-    if (!state.admin || path.count!==1) throw Error('Unauthorized listener');
+  if (path === 'projectAdmins/sample/proposalInbox/lastUnread' && state.oldProposalRules) {
+    queueMicrotask(()=>fail({code:'permission-denied'}));
+    return ()=>{};
+  }
+  if (typeof path !== 'string' || path === 'projectAdmins/sample/proposalInbox/lastUnread') {
+    if (!state.admin || (typeof path !== 'string' && path.count!==1)) throw Error('Unauthorized listener');
     const refresh=()=>change({metadata:{fromCache:false,hasPendingWrites:false}});
     notifications.add(refresh);
     queueMicrotask(refresh);
@@ -143,14 +147,17 @@ export function writeBatch() {
   const writes = [];
   return {
     set: (path, data) => writes.push({ path, data }),
+    delete: path => writes.push({path, deleted:true}),
     async commit() {
       if (state.writeFails) throw new Error('Write failed');
       state.records ??= {};
       for (const { path, data } of writes) {
-        if (path === 'profiles/sample') state.profile = data;
+        if (data === undefined) delete state.records[path];
+        else if (path === 'profiles/sample') state.profile = data;
         else state.records[path] = data;
       }
       state.writes.push(...writes);
+      if(writes.some(w=>w.path.startsWith('projectAdmins/')))window.refreshInbox?.();
     },
   };
 }

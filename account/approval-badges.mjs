@@ -11,6 +11,57 @@ export function approvalBadges(api) {
     memberProject,
     alertVersion = 0;
   const adminButton = document.getElementById('admin-view');
+  const homeButton = document.getElementById('my-projects');
+  let personalHome = false,
+    homeVisible = false,
+    unread = 0,
+    pending = '',
+    homeVersion = 0;
+
+  function navigation() {
+    const proposalLabel = unread + (unread === 1 ? ' unread proposal' : ' unread proposals');
+    paint(homeButton, scope && !homeVisible && unread, proposalLabel);
+    if (!personalHome) return;
+    const count = (Number.parseInt(pending, 10) || 0) + unread;
+    const label = [unread && proposalLabel, pending && applicationLabel(pending)].filter(Boolean).join(', ');
+    paint(adminButton, count ? String(count) + (pending.endsWith('+') ? '+' : '') : '', label);
+  }
+  function proposals(count) {
+    unread = count;
+    navigation();
+  }
+  // Count active projects in small groups. Stop at the badge cap. No
+  // application lists or proposal contents are needed on the personal home.
+  async function homeCounts() {
+    if (!personalHome || document.hidden) return;
+    const revision = ++homeVersion;
+    let total = 0,
+      cursor,
+      capped = false;
+    try {
+      do {
+        const { docs } = await api.list(cursor);
+        if (revision !== homeVersion) return;
+        const active = docs.filter((doc) => doc.data().status === 'active');
+        for (let i = 0; i < active.length && !capped; i += 6) {
+          const counts = await Promise.all(
+            active.slice(i, i + 6).map((doc) => api.pendingCount(doc.id, canDecideOwn ? null : uid)),
+          );
+          if (revision !== homeVersion) return;
+          for (const value of counts) {
+            total += Number.parseInt(value, 10) || 0;
+            capped ||= value.endsWith('+') || total >= 50;
+          }
+        }
+        cursor = docs.length === 50 && docs.at(-1);
+      } while (cursor && !capped);
+      pending = total ? String(Math.min(total, 50)) + (capped ? '+' : '') : '';
+    } catch {
+      if (revision !== homeVersion) return;
+      pending = '';
+    }
+    navigation();
+  }
   function clearAlert() {
     adminButton.classList.remove('release-due');
     adminButton.removeAttribute('title');
@@ -31,10 +82,10 @@ export function approvalBadges(api) {
         body: JSON.stringify({ ...screening, admin: true, action: 'progress', allReleased: true }),
       });
       if (!result.ok) throw Error();
-      const { live } = await result.json();
+      const { live, canRelease, openAdmin } = await result.json();
       if (version !== alertVersion) return;
       clearAlert();
-      if (live?.alerts?.length) {
+      if ((canRelease && live?.alerts?.length) || openAdmin > 0) {
         adminButton.classList.add('release-due');
         adminButton.title = 'Photo review update available in Admin';
       }
@@ -43,11 +94,17 @@ export function approvalBadges(api) {
     }
   }
 
-  function paint(control, value) {
+  function applicationLabel(value) {
+    return value + (value === '1' ? ' pending application' : ' pending applications');
+  }
+
+  function paint(control, value, label = applicationLabel(value)) {
     let dot = control.querySelector('.approval-badge');
     if (!value) {
       dot?.remove();
       control.removeAttribute('aria-description');
+      if (control === homeButton || (control === adminButton && !control.classList.contains('release-due')))
+        control.removeAttribute('title');
       return;
     }
     if (!dot) {
@@ -57,10 +114,8 @@ export function approvalBadges(api) {
       control.append(dot);
     }
     dot.textContent = value;
-    control.setAttribute(
-      'aria-description',
-      value + (value === '1' ? ' pending application' : ' pending applications'),
-    );
+    control.setAttribute('aria-description', label);
+    if (control === homeButton || (control === adminButton && personalHome)) control.title = label;
   }
 
   async function refresh(id) {
@@ -101,6 +156,7 @@ export function approvalBadges(api) {
   }
 
   function refreshAll() {
+    homeCounts();
     if (!document.hidden) for (const id of projects.keys()) refresh(id);
     reviewAlert();
   }
@@ -110,11 +166,17 @@ export function approvalBadges(api) {
     if (event.persisted) refreshAll();
   });
 
-  function show(account, project, own, adminView) {
+  function show(account, project, own, adminView, home) {
     user = account;
-    const next = user ? [user.uid, project, own, adminView].join('/') : '';
-    if (scope === next) return;
+    const next = user ? [user.uid, project, own, adminView, home].join('/') : '';
+    if (scope === next) return navigation();
     scope = next;
+    homeVersion++;
+    pending = '';
+    if (!user || uid !== user.uid) unread = 0;
+    homeVisible = !!home;
+    personalHome = !!user && homeVisible && !adminView;
+    paint(adminButton, '');
     clearInterval(timer);
     alertVersion++;
     clearAlert();
@@ -122,11 +184,13 @@ export function approvalBadges(api) {
     reviewAlert();
     for (const entry of projects.values()) for (const control of entry.controls) paint(control, '');
     projects.clear();
+    navigation();
     if (!scope) return;
     uid = user.uid;
     canDecideOwn = own;
-    if (project) mark(project, document.getElementById('admin-view'));
+    if (project) mark(project, adminButton);
+    homeCounts();
     timer = setInterval(refreshAll, 45000);
   }
-  return { show, mark, refresh };
+  return { show, mark, refresh, proposals };
 }

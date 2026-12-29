@@ -442,3 +442,7 @@ input:focus,select:focus{outline:2px solid var(--accent)}
   .mail-actions button{flex:1 1 auto}
   .mail-actions .action{padding:0 12px}
 }
+
+#resolveCases .review-badge{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;height:22px;min-width:22px;margin-left:7px;padding:0 6px;font-size:12px;font-weight:650;letter-spacing:0;color:white;border-radius:20px;background:#ef263b}
+#release[data-release]{position:relative}
+#release[data-release]:after{content:"";position:absolute;right:1px;top:0;width:13px;height:13px;background:#ef263b;box-shadow:0 0 0 2px #181414;border-radius:50%}

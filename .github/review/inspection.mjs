@@ -136,7 +136,7 @@ async function progress(ctx, { focus, allReleased, stage }) {
     const personal = await contributions(ctx, tx);
     if (allReleased === true) {
       requireThat(focus === undefined, 400, 'Select one progress view.');
-      const { openAdmin, ...summary } = await projectProgress(tx, task, ctx.store.counts, (await releasedBatches(ctx, tx)).docs);
+      const summary = await projectProgress(tx, task, ctx.store.counts, (await releasedBatches(ctx, tx)).docs);
       return { personal, ...summary };
     }
     if (!task.current) return { batch: null, personal };

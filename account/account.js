@@ -4,11 +4,11 @@ import { dermLabApp } from './firebase-app.mjs?v=1';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
 import { messages } from './messages.mjs?v=3';
-import { approvalBadges } from './approval-badges.mjs?v=3';
+import { approvalBadges } from './approval-badges.mjs?v=4';
 import { projects } from './projects.mjs?v=23';
 import { profilePhoto } from './profile-photo.mjs?v=1';
-import { collaboration } from './collaboration.mjs?v=2';
-import { discovery } from './discovery.mjs?v=32';
+import { collaboration } from './collaboration.mjs?v=3';
+import { discovery } from './discovery.mjs?v=33';
 import { overview } from './overview.mjs?v=21';
 import { applicationReview } from './reviews.mjs?v=23';
 import { memberDirectory } from './members.mjs?v=10';
@@ -40,11 +40,11 @@ async function initialize() {
   });
   let lastPage;
   const api = projects(database, firestore, (event,id) => { void track(auth.currentUser,event,id); });
-  const showCollaboration = collaboration(database, firestore, () => auth.currentUser);
+  const badges = approvalBadges(api);
+  const showCollaboration = collaboration(database, firestore, () => auth.currentUser, badges.proposals);
   const members = memberDirectory(api, () => isAdmin && adminView && savedProfile ? auth.currentUser : null,
     () => canBrowseSiteMembers, () => canModerateMembers);
   get('site-members').onclick = () => members.open(null);
-  const badges = approvalBadges(api);
   const inbox = messages(database);
   let resumeMessages = location.pathname === '/messages/';
   get('messages').addEventListener('close', () => {
@@ -194,13 +194,14 @@ async function initialize() {
     signIn.hidden = loading || !!user;
     get('new-member').hidden = signup || proposing;
     get('returning').hidden = !signup;
-    badges.show(isAdmin && savedProfile && (id || adminHome) ? user : null, id || '', canApproveOwnApplications, adminView);
+    const adminUser = isAdmin && savedProfile && !loading ? user : null;
+    badges.show(adminUser, id || '', canApproveOwnApplications, adminView, home);
     showDiscovery(screen, id || '', savedProfile ? { user, profile: savedProfile, admin: isAdmin && adminView } : null);
     showProjects(adminHome);
     get('admin-actions').hidden = !adminHome;
     get('site-members').hidden = !(adminHome && isAdmin && canBrowseSiteMembers);
     showCollaboration(screen === 'propose' ? {user, profile:savedProfile} : undefined,
-      adminHome && isAdmin ? user.uid : undefined);
+      adminUser?.uid, adminHome);
     get('role-note').hidden = !editing || !adminView;
     profile.hidden = !(editing || enrolling);
     get('profile-updates').hidden = !(enrolling && updating);
