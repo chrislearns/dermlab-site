@@ -45,7 +45,7 @@ grant any clinical permission.
 
 ## Project members and phone numbers
 
-In the admin overview, expand a project and choose **View members**. The project landing page offers the same action. Search by name, role or institution and choose a member to open the current profile. The Accepted tab also offers thumbnails and **View profile** for admins. The application email and approved role come from the accepted record. Editing a profile does not change the approved role.
+In the admin overview, expand a project and choose **View members**. The project landing page offers the same action. Choose a user type above the onboarding diagram to see that group’s counts and members. The filter uses the current profile type, falling back to the application if needed. Select **All user types** to clear it. You can combine it with a stage in the diagram or a search by name, role or institution. The same filter is available in the restricted site directory. Choose a member to open their profile. The Accepted tab also offers thumbnails and **View profile** for admins. The application email and approved role come from the accepted record. Editing a profile does not change the approved role.
 
 The authenticated `/project-members` handler checks the calling account, admin grant and the selected project's accepted memberships on each read. It returns up to 40 summaries per page, or a batch of thumbnails for up to 50 accepted rows. Only the individual member response includes contact details. The owner keeps direct access to the profile and original image. Application reviewers do not inherit admin profile access.
 

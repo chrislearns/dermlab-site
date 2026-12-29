@@ -11,7 +11,7 @@ const started = member => member.reviewed;
 const pending = member => !member.onboarded;
 const waiting = member => !member.reviewed;
 
-export function memberFlow(host, members, filter) {
+export function memberFlow(host, members, filter, current) {
   host.replaceChildren();
   host.classList.remove('flow-filtered');
   host.hidden = !members.length;
@@ -32,19 +32,24 @@ export function memberFlow(host, members, filter) {
   selected.className = 'flow-selected';
   selected.setAttribute('role', 'status');
   const controls = [];
-  let current;
-  function choose(control, title, test) {
-    current = control === current || test === all ? null : control;
-    for (const node of controls) node.setAttribute('aria-pressed', String(current ? current === node : node === reset));
+  // Keep the chosen stage across changes to the user type, even when
+  // its ribbon has no members and disappears from the current chart.
+  function markSelection() {
+    for (const {node, title} of controls) {
+      node.setAttribute('aria-pressed', String(current ? title === current.title : node === reset));
+    }
     host.classList.toggle('flow-filtered', !!current);
-    selected.textContent = current ? title + ' · ' + count(test).toLocaleString() : '';
-    filter(current ? test : all);
+    selected.textContent = current ? current.title + ' · ' + count(current.test).toLocaleString() : '';
+  }
+  function choose(title, test) {
+    current = title === current?.title || test === all ? null : { title, test };
+    markSelection();
+    filter(current);
   }
   function wire(node, title, test, n) {
     node.setAttribute('aria-label', title + ' (' + n.toLocaleString() + ')');
-    node.setAttribute('aria-pressed', String(test === all));
-    node.addEventListener('click', () => choose(node, title, test));
-    controls.push(node);
+    node.addEventListener('click', () => choose(title, test));
+    controls.push({node, title});
   }
   function step(parent, label, title, test, tone) {
     const n = count(test);
@@ -66,7 +71,7 @@ export function memberFlow(host, members, filter) {
   clear.type = 'button';
   clear.className = 'flow-reset';
   clear.textContent = 'Show all';
-  clear.onclick = () => choose(reset, '', all);
+  clear.onclick = () => choose('', all);
   const hint = document.createElement('span');
   hint.className = 'flow-hint';
   hint.textContent = 'Select a flow';
@@ -93,7 +98,7 @@ export function memberFlow(host, members, filter) {
     band.onkeydown = event => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        choose(band, title, test);
+        choose(title, test);
       }
     };
     chart.append(band);
@@ -114,7 +119,7 @@ export function memberFlow(host, members, filter) {
   function node(x, y, n, tone) {
     if (!n) return;
     const bar = svg('rect', { x, y, width: 10, height: unit * n, rx: 3, class: 'flow-' + tone });
-    const control = controls.find(item => item.tagName === 'BUTTON' && item.classList.contains('flow-' + tone));
+    const control = controls.find(({node}) => node.tagName === 'BUTTON' && node.classList.contains('flow-' + tone)).node;
     bar.addEventListener('click', () => control.click());
     chart.append(bar);
   }
@@ -123,5 +128,6 @@ export function memberFlow(host, members, filter) {
   node(235, mid[1], total - finished, 'pending');
   node(461, end[0], reviewing, 'started');
   node(461, end[1], total - reviewing, 'waiting');
+  markSelection();
   host.append(top, chart, bottom, selected);
 }

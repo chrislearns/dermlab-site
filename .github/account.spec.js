@@ -1577,6 +1577,35 @@ test('the directory grant adds recent activity and history to project members an
   await expect(dialog).toBeEmpty();
 });
 
+test('user type searches additional member pages and keeps the filter when returning from a profile', async ({page})=>{
+  const calls=await mockDirectory(page);
+  const records={'projects/signed/applications/mel':{...applicant,status:'accepted'}};
+  await signIn(page,{profile,projects:[signedStudy],admin:true,records});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'View members',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Project members'});
+  const type=dialog.getByLabel('Filter by user type');
+  const names=dialog.locator('.member-row strong');
+  await expect(names).toHaveText(['Sam Patel']);
+  await expect(type).toHaveValue('');
+  await type.selectOption({label:'AI Engineer'});
+  await expect(names).toHaveText(['Mélanie Lee']);
+  expect(calls).toEqual([{project:'signed'},{project:'signed',after:'sam'}]);
+  await names.first().click();
+  await expect(dialog.locator('#member-name')).toHaveText('Mélanie Lee');
+  await dialog.getByRole('button',{name:'← Members'}).click();
+  await expect(type).toHaveValue('ai_engineer');
+  await expect(names).toHaveText(['Mélanie Lee']);
+  await type.selectOption('medical');
+  await expect(dialog).toContainText('No matching members.');
+  await expect(dialog.locator('.member-count')).toHaveText('0 of 2');
+  await type.selectOption({label:'All user types'});
+  await expect(names).toHaveCount(2);
+  expect(calls).toHaveLength(3);
+  await expect(dialog.getByLabel('Sort project members')).toHaveCount(0);
+});
+
 test('admins can search approved members, open a private profile, return and lose access immediately',async({page})=>{
   const calls=await mockDirectory(page);
   const records=Object.fromEntries(['sam','mel'].map(id=>['projects/signed/applications/'+id,{...applicant,status:'accepted'}]));
@@ -2058,8 +2087,8 @@ test('a direct project visit resumes after an existing member completes their pr
 
 test('all site members are sorted across pages and protected by a separate revocable grant', async ({page})=>{
   const people=[
-    {id:'first',firstName:'Cara',lastName:'Anders',country:'US',state:'PA',city:'York',lastActive:1700000000000},
-    {id:'second',firstName:'Zoe',lastName:'Baker',country:'CA',city:'Toronto',lastActive:1720000000000},
+    {id:'first',firstName:'Cara',lastName:'Anders',role:'resident',country:'US',state:'PA',city:'York',lastActive:1700000000000},
+    {id:'second',firstName:'Zoe',lastName:'Baker',role:'other',other:'Resident coordinator',country:'CA',city:'Toronto',lastActive:1720000000000},
     {id:'third',firstName:'Anna',lastName:'Chen',lastActive:null},
   ];
   const requests=[];
@@ -2086,6 +2115,13 @@ test('all site members are sorted across pages and protected by a separate revoc
   const names=dialog.locator('.member-row strong');
   await expect(names).toHaveText(['Zoe Baker','Cara Anders','Anna Chen']);
   expect(requests).toEqual([{},{after:'first'}]);
+  const type=dialog.getByLabel('Filter by user type');
+  await type.selectOption('other');
+  await expect(names).toHaveText(['Zoe Baker']);
+  await type.selectOption('resident');
+  await expect(names).toHaveText(['Cara Anders']);
+  await type.selectOption('');
+  expect(requests).toHaveLength(2);
   const sort=dialog.getByLabel('Sort site members');
   await sort.selectOption('name');
   await expect(names).toHaveText(['Anna Chen','Cara Anders','Zoe Baker']);
@@ -2185,7 +2221,8 @@ test('admin progress handles empty, fully resolved and rolling deployments witho
 
 test('admins can filter the complete member roster by onboarding, reviews or a connecting flow', async ({page}) => {
   const people = ['Ada','Ben','Chen','Devi','Evan'].map((firstName,i) => ({
-    id:'flow-'+i,firstName,lastName:'Example',role:'resident',onboarded:i<3,reviewed:i===0||i===1||i===3,
+    id:'flow-'+i,firstName,lastName:'Example',role:['medical','resident','resident','attending','medical'][i],
+    onboarded:i<3,reviewed:i===0||i===1||i===3,
   }));
   const records = Object.fromEntries(people.map(p=>['projects/signed/applications/'+p.id,{...applicant,status:'accepted'}]));
   let firstPage = true;
@@ -2218,6 +2255,26 @@ test('admins can filter the complete member roster by onboarding, reviews or a c
   const top = flow.locator('.flow-steps').first();
   await expect(top.locator('b')).toHaveText(['5','3','3']);
   await expect(flow.locator('svg path')).toHaveCount(6);
+  const type = dialog.getByLabel('Filter by user type');
+  await type.selectOption({label:'Resident physician'});
+  await expect(top.locator('b')).toHaveText(['2','2','1']);
+  await expect(rows).toHaveText(['Ben Example','Chen Example']);
+  await expect(dialog.locator('.member-count')).toHaveText('2 of 5');
+  await flow.getByRole('button',{name:'Onboarded · No reviews (1)'}).press('Enter');
+  await expect(rows).toHaveText(['Chen Example']);
+  await type.selectOption({label:'Attending physician'});
+  await expect(top.locator('b')).toHaveText(['1','0','1']);
+  await expect(rows).toHaveCount(0);
+  await expect(flow.locator('.flow-selected')).toHaveText('Onboarded · No reviews · 0');
+  await flow.getByRole('button',{name:'Show all'}).click();
+  await expect(rows).toHaveText(['Devi Example']);
+  await type.selectOption({label:'Medical student'});
+  await expect(top.locator('b')).toHaveText(['2','1','1']);
+  await dialog.getByRole('searchbox').fill('Evan');
+  await expect(rows).toHaveText(['Evan Example']);
+  await dialog.getByRole('searchbox').fill('');
+  await type.selectOption('');
+  await expect(top.locator('b')).toHaveText(['5','3','3']);
   await top.getByRole('button',{name:'Onboarding complete (3)'}).click();
   await expect(rows).toHaveText(['Ada Example','Ben Example','Chen Example']);
   await top.getByRole('button',{name:'Started reviewing (3)'}).click();
