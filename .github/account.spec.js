@@ -1927,10 +1927,24 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
       .evaluateAll((nodes,key)=>nodes.map(node=>getComputedStyle(node)[key]),property);
     expect(new Set(sizes).size).toBe(1);
   }
+  const layout=()=>card.locator('.ranking-list').evaluate(list=>[
+    list.scrollHeight, ...Array.from(list.querySelectorAll('.ranking-row'),r=>[r.offsetTop,r.offsetHeight]),
+  ]);
+  const initial=await layout();
   if(isMobile)await green.tap(); else await green.hover();
   await expect(card.locator('.point-explanation')).toContainText('42 finalized credits × 10 points');
+  expect(await layout()).toEqual(initial);
   if(isMobile)await red.tap(); else await red.focus();
   await expect(card.locator('.point-explanation')).toContainText('1 same-tier overturn × 100 points');
+  const tip=card.locator('.point-explanation');
+  await expect(tip).toBeVisible();
+  await expect(tip).toHaveCSS('position','fixed');
+  expect(await layout()).toEqual(initial);
+  const bounds=await tip.boundingBox();
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x+bounds.width).toBeLessThanOrEqual(page.viewportSize().width);
+  if(isMobile)await red.tap();else await page.keyboard.press('Escape');
+  await expect(tip).toBeHidden();
   await expect(card.locator('.ranking-score').first()).toHaveText('325');
   await expect(card.locator('.member-avatar img')).toHaveCount(1);
   await expect(page.locator('.personal-counts strong').first()).toHaveText('456');
@@ -2477,9 +2491,14 @@ test('a changing 27-person admin board refreshes stale pages and keeps the unnum
   await expect(list.locator('.ranking-row:has(~ .ranking-more)')).toHaveCount(25);
   await expect(list.locator('.accuracy-chip')).toHaveText(['97.5% accuracy','— accuracy']);
   const accuracy=list.locator('.accuracy-chip').first();
+  const height=()=>list.locator('.ranking-row').first().evaluate(el=>[el.offsetHeight,el.parentElement.scrollHeight]);
+  const baseHeight=await height();
   if(isMobile) await accuracy.tap(); else await accuracy.hover();
   await expect(list.locator('.point-explanation').first()).toContainText('39 of 40');
+  expect(await height()).toEqual(baseHeight);
+  await expect(list.locator('.point-explanation')).toBeVisible();
   if(isMobile) await accuracy.tap(); else await list.locator('.ranking-score').first().hover({force:true});
+  await expect(list.locator('.point-explanation')).toBeHidden();
   await page.evaluate(()=>{
     const fetch=window.fetch.bind(window);
     window.fetch=(url,opts)=>String(url).endsWith('/review') && JSON.parse(opts.body).after==='old'

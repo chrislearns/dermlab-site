@@ -203,7 +203,6 @@ body:has(.competitions[open]){overflow:hidden}
 
 .ranking-name:has(.accuracy-chip){flex-wrap:wrap;row-gap:4px}
 .ranking-name .accuracy-chip{background:#c0d9fd13;color:#cadffd;border-color:#bcdaff30;max-width:100%;white-space:normal}
-.ranking-row>.point-explanation{grid-column:2/-1}
 :is(.point-change,.accuracy-chip) svg{width:13px;height:13px;flex:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;fill:none}
 :is(.point-change,.accuracy-chip){position:relative;z-index:2;cursor:help;-webkit-tap-highlight-color:transparent}
 :is(.point-change,.accuracy-chip)::after{content:"";position:absolute;inset:-4px -2px}
@@ -214,6 +213,7 @@ body:has(.competitions[open]){overflow:hidden}
 .private-points .point-details{flex-basis:100%;justify-content:flex-end}
 .point-change.earned{color:#9be8c8;border-color:#8ff5c62c;background:#73f5b812}
 .point-change.deducted{color:#ffaaa5;border-color:#ff7d7d33;background:#ff626219}
-.point-explanation{flex-basis:100%;font:450 13px/1.45 DM,Arial,sans-serif;color:#e5ded7;padding:3px 0 5px;text-align:left}
-.point-explanation:empty{display:none}
+.point-explanation{position:fixed;inset:auto;z-index:20;box-sizing:border-box;margin:0;width:max-content;max-width:min(256px,calc(100vw - 24px));overflow:visible;pointer-events:none;border:0;border-radius:11px;background:#f5f3ee;color:#1c1917;padding:10px 13px;box-shadow:0 6px 22px #0006;font:500 13px/1.42 DM,Arial,sans-serif;text-align:left;letter-spacing:normal}
+.point-explanation::after{content:"";position:absolute;left:var(--tip);bottom:-4px;width:9px;height:9px;transform:translateX(-50%) rotate(45deg);background:inherit}
+.point-explanation.below::after{top:-4px;bottom:auto}
 @media(max-width:400px){.ranking-row .point-details{grid-column:2/-1}}

@@ -94,9 +94,16 @@ async function open(page) {
         state.sentNotice = data;
         return ok({id:'announcement',total:18});
       case 'announcement':
-        return ok({...state.notice,allowed:false,exists:false,entries:[
-          {id:state.notice.id,seq:1,mine:false,sentAt:Date.now(),text:'Update <img src=x> for reviewers'},
+        return ok({...state.notice,allowed:false,exists:false,receipts:state.receipts,entries:[
+          {id:state.notice.id,seq:1,mine:!!state.notice.mine,sentAt:Date.now(),text:state.notice.text || 'Update <img src=x> for reviewers'},
         ]});
+      case 'announcementReaders':
+        expect(data.id).toBe(state.notice.id);
+        expect(data.project).toBe(state.notice.project);
+        state.readerCalls.push(data.after||'first');
+        if (state.readerGate) await state.readerGate;
+        return ok({ ...state.receipts, readers:data.after ? state.later : state.readers,
+          next:!data.after && state.later ? 'older' : null });
       case 'readAnnouncement':
         state.readNotice = data;
         state.notice.unread = 0;
@@ -484,7 +491,50 @@ test('project announcements need a deliberate preview and send and never open a 
   await expect(page.locator('#dm-compose')).toBeHidden();
   await expect(page.locator('#dm-block')).toBeHidden();
   await expect(page.locator('#dm-status')).toContainText('Replies are off');
+  await expect(page.locator('#dm-status')).toContainText('sender can see');
+  await expect(page.locator('.dm-readers')).toHaveCount(0);
   await expect.poll(()=>state.readNotice).toEqual({action:'readAnnouncement',project:'derm',id:'unique'});
   await checkLayout(page);
   if (isMobile) await page.locator('#dm-back').click();
+});
+
+test('a sending admin can see who opened an announcement without showing the list to other accounts',async({page})=>{
+  const state=await open(page);
+  state.canAnnounce=true;
+  state.notice={project:'derm',projectName:'Derm1M Review',announcement:true,firstName:'Announcement',lastName:'',
+    id:'announcement',mine:true,at:Date.now(),preview:'Sent to 18 people',unread:0,text:'The new photo queue is live.'};
+  state.receipts={read:3,total:18};
+  state.readerCalls=[];
+  state.readers=[{name:'Casey Morgan',readAt:Date.now()-60000},{name:'Taylor Chen',readAt:Date.now()-90000}];
+  state.later=[{name:'Lee <img src=x>',readAt:Date.now()-86400000}];
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-list .dm-row').click();
+  const panel=page.locator('.dm-readers');
+  const title=panel.locator('summary');
+  await expect(title).toHaveText('Read by 3 of 18');
+  expect(state.readerCalls).toEqual([]);
+  await title.click();
+  await expect(panel.locator('li span')).toHaveText(['Casey Morgan','Taylor Chen']);
+  await expect(panel.locator('time').first()).toHaveAttribute('datetime',new Date(state.readers[0].readAt).toISOString());
+  await panel.getByText('More readers').click();
+  await expect(panel.locator('li span').last()).toHaveText('Lee <img src=x>');
+  await expect(panel.locator('img')).toHaveCount(0);
+  expect(state.readerCalls).toEqual(['first','older']);
+  state.receipts.read=4;
+  state.readers.unshift({name:'Jordan Patel',readAt:Date.now()});
+  await panel.getByText('Refresh').click();
+  await expect(title).toHaveText('Read by 4 of 18');
+  await expect(panel.locator('li span').first()).toHaveText('Jordan Patel');
+  expect(state.readNotice).toBeUndefined();
+  await checkLayout(page);
+  await title.click();
+  await expect(panel.locator('li')).toHaveCount(0);
+  let release;
+  state.readerGate=new Promise(resolve=>release=resolve);
+  await title.click();
+  await expect(panel.getByRole('status')).toContainText('Loading readers');
+  await page.locator('#dm-close').click();
+  release();
+  await expect(page.locator('#dm-entries')).toBeEmpty();
+  await expect(page.locator('body')).not.toContainText('Jordan Patel');
 });

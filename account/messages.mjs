@@ -292,6 +292,7 @@ export function messages(database, { publicPage = false } = {}) {
       const { threads, next, canAnnounce } = await api('inbox', { after });
       if (session !== active || directory || active.revision !== revision) return;
       active.canAnnounce = canAnnounce === true;
+      if (!active.canAnnounce && chat?.receipts) clearChat();
       for (const item of threads) active.threads.set(item.id, item);
       if (after || !active.extended) active.next = next;
       if (after) active.extended = true;
@@ -465,6 +466,69 @@ export function messages(database, { publicPage = false } = {}) {
     }
   }
 
+  function readerList(current) {
+    const panel = node('details', 'dm-readers');
+    const title = node('summary', '');
+    const heading = node('div', 'dm-line');
+    const refresh = action('Refresh', () => load());
+    const rows = node('ul', '');
+    const status = node('div', 'dm-receipt-status');
+    status.setAttribute('role', 'status');
+    const more = action('More readers', () => load(next));
+    more.hidden = true;
+    heading.append(node('span', '', 'First opened · Newest first'), refresh);
+    panel.append(title, heading, rows, status, more);
+    let next, revision = 0;
+    function update({ read, total }) {
+      title.textContent = 'Read by ' + read.toLocaleString() + ' of ' + total.toLocaleString();
+    }
+    update(current.receipts);
+    async function load(after) {
+      const request = ++revision;
+      const active = () => chat === current && panel.open && panel.isConnected && request === revision;
+      refresh.disabled = more.disabled = true;
+      notice(status, 'Loading readers…');
+      try {
+        const page = await api('announcementReaders', { ...current.target, after });
+        if (!active()) return;
+        update(page);
+        if (!after) rows.replaceChildren();
+        for (const reader of page.readers) {
+          const row = node('li', '');
+          const opened = new Date(reader.readAt);
+          const stamp = node('time', '', when(reader.readAt) +
+            (date(Date.now()) === date(reader.readAt) ? '' : ' · ' + time(reader.readAt)));
+          stamp.dateTime = opened.toISOString();
+          stamp.title = opened.toLocaleString();
+          row.append(node('span', '', reader.name), stamp);
+          rows.append(row);
+        }
+        next = page.next;
+        more.hidden = !next;
+        notice(status, page.read ? '' : 'No one has opened this announcement yet.');
+      } catch (error) {
+        if (!active()) return;
+        if ([401, 403, 409].includes(error.status)) {
+          clearChat();
+          notice(alert, 'Reader details are unavailable.');
+          return;
+        }
+        notice(status, 'Couldn’t load readers.', () => load(after));
+      } finally {
+        if (active()) refresh.disabled = more.disabled = false;
+      }
+    }
+    panel.ontoggle = () => {
+      if (panel.open) load();
+      else {
+        revision++;
+        rows.replaceChildren();
+        more.hidden = true;
+      }
+    };
+    return panel;
+  }
+
   function render(current, mode) {
     const previousHeight = history.scrollHeight;
     const scroll = history.scrollTop;
@@ -526,6 +590,7 @@ export function messages(database, { publicPage = false } = {}) {
       }
       nodes.push(line);
     }
+    if (current.announcement && current.receipts && latest?.mine) nodes.push(readerList(current));
     if (!nodes.length)
       nodes.push(node('div', 'dm-empty', 'Send the first message to ' + byId('name').textContent));
     entries.replaceChildren(...nodes);
@@ -582,6 +647,7 @@ export function messages(database, { publicPage = false } = {}) {
       current.exists = result.exists || current.rows.size > 0;
       current.blocked = result.blocked;
       current.canNudge = result.canNudge === true;
+      current.receipts = current.announcement && result.receipts;
       if (first || before || !current.extended) current.before = result.before;
       if (before) current.extended = true;
       byId('name').textContent = result.fullName ? fullName(result) : label(result);
@@ -597,7 +663,9 @@ export function messages(database, { publicPage = false } = {}) {
         });
       }
       controls(current);
-      if (current.announcement) notice(status, 'Project announcement · Replies are off.');
+      if (current.announcement) notice(status, result.entries[0]?.mine
+        ? 'Project announcement · Replies are off.'
+        : 'Replies are off. The sender can see when you open this announcement.');
       render(current, first || gap ? 'first' : before ? 'earlier' : 'update');
       if (current.announcement) history.scrollTop = 0;
       showInbox();
