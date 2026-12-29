@@ -1,0 +1,55 @@
+.feedback-dialog{color-scheme:dark;width:min(640px,94vw);max-height:94svh;padding:clamp(17px,3vw,28px);background:linear-gradient(135deg,#201e1c,#131313 75%);overflow:auto;overscroll-behavior:contain}
+.feedback-dialog .member-bar .eyebrow{font-size:12px;overflow-wrap:anywhere}
+.feedback-dialog .member-bar .text{min-height:32px}
+.feedback-dialog .feedback-toolbar,.feedback-meta,.feedback-nav{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.feedback-dialog .feedback-toolbar{margin:12px 0 18px;flex-wrap:wrap}
+.feedback-dialog .feedback-toolbar h2{font-size:clamp(28px,4.5vw,37px);letter-spacing:-.055em;line-height:1.05;margin:0}
+.feedback-dialog select,.feedback-access select{border:1px solid #ffffff40;border-radius:22px;background:#171514;color:var(--ink);padding:0 12px;height:40px;font:500 15px DM,Arial,sans-serif;max-width:100%;cursor:pointer}
+.feedback-access .member-bar{gap:8px;flex-wrap:wrap}
+#members-dialog .feedback-access{padding-bottom:6px}
+.feedback-access .tier-switch{margin-top:4px}
+#members-dialog .feedback-access .tier-status{margin:0 0 10px}
+.feedback-link{color:#ffbe9d;font-size:15px;font-weight:530;min-height:42px;border:1px solid #ff986f52;padding:0 16px;border-radius:23px;background:#ff986f08}
+.feedback-link::after{content:'→';font-size:18px}
+.feedback-link:hover,.feedback-prev:hover:enabled{border-color:var(--accent)}
+.summary-status:has(.feedback-link){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.feedback-status:not(:empty){min-height:180px;display:grid;place-content:center;justify-items:center;color:var(--muted);gap:10px;text-align:center}
+.feedback-image{height:clamp(185px,39svh,400px);display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:15px;background:#080807;border:1px solid #ffffff18}
+.feedback-image img{width:100%;height:100%;object-fit:contain;user-select:none;-webkit-touch-callout:none}
+.feedback-meta{margin:16px 0 10px;color:var(--muted);font-size:13px}
+.feedback-meta span{color:#ffb698;font-weight:550}
+.feedback-meta time{white-space:nowrap}
+.feedback-decisions{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:14px 0;border:1px solid #ffffff20;background:#ffffff04;border-radius:15px}
+.feedback-decisions div{display:grid;gap:4px;justify-items:center;text-align:center}
+.feedback-decisions div+div{border-left:1px solid var(--rule)}
+.feedback-decisions small{color:var(--muted);font-size:14px}
+.feedback-decisions strong{font-size:25px;font-weight:540;letter-spacing:-.03em;line-height:1.15;overflow-wrap:anywhere}
+.feedback-decisions [data-answer="yes"]{color:#9fe9c9}
+.feedback-decisions [data-answer="no"]{color:#ffae95}
+.feedback-decisions [data-answer="exclude"]{font-size:16px;align-self:center}
+.feedback-body p{font-size:15px;line-height:1.45;color:#d4d0ca;margin:13px 0 0}
+.feedback-path,.feedback-path>div{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.feedback-path{margin-top:12px;gap:6px 16px}
+.feedback-path small{font-size:13px;color:var(--muted);padding-right:3px}
+.feedback-path span{font-size:13px;line-height:1.35;background:#ffffff0b;border:1px solid transparent;border-radius:20px;padding:3px 9px}
+.feedback-path .selected{border-color:#ffad86;color:#ffbe9d;background:#ff986f0d}
+.feedback-nav{border-top:1px solid var(--rule);padding-top:16px;margin-top:18px;font:500 14px/1.2 DM,Arial,sans-serif}
+.feedback-nav span{color:var(--muted);font-variant-numeric:tabular-nums;text-align:center}
+.feedback-nav button{border:1px solid #ffffff44;border-radius:25px;min-height:44px;padding:0 18px;font-weight:550}
+.feedback-next{background:var(--ink);color:#151413}
+.feedback-next:hover:enabled{background:#ffc1a5}
+@media(max-width:510px){
+ .feedback-dialog .feedback-toolbar{gap:10px;margin:6px 0 12px}
+ .feedback-dialog select{font-size:16px;height:38px}
+ .feedback-image{height:clamp(137px,calc(90svh - 416px),350px)}
+ .feedback-meta{margin:13px 0 9px;font-size:12px;gap:6px}
+ .feedback-decisions{padding:11px 0}
+ .feedback-decisions small{font-size:13px}
+ .feedback-decisions strong{font-size:22px}
+ .feedback-decisions [data-answer="exclude"]{font-size:12px}
+ .feedback-body p{font-size:14px;margin-top:10px}
+ .feedback-path{gap:8px;margin-top:9px}
+ .feedback-path span{font-size:12px;padding:3px 7px}
+ .feedback-nav{gap:5px;margin-top:13px;padding-top:13px;font-size:13px}
+ .feedback-nav button{padding:0 12px}
+}

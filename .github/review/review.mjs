@@ -1,3 +1,4 @@
+import { feedback, hasFeedback } from './feedback.mjs';
 import { processMap } from './process-map.mjs';
 import { announcement } from './announcements.mjs';
 import { logVote } from './activity.mjs';
@@ -159,9 +160,11 @@ async function withCaption(ctx, input, lease) {
 
 async function memberOverview(ctx) {
   return ctx.db.runTransaction(async (tx) => {
-    const { task, tierAccess } = await authorize(ctx, tx, false, true);
-    const [personal, percent] = await Promise.all([contributions(ctx, tx), completionPercent(ctx, tx)]);
-    return { personal, tutorialAvailable: !!tutorialKey(ctx, task), completionPercent: percent,
+    const { task, tierAccess, decidedAt } = await authorize(ctx, tx, false, true);
+    const [personal, percent, shared] = await Promise.all([
+      contributions(ctx, tx), completionPercent(ctx, tx), hasFeedback(ctx,tx,task,decidedAt),
+    ]);
+    return { personal, ...(shared ? {feedbackAvailable:true} : {}), tutorialAvailable: !!tutorialKey(ctx, task), completionPercent: percent,
       ...(tierAccess?.visible ? { assignedTiers: [...tierAccess.tiers].reverse() } : {}) };
   }, { readOnly: true });
 }
@@ -1241,6 +1244,10 @@ export function createService({ db, bucket, store = archive, projects = catalog,
         return setPresentation(ctx, input);
       case 'setLeaderboardExclusion':
         return setExclusion(ctx, input);
+      case 'feedback':
+      case 'feedbackImage':
+      case 'feedbackCheck':
+        return feedback(ctx,input);
       case 'contributions':
         requireThat(!input.admin);
         return memberOverview(ctx);

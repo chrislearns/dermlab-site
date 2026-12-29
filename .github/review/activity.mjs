@@ -62,6 +62,8 @@ const serverActions = new Set([
   'siteMemberActivity',
   'memberList',
   'memberProfile',
+  'feedback',
+  'feedbackImage',
 ]);
 // Coarse, best-effort display data only. Never persist the request headers
 // or use them for identity, permissions, votes or contest scoring.
@@ -90,8 +92,32 @@ const fields = (user, source, action, project) => ({
 
 // One server timestamp per active account keeps directory reads independent
 // of a user's vote volume. Never accept a client-provided identity or date.
-function latest(batch, db, uid) {
-  batch.set(db.collection('memberActivity').doc(uid), { lastAt: at() });
+function latest(batch, db, uid, signedOut = false) {
+  batch.set(db.collection('memberActivity').doc(uid), { lastAt: at(), ...(signedOut ? {signedOut:true} : {}) });
+}
+
+// Presence expires from the index query without scheduled writes. It conveys
+// recent signed-in use, never an authorization decision or an exact connection.
+const windowMs = 120000;
+export function isOnline(doc, now = Date.now()) {
+  const seen = doc?.get('lastAt')?.toMillis?.();
+  return !!seen && !doc.get('signedOut') && seen <= now && seen > now - windowMs;
+}
+
+export async function onlinePage(tx, collection, after, now) {
+  let query = collection.where('lastAt','>',Timestamp.fromMillis(now-windowMs))
+    .orderBy('lastAt','desc').orderBy(FieldPath.documentId(),'desc');
+  if (after !== undefined) {
+    requireThat(typeof after === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(after), 400, 'Invalid page');
+    const cursor = await tx.get(collection.doc(after));
+    requireThat(cursor.get('lastAt') instanceof Timestamp,400,'Invalid page');
+    query = query.startAfter(cursor);
+  }
+  const docs = (await tx.get(query.select('lastAt','signedOut').limit(101))).docs;
+  const rows = docs.slice(0,100);
+  return { online:rows.filter(doc => isOnline(doc,now)).map(doc => ({
+    id:doc.id, lastActive:doc.get('lastAt').toMillis(),
+  })), next:docs.length > 100 ? rows.at(-1).id : null };
 }
 
 export function logModeration(tx, db, user, project, action, member, requestId) {
@@ -116,6 +142,15 @@ export function activity(db, now = Date.now) {
   return {
     async client(user, input) {
       const { action, project } = input;
+      if (action === 'presence') {
+        requireThat(Object.keys(input).length === 1, 400, 'Invalid event');
+        // This is a coalesced signal, not a new entry in the audit log.
+        return db.runTransaction(async tx => {
+          const current = await tx.get(db.collection('memberActivity').doc(user.uid));
+          if (current.get('signedOut') || !(current.get('lastAt')?.toMillis() > now()-45000))
+            latest(tx, db, user.uid);
+        });
+      }
       requireThat(
         Object.keys(input).every((k) => k === 'action' || k === 'project') &&
           clientActions.has(action) &&
@@ -145,7 +180,7 @@ export function activity(db, now = Date.now) {
           });
         if (!event.exists) {
           tx.create(activity, fields(user, 'browser', action, project));
-          latest(tx, db, uid);
+          latest(tx, db, uid, action === 'signOutRequested');
         }
       });
     },
@@ -166,6 +201,7 @@ const groups = {
   reviews: {
     reviewPage: 'Opened photo review', tutorialPage: 'Opened the tutorial page',
     tutorial: 'Loaded the tutorial', acknowledge: 'Accepted review instructions',
+    feedback: 'Opened review feedback', feedbackImage: 'Viewed a feedback photo',
     vote: 'Reviewed a photo', lateVote: 'Reviewed a photo after the decision', undo: 'Undid a review',
   },
   account: {
@@ -189,6 +225,7 @@ const groups = {
     adminReviewPage: 'Opened review management', applicationAccepted: 'Approved an application',
     applicationRejected: 'Declined an application', membershipRevoked: 'Revoked membership',
     votesInvalidated: 'Invalidated project votes',
+    feedbackEnabled: 'Shared review feedback', feedbackDisabled: 'Turned off review feedback',
     memberTiersSet: 'Updated member review tiers', memberTiersReset: 'Restored default review tiers',
     projectCreated: 'Created a project', projectUpdated: 'Updated a project',
     reviewerAssigned: 'Assigned a reviewer', reviewerRemoved: 'Removed a reviewer',

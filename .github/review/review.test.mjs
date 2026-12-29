@@ -3153,3 +3153,174 @@ test('only one concurrent edit wins and all nonempty combinations of review tier
     assert.deepEqual(await a.status(),result);
   }
 });
+
+async function feedbackControl(f,name='a') {
+  const admin=db.doc('projectAdmins/'+f.uid('admin'));
+  const {read}=tierControl(f,name);
+  const status=async()=>(await read()).feedbackAccess;
+  const set=async(visible,revision)=>
+    read({action:'setFeedbackAccess',visible,revision:revision ?? (await status()).revision});
+  const page=fields=>f.admin('feedback',{member:f.uid(name),...fields});
+  await admin.update({canBrowseSiteMembers:true});
+  return {admin,read,status,set,page};
+}
+
+test('feedback is operator-only by default, auditable and bound to the current approval and tutorial',async()=>{
+  const f=await fixture();
+  const member=f.uid('a');
+  assert.equal((await tierControl(f).read()).feedbackAccess,undefined);
+  await rejects(f.admin('feedback',{member}));
+  await rejects(f.call('a','feedback'));
+  const {admin,read,status,set,page}=await feedbackControl(f);
+  const initial=await status();
+  assert.equal(initial.visible,false);
+  assert.equal(initial.tasks[0].id,'relevance');
+  const fields={action:'setFeedbackAccess',visible:true,revision:initial.revision};
+  await rejects(read(fields,'a'));
+  await rejects(read({...fields,visible:'true'}),400);
+  await rejects(read({...fields,extra:true}),400);
+  await rejects(read({...fields,member:'not/a/member'}),400);
+  await rejects(f.call('a','feedback',{admin:true,member}));
+  await rejects(f.call('a','feedback',{member:f.uid('b')}));
+  await admin.update({canBrowseSiteMembers:false});
+  await rejects(read(fields));
+  await rejects(page());
+  await admin.update({canBrowseSiteMembers:true});
+  const on=await set(true);
+  assert.equal(on.visible,true);
+  await rejects(set(false,initial.revision),409);
+  assert.equal((await f.call('a','contributions')).feedbackAvailable,true);
+  assert.equal((await f.call('b','contributions')).feedbackAvailable,undefined);
+  await rejects(f.call('b','feedback'));
+  await rejects(f.call('a','feedback',{member}));
+  await rejects(f.call('a','feedback',{uid:member}),400);
+  assert.deepEqual(await f.call('a','feedback'),{rows:[],next:null});
+  await f.ref.update({reviewRequirements:{watchTutorial:{revision:1}}});
+  assert.equal((await f.call('a','contributions')).feedbackAvailable,undefined);
+  await rejects(f.call('a','feedback'));
+  assert.equal((await page()).rows.length,0);
+  await f.ref.update({reviewRequirements:{}});
+  await f.application('a').update({revokedAt:new Date()});
+  await rejects(page());
+  await rejects(f.call('a','feedback'));
+  await rejects(set(false,on.revision),409);
+  await f.application('a').update({revokedAt:null,decidedAt:new Date(1)});
+  assert.equal((await status()).visible,false);
+  await rejects(f.call('a','feedback'));
+  await rejects(set(true,on.revision),409);
+  const changes=await f.ref.parent.parent.collection('memberFeedback').doc(member).collection('changes').get();
+  assert.equal(changes.size,1);
+  assert.equal(changes.docs[0].get('actor'),f.uid('admin'));
+  assert.equal(changes.docs[0].get('after.visible'),true);
+  assert.equal((await f.application('a').get()).get('feedbackAccess'),undefined);
+});
+
+test('finalized feedback serves only the selected member’s active decisions and rechecks image access during download',async()=>{
+  const f=await fixture();
+  await f.release();
+  const {page,set}=await feedbackControl(f);
+  await set(true);
+  const first=await f.vote('a','yes');
+  await f.vote('b','no');
+  await f.vote('c','no');
+  assert.equal((await page()).rows.length,0);
+  const last=await f.vote('d','no');
+  const [row]=(await page({filter:'sameTier'})).rows;
+  assert.deepEqual(row.path.map(v=>[v.answer,v.selected]),[['yes',true],['no',false],['no',false],['no',false]]);
+  assert.equal(row.sameTier,'no');
+  assert.equal(row.final,'no');
+  assert.equal(row.vote,first.vote);
+  assert.equal((await page({filter:'higherTier'})).rows.length,0);
+  const [personal]=(await f.call('a','feedback')).rows;
+  assert.equal(personal.path,undefined);
+  assert.deepEqual(Object.keys(personal).sort(),['answer','at','final','higherTier','revision','sameTier','vote']);
+  assert(!JSON.stringify(row).includes(f.uid('d')));
+  assert(!JSON.stringify(personal).includes(f.uid('a')));
+  const pick={vote:row.vote,revision:row.revision};
+  const image=()=>f.call('a','feedbackImage',pick);
+  assert.equal((await image()).toString(),'fixture');
+  const selectAdmin={...pick,member:f.uid('a')};
+  assert.equal((await f.admin('feedbackImage',selectAdmin)).toString(),'fixture');
+  await rejects(f.admin('feedbackImage',{...pick,member:f.uid('b')}),409);
+  await rejects(f.call('a','feedbackImage',{...pick,batch:'01'}),400);
+  await rejects(f.call('a','feedbackImage',{...pick,revision:hash('wrong')}),409);
+  await rejects(f.call('a','feedback',{after:last.vote}),409);
+  await rejects(f.call('a','feedback',{filter:'toString'}),400);
+  await (await feedbackControl(f,'b')).set(true);
+  await rejects(f.call('b','feedbackImage',pick),409);
+  assert.equal((await f.call('b','feedback')).rows.length,0);
+  const original=f.store.preview;
+  f.store.preview=async()=>{ await set(false);return Buffer.from('never'); };
+  await rejects(image());
+  f.store.preview=original;
+  await rejects(f.call('a','feedbackCheck',pick));
+  assert.equal((await page()).rows.length,1);
+  await set(true);
+  assert.deepEqual(await f.call('a','feedbackCheck',pick),{current:true});
+  await f.undo('d',last.vote);
+  await rejects(image(),409);
+  await rejects(f.admin('feedbackImage',selectAdmin),409);
+  assert.equal((await page()).rows.length,0);
+  assert.equal((await f.call('a','feedback')).rows.length,0);
+});
+
+test('sampled first-tier overturns wait for finalization and stay distinct from higher-tier differences',async()=>{
+  const f=await fixture([100,0]);
+  await f.release();
+  const {page,set}=await feedbackControl(f);
+  await set(true);
+  for (const [name,answer] of [['a','no'],['b','yes'],['c','yes'],['d','yes']]) await f.vote(name,answer);
+  assert.equal((await page()).rows.length,0);
+  assert.equal((await f.call('a','feedback')).rows.length,0);
+  await f.vote('resident','no');
+  assert.equal((await page()).rows.length,0);
+  await f.vote('attending','no');
+  const [same]=(await page()).rows;
+  assert.equal(same.answer,same.final);
+  assert.equal(same.sameTier,'yes');
+  assert.equal(same.higherTier,false);
+  const [upper]=(await f.admin('feedback',{member:f.uid('b'),filter:'higherTier'})).rows;
+  assert.equal(upper.final,'no');
+  assert.equal(upper.answer,'yes');
+  assert.equal(upper.sameTier,null);
+  assert.equal(upper.higherTier,true);
+  assert.equal(upper.path.length,6);
+  assert.equal((await f.admin('feedback',{member:f.uid('resident')})).rows.length,0);
+});
+
+test('feedback pages break timestamp ties and skip non-decisions and paused work without changing the queue',async()=>{
+  const f=await fixture([0,0],18);
+  const {page,set}=await feedbackControl(f);
+  await set(true);
+  await f.release();
+  const batch=f.ref.collection('batches').doc('00');
+  const {version,revision}= (await batch.get()).data();
+  const ids=[];
+  const write=db.batch();
+  for(let i=0;i<18;i++) {
+    const photo=hash('00-'+i);
+    const votes=['a','b','c','d'].map((name,j)=>({id:hash(photo+name),uid:f.uid(name),
+      tier:1,answer:j===0?'no':'yes'}));
+    const id=votes[0].id;
+    const final=i===16?null:'yes';
+    write.update(batch.collection('items').doc(photo),{votes,tier:final?0:2,state:final?{tier:0,final}:{tier:2}});
+    write.set(f.ref.collection('votes').doc(id),{
+      ...votes[0],version,revision,photo,batch:'00',outcome:'overturned',final,sameTier:true,higherTier:false,
+      decisionActions:votes.map(v=>v.id),overturns:[{kind:'same-tier',decision:'yes'}],at:new Date(2000),
+      active:i!==14,counted:i!==15,answer:i===17?'unsure':'no',
+    });
+    if(i<14)ids.push(id);
+  }
+  await write.commit();
+  const a=await page(),b=await page({after:a.next});
+  assert(a.next);
+  assert.equal(b.next,null);
+  assert.deepEqual([...a.rows,...b.rows].map(v=>v.vote),ids.sort().reverse());
+  const {vote,revision:rev}=a.rows[0];
+  await f.admin('pause',{batch:'00'});
+  assert.deepEqual((await f.call('a','feedback')).rows,[]);
+  await rejects(f.call('a','feedbackImage',{vote,revision:rev}),409);
+  assert.equal((await f.admin('feedbackImage',{member:f.uid('a'),vote,revision:rev})).toString(),'fixture');
+  assert.equal((await batch.collection('participants').doc(f.uid('a')).get()).exists,false);
+  assert.equal((await f.ref.collection('totals').doc(f.uid('a')).get()).exists,false);
+});

@@ -1,4 +1,4 @@
-import { track } from './activity.mjs?v=1';
+import { track, observePresence } from './activity.mjs?v=2';
 import { directoryPath, inAppPath, projectId, routeKey, routePath } from './project-routes.mjs?v=1';
 import { dermLabApp } from './firebase-app.mjs?v=1';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
@@ -8,10 +8,10 @@ import { approvalBadges } from './approval-badges.mjs?v=4';
 import { projects } from './projects.mjs?v=23';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=3';
-import { discovery } from './discovery.mjs?v=38';
+import { discovery } from './discovery.mjs?v=39';
 import { overview } from './overview.mjs?v=21';
 import { applicationReview } from './reviews.mjs?v=24';
-import { memberDirectory } from './members.mjs?v=13';
+import { memberDirectory } from './members.mjs?v=14';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
@@ -374,15 +374,18 @@ async function initialize() {
   };
   signOutButton.onclick = async () => {
     try {
+      observePresence(null);
       void track(auth.currentUser, 'signOutRequested');
       await signOut(auth);
     } catch {
+      observePresence(auth.currentUser);
       message.textContent = 'Could not sign out. Try again.';
     }
   };
 
   onAuthStateChanged(auth, async user => {
     inbox.bind(null);
+    observePresence(user);
     if (user) void track(user, 'session');
     const active = ++revision;
     const initial = active === 1;

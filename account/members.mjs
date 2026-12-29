@@ -1,3 +1,4 @@
+import { feedbackSettings } from './feedback.mjs?v=1';
 import { acceptanceLabel, compareMembers, memberOrder } from './member-order.mjs?v=1';
 import { memberFlow } from './member-flow.mjs?v=2';
 import { locationLabel, states, countries } from './location.mjs?v=1';
@@ -11,6 +12,13 @@ const timeFormat = new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle
 function when(person) {
   if (!person.lastActive) return 'No activity recorded';
   return (person.profileUpdate ? 'Profile updated ' : 'Last active ') + timeFormat.format(new Date(person.lastActive));
+}
+const presenceHint = 'Active on DermLab in the last 2 minutes';
+function onlineBadge(person) {
+  const badge = el('span','Online','online-badge');
+  badge.title = presenceHint;
+  badge.hidden = !person.online;
+  return badge;
 }
 function region(person) {
   if(!countries.includes(person.country)) return '';
@@ -301,6 +309,7 @@ function details(person, site = false) {
   const current = role(person.role, person.other);
   const approved = role(person.approvedRole, person.approvedOther);
   summary.append(name, el('p', current || 'Member'));
+  if (Object.hasOwn(person,'lastActive')) summary.lastElementChild.append(onlineBadge(person));
   header.append(portrait(person), summary);
   const fields = el('dl');
   function add(label, value) {
@@ -311,8 +320,11 @@ function details(person, site = false) {
   add('Institution', person.institution);
   if (['resident','attending'].includes(person.role)) add('Specialty', person.specialty);
   if(!site) add('Phone number', displayPhone(person.phone));
-  if(site || Object.hasOwn(person, 'lastActive')) add(person.profileUpdate ? 'Profile updated' : 'Last active',
-    person.lastActive ? timeFormat.format(new Date(person.lastActive)) : 'No activity recorded');
+  if(site || Object.hasOwn(person, 'lastActive')) {
+    add(person.profileUpdate ? 'Profile updated' : 'Last active',
+      person.lastActive ? timeFormat.format(new Date(person.lastActive)) : 'No activity recorded');
+    fields.lastElementChild.className = 'last-activity';
+  }
   add('Location', locationLabel(person));
   if(!site) add('Application email', person.applicationEmail);
   if (person.institutionalEmail) add('Institutional email', person.institutionalEmail);
@@ -513,6 +525,16 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
     const count = el('span', '', 'member-count');
     count.setAttribute('aria-live', 'polite');
     title.append(count);
+    let onlineOnly = false, syncing = false, stale = false, selectedPerson;
+    const online = button('', () => {
+      onlineOnly = !onlineOnly;
+      drawFlow();
+      paint();
+    }, 'online-filter');
+    online.title = presenceHint;
+    online.setAttribute('aria-pressed','false');
+    online.hidden = true;
+    if (activityAllowed) title.append(online);
     const type = el('select', '', 'member-type');
     type.setAttribute('aria-label', 'Filter by user type');
     type.add(new Option('All user types', ''));
@@ -557,7 +579,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
     const entries = new Map();
     let tracked = false;
     let stage;
-    const matchesFilters = item => (!type.value || item.role === type.value) &&
+    const matchesFilters = item => (!onlineOnly || item.online) && (!type.value || item.role === type.value) &&
       (!residence.value || item.residence === residence.value);
     function drawFlow() {
       if (!tracked || cursor || failed) return;
@@ -566,12 +588,68 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
         paint();
       }, stage);
     }
+    // Request only recent activity while this directory is visible. The
+    // directory grant is verified again on every page of each refresh.
+    async function syncOnline() {
+      if (!active() || document.hidden || syncing || loading || !activityAllowed) return;
+      syncing = true;
+      try {
+        const recent = new Map(), cursors = new Set();
+        let after;
+        do {
+          const result = await request(user,{presence:true,after},signal,siteEndpoint);
+          if (!active()) return;
+          for (const person of result.online) recent.set(person.id,person.lastActive);
+          after = result.next;
+          if (cursors.has(after)) throw Error();
+          cursors.add(after);
+        } while (after);
+        stale = false;
+        for (const item of entries.values()) {
+          const last = recent.get(item.id);
+          item.online = !!last;
+          item.badge.hidden = !last;
+          if (last && last >= item.active) {
+            item.active = last;
+            item.seen.textContent = when({lastActive:last});
+          }
+        }
+        if (selectedPerson) {
+          const last = recent.get(selectedPerson.id);
+          const badge = profile.querySelector('.online-badge');
+          if (badge) badge.hidden = !last;
+          if (badge && last) {
+            profile.querySelector('.last-activity dt').textContent = 'Last active';
+            profile.querySelector('.last-activity dd').textContent = timeFormat.format(new Date(last));
+          }
+        }
+      } catch (error) {
+        if (!active()) return;
+        if ([401,403].includes(error.status)) return close();
+        stale = true;
+        onlineOnly = false;
+        for (const badge of dialog.querySelectorAll('.online-badge')) badge.hidden = true;
+      } finally {
+        syncing = false;
+      }
+      if (active() && !directory.hidden) {
+        if (onlineOnly || stale) drawFlow();
+        paint();
+      }
+    }
+    if (activityAllowed) {
+      const pulse = setInterval(syncOnline,30000);
+      signal.addEventListener('abort',()=>clearInterval(pulse),{once:true});
+      document.addEventListener('visibilitychange',syncOnline,{signal});
+    }
     function returnToList() {
       leaveProfile();
+      selectedPerson = null;
       profile.replaceChildren();
       profile.hidden = true;
       directory.hidden = false;
       back.replaceWith(projectName);
+      drawFlow();
       paint();
       dialog.scrollTop = scrollTop;
       (focusRow?.isConnected ? focusRow : search).focus({preventScroll:true});
@@ -625,6 +703,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
       read({member:id}, controller.signal).then(person => {
         if (!current()) return;
         if (person.id !== id) return unavailable();
+        selectedPerson = person;
         const panel=details(person,site);
         memberName = fullName(person);
         for (const period of person.contests || []) {
@@ -640,6 +719,11 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
         profile.replaceChildren(panel);
         if (activityAllowed) activityHistory(panel, (filters, cancel) => read({member:id,...filters},cancel),
           controller.signal, current, close, unavailable);
+        if (!site && activityAllowed && person.feedbackAccess) panel.querySelector('dl').before(feedbackSettings({
+          settings:person.feedbackAccess, user, project:project.id, member:id, name:memberName,
+          save:fields=>read({member:id,...fields},controller.signal), refresh:()=>show(id,row),
+          current, signal:controller.signal, denied:()=>show(id,row),
+        }));
         if (!site && person.tierAccess) panel.querySelector('dl').before(reviewTiers(
           person.tierAccess, fields => read({member:id,...fields},controller.signal),
           () => show(id,row), current,
@@ -660,12 +744,23 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
         return;
       }
       const query = normalized(search.value.trim());
-      const filtering = !!(query || type.value || residence.value || stage);
+      const filtering = !!(query || type.value || residence.value || stage || onlineOnly);
+      if (activityAllowed) {
+        online.hidden = false;
+        const total = [...entries.values()].filter(item=>item.online).length;
+        online.textContent = stale ? 'Status unavailable' : total + ' online';
+        online.disabled = stale;
+        online.setAttribute('aria-pressed',String(onlineOnly));
+      }
       const rows = [...entries.values()]
         .filter(item => matchesFilters(item) && (!stage || stage.test(item)) && item.match.includes(query))
         .sort(compareMembers(sort.value));
       list.classList.toggle('by-acceptance', sort.value === 'newest' || sort.value === 'oldest');
-      list.replaceChildren(...rows.map(item=>item.row));
+      if (list.children.length !== rows.length || rows.some((item,i)=>item.row !== list.children[i])) {
+        const focused = list.contains(document.activeElement) && document.activeElement;
+        list.replaceChildren(...rows.map(item=>item.row));
+        if (focused?.isConnected) focused.focus({preventScroll:true});
+      }
       count.textContent = rows.length !== entries.size ? rows.length + ' of ' + entries.size : entries.size;
       state.textContent = rows.length ? '' : filtering ? 'No matching members.' :
         site ? 'No members yet.' : 'No approved members yet.';
@@ -690,7 +785,13 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
           const regionName=site?region(person):'';
           if(site) copy.append(el('small',location || 'Location not provided'));
           else copy.append(el('small', acceptanceLabel(person.joinedAt), 'member-accepted'));
-          if(activityAllowed) copy.append(el('small',when(person),'member-seen'));
+          let badge, seen;
+          if(activityAllowed) {
+            badge = onlineBadge(person);
+            seen = el('small',when(person),'member-seen');
+            copy.firstElementChild.after(badge);
+            copy.append(seen);
+          }
           const { onboarded, reviewed } = person;
           if (tracked) copy.append(el('small', (onboarded ? 'Onboarded' : 'Needs onboarding') +
             (reviewed ? ' · Started reviewing' : ' · No reviews'), 'member-seen'));
@@ -698,7 +799,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
           const domestic = site ? (countries.includes(person.country) ? person.country === 'US' : null) : person.inUS;
           const area = domestic === true ? 'us' : domestic === false ? 'non-us' : 'unknown';
           const { id, firstName, lastName, joinedAt } = person;
-          entries.set(id, {row, id, firstName, lastName, joinedAt, residence:area, role:person.role, onboarded, reviewed, region:regionName,
+          entries.set(id, {row, id, badge, seen, online:!!person.online, firstName, lastName, joinedAt, residence:area, role:person.role, onboarded, reviewed, region:regionName,
             active:person.lastActive||0,match:normalized([name,subtitle,location,regionName].join(' '))});
         }
         cursor = result.next || undefined;

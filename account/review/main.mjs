@@ -1,4 +1,4 @@
-import { track } from '../activity.mjs?v=1';
+import { track, observePresence } from '../activity.mjs?v=2';
 import { dermLabApp } from '../firebase-app.mjs?v=1';
 import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { profileIssues } from '../qualification.mjs?v=19';
@@ -27,6 +27,7 @@ const controller = new AbortController();
 
 function lock(message, signIn = false) {
   revoked = true;
+  observePresence(null);
   inbox?.bind(null);
   controller.abort();
   unsubscribe?.();
@@ -62,6 +63,7 @@ function start() {
       return;
     }
     started = true;
+    observePresence(user);
     void track(user, 'session');
     void track(user, admin ? 'adminReviewPage' : mode === 'tutorial' ? 'tutorialPage' : 'reviewPage', project);
     const permission = admin

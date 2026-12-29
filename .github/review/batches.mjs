@@ -140,7 +140,8 @@ export async function authorize(ctx, tx, admin = false, includeTiers = false) {
         (!needsSpecialty(role) || !!specialtyName(profile.data()?.qualification)) &&
         project.data().eligibleUserTypes?.includes(role),
     );
-  return { task: current.data(), role, tierAccess: currentTierAccess(access?.data(), data) };
+  return { task: current.data(), role, tierAccess: currentTierAccess(access?.data(), data),
+    operator: admin && data.canBrowseSiteMembers === true, decidedAt: !admin && data.decidedAt };
 }
 // Optional coverage only extends a clinical role to earlier rounds.
 // Adjudication always requires a separate admin grant.
