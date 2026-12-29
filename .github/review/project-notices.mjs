@@ -29,6 +29,28 @@ async function audience(tx, db, root, group, sender) {
   return [...ids].sort();
 }
 
+// Only the sending admin can request names. The opaque cursor belongs
+// to one notice and timestamps keep their order even for simultaneous reads.
+async function readerPage(tx, db, readers, after) {
+  requireThat(after === undefined || key(after), 400, 'Invalid page.');
+  const cursor = after && await tx.get(readers.doc(after));
+  requireThat(!after || cursor.exists, 400, 'Invalid page.');
+  const query = readers.orderBy('readAt', 'desc');
+  const page = await tx.get((cursor ? query.startAfter(cursor) : query).limit(41));
+  const rows = page.docs.slice(0, 40);
+  const profiles = rows.length ? await tx.getAll(
+    ...rows.map(row => db.collection('profiles').doc(row.get('uid'))),
+    { fieldMask: ['firstName', 'lastName'] },
+  ) : [];
+  return {
+    readers: rows.map((row, i) => ({
+      name: ['firstName', 'lastName'].map(k => profiles[i].get(k)?.trim()).filter(Boolean).join(' ') || 'Project member',
+      readAt: row.get('readAt').toMillis(),
+    })),
+    next: page.size > rows.length ? rows.at(-1).id : null,
+  };
+}
+
 // The immutable body is stored once. Each inbox gets only a private pointer.
 // Nothing here creates a direct chat, a reply address, or an email job.
 export async function projectNotice(tx, db, root, uid, input, notify) {
@@ -36,18 +58,10 @@ export async function projectNotice(tx, db, root, uid, input, notify) {
   const signals = db.collection('messageSignals');
   const pointer = (who, notice) => signals.doc(who).collection('inbox').doc(notice);
   const notices = root.collection('projectAnnouncements');
-  if (action === 'announcement' || action === 'readAnnouncement') {
+  if (['announcement', 'readAnnouncement', 'announcementReaders'].includes(action)) {
     requireThat(key(id), 400, 'Invalid announcement.');
     const own = await tx.get(pointer(uid, id));
     requireThat(own.get('announcement') === true && own.get('project') === root.id);
-    if (action === 'readAnnouncement') {
-      const unseen = own.get('unread') === 1;
-      if (unseen) {
-        tx.update(own.ref, { unread: 0, readAt: FieldValue.serverTimestamp() });
-        notify(tx, signals.doc(uid), -1);
-      }
-      return { read: Number(unseen) };
-    }
     const [notice, study, admin, reviewer, member] = await tx.getAll(
       notices.doc(id), root, db.collection('projectAdmins').doc(uid),
       root.collection('reviewers').doc(uid), root.collection('applications').doc(uid),
@@ -57,7 +71,27 @@ export async function projectNotice(tx, db, root, uid, input, notify) {
     const allowed = notice.exists && study.get('status') === 'active' &&
       ((mine && admin.exists) || (includesStaff(target) && (admin.exists || reviewer.exists)) ||
         (target !== 'staff' && accepted(member, target)));
+    const readers = notice.ref.collection('readers');
+    if (action === 'readAnnouncement') {
+      // Clearing an unavailable notice or opening the sender's copy
+      // must never record that somebody saw the announcement.
+      const unread = own.get('unread') === 1;
+      const first = allowed && !mine && !own.get('readAt');
+      const at = FieldValue.serverTimestamp();
+      if (unread || first) tx.update(own.ref, { unread: 0, ...(first ? { readAt: at } : {}) });
+      if (unread) notify(tx, signals.doc(uid), -1);
+      if (first) tx.create(readers.doc(hash(id + '/' + uid)), { uid, readAt: at });
+      return { read: Number(first) };
+    }
+    const canSeeReaders = allowed && admin.exists && mine && own.get('mine') === true;
+    if (action === 'announcementReaders') requireThat(canSeeReaders);
+    const receipts = canSeeReaders ? {
+      total: notice.get('total'), read: (await tx.get(readers.count())).data().count,
+    } : null;
+    if (action === 'announcementReaders')
+      return { ...receipts, ...await readerPage(tx, db, readers, input.after) };
     return {
+      ...(receipts ? { receipts } : {}),
       id, project: root.id, projectName: own.get('projectName'), firstName: 'Announcement', lastName: '',
       allowed: false, exists: false, before: null,
       entries: [{ id, seq: 1, mine, sentAt: own.get('updatedAt').toMillis(),
@@ -99,7 +133,7 @@ export async function projectNotice(tx, db, root, uid, input, notify) {
     tx.create(pointer(who, ref.id), {
       announcement: true, project: root.id, projectName, mine, updatedAt: at, unread: mine ? 0 : 1,
       person: { firstName: 'Announcement', lastName: '' },
-      preview: mine ? 'Sent to ' + total + (total === 1 ? ' person' : ' people') : 'Project update · Read only',
+      preview: mine ? 'Sent to ' + total + (total === 1 ? ' person' : ' people') : 'Project update · Read receipts on',
     });
     notify(tx, signals.doc(who), mine ? 0 : 1);
   }

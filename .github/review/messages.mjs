@@ -40,6 +40,7 @@ const fields = {
   sendAnnouncement: ['project', 'group', 'text', 'requestId', 'confirm'],
   announcement: ['project', 'id'],
   readAnnouncement: ['project', 'id'],
+  announcementReaders: ['project', 'id', 'after'],
   thread: ['project', 'peer', 'before'],
   send: ['project', 'peer', 'text', 'requestId'],
   read: ['project', 'peer', 'ids'],
@@ -191,7 +192,7 @@ export function messaging(db, clock = Date.now) {
         invalid(projectOK(project));
         const root = projects.doc(project);
         if (action === 'contacts') return contacts(tx, root, uid, after, input.query);
-        if (['previewAnnouncement', 'sendAnnouncement', 'announcement', 'readAnnouncement'].includes(action))
+        if (['previewAnnouncement', 'sendAnnouncement', 'announcement', 'readAnnouncement', 'announcementReaders'].includes(action))
           return projectNotice(tx, db, root, uid, input, notify);
         invalid(idOK(peer) && peer !== uid);
         const pair = [uid, peer].sort();

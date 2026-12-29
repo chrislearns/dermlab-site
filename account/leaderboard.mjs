@@ -117,7 +117,10 @@ function pendingScore(personal, help) {
   return wrap;
 }
 
-function infoChip(details, note, style, label, explanation) {
+// A single floating explanation can cross the scrollable list boundary
+// without affecting either the row height or the current scroll position.
+let dismissExplanation;
+function infoChip(style, label, explanation) {
   const button = el('button', style, label);
   button.type = 'button';
   const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -127,15 +130,48 @@ function infoChip(details, note, style, label, explanation) {
   button.append(icon);
   button.setAttribute('aria-label', label + '. ' + explanation);
   button.setAttribute('aria-expanded', 'false');
-  const show = () => {
-    for (const other of details.querySelectorAll('[aria-expanded]')) other.setAttribute('aria-expanded', 'false');
-    button.setAttribute('aria-expanded', 'true');
-    note.textContent = explanation;
-  };
+  let listeners;
   const hide = () => {
-    if (button.getAttribute('aria-expanded') !== 'true') return;
+    if (!listeners) return;
+    listeners.abort();
+    listeners = null;
+    dismissExplanation = null;
     button.setAttribute('aria-expanded', 'false');
-    note.textContent = '';
+  };
+  const show = () => {
+    if (listeners || !button.isConnected) return;
+    dismissExplanation?.();
+    dismissExplanation = hide;
+    listeners = new AbortController();
+    const { signal } = listeners;
+    const note = el('div', 'point-explanation', explanation);
+    note.setAttribute('role', 'tooltip');
+    note.setAttribute('popover', 'manual');
+    button.closest('.ranking-row, .private-points').append(note);
+    note.showPopover?.();
+    button.setAttribute('aria-expanded', 'true');
+    const anchor = button.getBoundingClientRect();
+    const { width, height } = note.getBoundingClientRect();
+    const center = anchor.left + anchor.width / 2;
+    const left = Math.max(10, Math.min(center - width / 2, document.documentElement.clientWidth - width - 10));
+    const below = anchor.top < height + 20 && innerHeight - anchor.bottom > anchor.top;
+    const top = below ? anchor.bottom + 9 : anchor.top - height - 9;
+    note.classList.toggle('below', below);
+    note.style.left = left + 'px';
+    note.style.top = Math.max(6, Math.min(top, innerHeight - height - 6)) + 'px';
+    note.style.setProperty('--tip', Math.max(12, Math.min(width - 12, center - left)) + 'px');
+    signal.addEventListener('abort', () => note.remove(), { once: true });
+    document.addEventListener('pointerdown', event => {
+      if (!button.contains(event.target)) hide();
+    }, { capture: true, signal });
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      hide();
+    }, { capture: true, signal });
+    document.addEventListener('scroll', hide, { capture: true, passive: true, signal });
+    window.addEventListener('resize', hide, { signal });
   };
   let collapse = false;
   button.onpointerdown = event => {
@@ -144,17 +180,11 @@ function infoChip(details, note, style, label, explanation) {
   button.onpointerenter = event => { if (event.pointerType === 'mouse') show(); };
   button.onpointerleave = event => { if (event.pointerType === 'mouse') hide(); };
   button.onfocus = () => { if (button.matches(':focus-visible')) show(); };
-  button.onblur = event => { if (!details.contains(event.relatedTarget)) hide(); };
+  button.onblur = hide;
   button.onclick = event => {
     if (event.pointerType === 'touch' && collapse) hide();
     else show();
     collapse = false;
-  };
-  button.onkeydown = event => {
-    if (event.key !== 'Escape' || !note.textContent) return;
-    event.preventDefault();
-    event.stopPropagation();
-    hide();
   };
   return button;
 }
@@ -163,10 +193,9 @@ function scoreDetails(board) {
   const { earned, lost } = board.breakdown;
   const rate = board.pointsPerPhoto, penalty = board.sameTierPenalty;
   const details = el('div', 'point-details');
-  const note = el('div', 'point-explanation');
   const format = n => n.toLocaleString();
   const chip = (style, label, explanation) =>
-    details.append(infoChip(details, note, 'point-change ' + style, label, explanation));
+    details.append(infoChip('point-change ' + style, label, explanation));
   const credits = earned / rate, deductions = penalty ? lost / penalty : 0;
   chip('earned', '+' + format(earned), format(credits) + (credits === 1 ? ' finalized credit' : ' finalized credits') +
     ' × ' + format(rate) + (rate === 1 ? ' point.' : ' points.') + ' Unsure and late votes count.');
@@ -174,11 +203,10 @@ function scoreDetails(board) {
     ? format(deductions) + (deductions === 1 ? ' same-tier overturn' : ' same-tier overturns') +
       ' × ' + format(penalty) + ' points deducted. Only finalized photos count. Higher-tier changes carry no penalty.'
     : 'This contest has no point deductions. A same-tier overturn earns no credit.');
-  details.append(note);
   return details;
 }
 
-function accuracyChip(label, note, { matches, total }) {
+function accuracyChip({ matches, total }) {
   const percent = total ? (matches / total).toLocaleString(undefined, {
     style: 'percent', maximumFractionDigits: 1,
   }) : '—';
@@ -186,7 +214,7 @@ function accuracyChip(label, note, { matches, total }) {
     ? matches.toLocaleString() + ' of ' + total.toLocaleString() +
       ' counted Yes/No votes matched the final decision across all tiers.'
     : 'No counted Yes/No votes with a final Yes/No decision yet.';
-  return infoChip(label, note, 'accuracy-chip', percent + ' accuracy', explanation);
+  return infoChip('accuracy-chip', percent + ' accuracy', explanation);
 }
 
 function publicPortrait(blurred) {
@@ -282,11 +310,7 @@ function ranking(board, openMember, help, expanded = false, guest = false, loadM
     group.append(score);
     if (!guest && person.you && board.personal && !openMember) group.append(pendingScore(board.personal, help));
     row.append(place, guest ? publicPortrait(person.blurred) : portrait(person), label, group);
-    if (openMember && person.member && person.accuracy) {
-      const note = el('div', 'point-explanation');
-      label.append(accuracyChip(label, note, person.accuracy));
-      row.append(note);
-    }
+    if (openMember && person.member && person.accuracy) label.append(accuracyChip(person.accuracy));
     if (!guest && person.you && board.breakdown) row.append(scoreDetails(board));
     list.append(row);
   }
@@ -328,6 +352,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
   expand.type = 'button';
   expand.setAttribute('aria-haspopup', 'dialog');
   modal.onclose = () => {
+    dismissExplanation?.();
     if (!modal.open) body.replaceChildren();
   };
   host.querySelector('.screening-panel').after(card);
@@ -393,6 +418,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
   const { signal } = controller;
   const active = () => current() && !signal.aborted;
   function hide() {
+    dismissExplanation?.();
     request++;
     shown = undefined;
     expand.onclick = null;
@@ -421,6 +447,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
     if (active()) timer = setTimeout(load, ms);
   }
   function paint(board, adding) {
+    dismissExplanation?.();
     const same = shown && board.endsAt === shown.endsAt && board.id === shown.id;
     const previous = same ? shown.leaders.length : 0;
     shown = board;

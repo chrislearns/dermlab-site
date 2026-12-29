@@ -50,7 +50,7 @@ test('only verified owners get their own message signal and no client can access
     await assertFails(getDocs(collection(db,'messageSignals')));
     await assertFails(setDoc(doc(db,'messageSignals/reader'),{unread:0}));
     for (const path of ['messageSignals/reader/inbox/thread','directThreads/thread','directThreads/thread/entries/id',
-        'projects/project/projectAnnouncements/id','announcementLimits/reader',
+        'projects/project/projectAnnouncements/id','projects/project/projectAnnouncements/id/readers/key','announcementLimits/reader',
         'directBlocks/id','messageLimits/reader','messageNudges/id','messageNudgeLimits/reader']) {
       await assertFails(getDoc(doc(db,path)));
       await assertFails(setDoc(doc(db,path),{readAt:serverTimestamp()}));
