@@ -562,6 +562,77 @@ async function overlap(f, extraTiers) {
   await f.admin('release', { batch: '00', confirm: '00', extraTiers });
 }
 
+test('admin queue selection releases skipped leases, hides decisions and respects eligibility and revocation', async () => {
+  const f = await fixture([0,0], 4);
+  await overlap(f, ['resident/1']);
+  await f.ack('resident');
+  const next = queue => f.submit('resident', 'next', { queue, acrossBatches: true });
+  assert(!Object.hasOwn(await f.call('resident', 'info'), 'adminQueues'));
+  await rejects(next('fresh'));
+  const grant = db.collection('projectAdmins').doc(f.uid('resident'));
+  await grant.set({ createdAt:new Date() });
+  assert.deepEqual((await f.call('resident','info')).adminQueues, ['tier1','fresh','confirmation','tier2']);
+  await rejects(next('admin'));
+  await rejects(next('toString'));
+  assert.deepEqual(await next('tier3'), {cursor:null});
+  assert.deepEqual(await next('confirmation'), {cursor:null});
+  const voted = await f.vote('a', 'no');
+  const answered = (await f.ref.collection('votes').doc(voted.vote).get()).get('photo');
+  const batch = f.ref.collection('batches').doc('00');
+  const person = batch.collection('participants').doc(f.uid('resident'));
+  const fresh = await next('fresh');
+  assert.equal(fresh.reviewTier,1);
+  await f.submit('resident','image',fresh);
+  const first = (await person.get()).get('review.current.photo');
+  assert.notEqual(first,answered);
+  const freshPreviews=await f.submit('resident','prefetch',{token:fresh.token,queue:'fresh'});
+  assert.equal(freshPreviews.previews.length,2);
+  const confirm = await next('confirmation');
+  assert.equal((await person.get()).get('review.current.photo'),answered);
+  assert(!Object.hasOwn(confirm,'answer'));
+  assert.equal((await batch.collection('items').doc(first).get()).get('leases').length,0);
+  await rejects(f.submit('resident','image',fresh),409);
+  await f.submit('resident','image',confirm);
+  assert.equal((await next('tier1')).token,confirm.token);
+  assert.equal((await f.call('resident','contributions')).personal.count,0);
+  await grant.delete();
+  await rejects(next('tier1'));
+  await rejects(f.submit('resident','prefetch',{token:confirm.token,queue:'fresh'}));
+  await rejects(f.submit('resident','vote',{token:confirm.token,queue:'fresh',answer:'yes',requestId:randomUUID()}));
+  assert.equal((await f.submit('resident','next')).token,confirm.token);
+});
+
+test('filtered reviews stay in their queue and allow corrections across tiers without revealing other decisions', async () => {
+  const f=await fixture([100,0], 2);
+  await overlap(f,['resident/1']);
+  await db.collection('projectAdmins').doc(f.uid('resident')).set({createdAt:new Date()});
+  await f.ack('resident');
+  for(let i=0;i<2;i++) await f.vote('a','yes');
+  await f.vote('b','yes');
+  const select = queue => f.submit('resident','next',{queue,acrossBatches:true});
+  const first=await select('tier2');
+  assert.equal(first.reviewTier,2);
+  await f.submit('resident','image',first);
+  const second=await select('confirmation');
+  assert.equal(second.reviewTier,1);
+  await f.submit('resident','image',second);
+  const vote=await f.submit('resident','vote',{token:second.token,queue:'confirmation',answer:'yes',
+    requestId:randomUUID(),ready:[],acrossBatches:true});
+  assert.deepEqual(vote.next,{cursor:null});
+  const higher=await select('tier2');
+  assert.equal(higher.reviewTier,2);
+  await f.submit('resident','image',higher);
+  const correction=await f.undo('resident',vote.vote);
+  assert.equal(correction.reviewTier,1);
+  const switched=await select('tier2');
+  assert.equal(switched.token,higher.token);
+  const again=await select('confirmation');
+  assert.equal(again.token,correction.token);
+  await f.submit('resident','image',again);
+  const corrected=await f.vote('resident','no',again);
+  assert.equal((await f.ref.collection('votes').doc(corrected.vote).get()).get('replaces'),vote.vote);
+});
+
 test('overlap is admin-only, pinned at release and cannot promote a role or override adjudication', async () => {
   const f = await fixture([100, 0]);
   const extraTiers = ['resident/1'];
