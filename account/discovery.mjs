@@ -410,7 +410,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
     details.append(el('summary', 'Project details'), overview);
     host.replaceChildren(box, details);
     if (p.id === screening.project && p.outcome === 'accepted') {
-      const hideCompletion = () => box.querySelector('.project-completion')?.remove();
+      const hideCompletion = () => box.querySelectorAll('.project-completion,.assigned-tiers').forEach(node=>node.remove());
       return showLeaderboard(host,account.user,screening,current,
         (changed,failed) => api.watchApplication(id,uid,data => {
           if (data?.status !== 'accepted' || data.revokedAt) hideCompletion();
@@ -684,7 +684,13 @@ function taskSummary(user, panel, current, admin, tutorial) {
       status.replaceChildren();
       showContributions(personal, data.personal);
       if (tutorial) tutorial.hidden = !data.tutorialAvailable;
-      if (!admin) return showCompletion(progress, data.completionPercent);
+      if (!admin) {
+        if (data.assignedTiers?.length) {
+          const tiers = data.assignedTiers.map(n => 'Tier ' + n).join(' + ');
+          status.append(el('span', 'Your review assignment · ' + tiers, 'assigned-tiers'));
+        }
+        return showCompletion(progress, data.completionPercent);
+      }
       reviewBadge(panel.querySelector('.manage-review'), data.openAdmin, data.canRelease && data.live?.alerts?.length);
       releaseAlerts(reminder, data.live, data.canRelease);
       if (!data.released || !data.all || !data.queues) {

@@ -1,9 +1,12 @@
 import { FieldPath } from 'firebase-admin/firestore';
-import { activityPage } from './activity.mjs';
+import { activityPage, logModeration } from './activity.mjs';
+import { hash } from './policy.mjs';
 import { specialtyName } from './specialties.mjs';
 import { moderate } from './moderation.mjs';
 import { memberContests, contests } from './leaderboards.mjs';
-import { catalog, completeAccount, inUS, requireThat } from './batches.mjs';
+import {
+  catalog, completeAccount, inUS, requireThat, tierAccessRef, currentTierAccess, checkedMemberTiers, timestamp,
+} from './batches.mjs';
 import { evaluateRequirements } from './requirements.mjs';
 
 const size = 40;
@@ -34,10 +37,60 @@ function summary(id, profile, application) {
   };
 }
 
+// Admin-only. Bind the edit to the approval and the last saved version.
+function tierEditor(projects, project, application) {
+  const role = application?.qualification?.type;
+  return project.get('status') === 'active' && active(application) && !!application.decidedAt?.isEqual &&
+    ['medical','resident','attending'].includes(role) && project.get('eligibleUserTypes')?.includes(role) &&
+    Object.hasOwn(projects, project.id) && projects[project.id].some(task => task.tiers?.includes(role));
+}
+
+function accessSummary(ref, record, application) {
+  const override = currentTierAccess(record, application);
+  const {seconds, nanoseconds} = application.decidedAt;
+  return {
+    tiers: override ? [...override.tiers].reverse() : null,
+    visible: !!override?.visible,
+    revision: hash(JSON.stringify([ref.path, seconds, nanoseconds, record?.change || null])),
+  };
+}
+
+async function saveTierAccess(db, projects, user, input) {
+  const {project, member, revision, visible = false} = input;
+  requireThat(typeof project === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(project) &&
+    validId(member) && typeof revision === 'string' && /^[a-f0-9]{64}$/.test(revision) &&
+    typeof visible === 'boolean' && !(visible && input.tiers === null) &&
+    Object.keys(input).every(key => ['action','project','member','revision','tiers','visible'].includes(key)),
+    400, 'Invalid tier change.');
+  const tiers = input.tiers === null ? null : checkedMemberTiers(input.tiers);
+  const root = db.collection('projects').doc(project);
+  const ref = tierAccessRef(root, member);
+  const change = ref.collection('changes').doc();
+  return db.runTransaction(async tx => {
+    const [admin, profile, study, decision, saved] = await tx.getAll(
+      db.collection('projectAdmins').doc(user.uid), db.collection('profiles').doc(user.uid),
+      root, root.collection('applications').doc(member), ref,
+    );
+    requireThat(admin.exists && completeAccount(profile.data()) && study.exists);
+    const application = decision.data();
+    requireThat(tierEditor(projects, study, application), 409, 'Member access changed. Refresh the profile.');
+    const before = accessSummary(ref, saved.data(), application);
+    requireThat(before.revision === revision, 409, 'Tier settings changed. Refresh the profile.');
+    const record = {tiers, visible, decidedAt: application.decidedAt, change: change.id};
+    const after = accessSummary(ref, record, application);
+    if (before.visible === visible && JSON.stringify(before.tiers) === JSON.stringify(after.tiers)) return before;
+    tx.set(ref, record);
+    tx.create(change, {before, after, actor:user.uid, decidedAt:record.decidedAt, at:timestamp()});
+    logModeration(tx, db, user, project, tiers ? 'memberTiersSet' : 'memberTiersReset', member, change.id);
+    return after;
+  });
+}
+
 // A restricted read model. Profile documents and full-size photos stay owner-only.
 export function projectMembers(db, projects = catalog, schedule = contests, clock = Date.now) {
   return async (user, input) => {
     requireThat(user?.email_verified === true && user.email && validId(user.uid));
+    if (input.action === 'setTierAccess') return saveTierAccess(db, projects, user, input);
     if (Object.hasOwn(input, 'action')) return moderate(db, user, input, projects, schedule, clock);
     const { project, member, after, portraits } = input;
     const history = Object.hasOwn(input, 'activity');
@@ -73,13 +126,15 @@ export function projectMembers(db, projects = catalog, schedule = contests, cloc
         requireThat(active(application), 404, 'Member unavailable');
         if (history) return activityPage(tx, db.collection('activityLog'), input);
         const ref = profiles.doc(member);
-        const [profile, picture] = await tx.getAll(ref, avatar(member));
+        const access = tierEditor(projects, study, application) && tierAccessRef(root, member);
+        const [profile, picture, settings] = await tx.getAll(ref, avatar(member), ...(access ? [access] : []));
         const [activity] = canSeeActivity ? await tx.getAll(db.collection('memberActivity').doc(member),
           { fieldMask:['lastAt'] }) : [];
         const data = profile.data();
         const role = data?.qualification;
         return {
           ...summary(member, data, application),
+          ...(access ? {tierAccess:accessSummary(access, settings.data(), application)} : {}),
           ...(admin.get('canModerateMembers') === true && (await tx.get(db.collection('projectAdmins').doc(member))).exists
             ? { protectedMember:true } : {}),
           ...(canSeeActivity ? recency(data, activity) : {}),

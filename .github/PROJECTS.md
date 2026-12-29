@@ -263,6 +263,14 @@ Each new entry includes an estimated device category from that request's browser
 
 Use collection-scope indexes on `activityLog` for `uid ASC, at DESC` and `uid ASC, action ASC, at DESC`. The implicit descending document ID breaks ties. Filters apply before pagination. The cursor must belong to the same member and match the active filters.
 
+## Managing review tiers
+
+In **Admin → View members**, open an accepted reviewer's profile and choose **Edit tiers**. All project admins can select one or more of Tiers 1, 2 and 3. **Save tiers** replaces role-based routing for that member across the project's current and future batches. **Restore defaults** returns control to each batch's role settings. Existing votes, points, original qualifications and application decisions stay intact.
+
+**Show tiers to member** starts off. Turning it on displays the assigned tiers on the member's project page and the current tier with the remaining count during review. Hidden settings omit these indicators. Higher-tier photos still include their eligible caption and earlier feedback. A member may infer the tier from the content.
+
+The server stores each setting and its change history under the project's private memberTierAccess collection. Every edit checks the admin grant, the current approval and the revision the editor saw. A new acceptance does not inherit a previous exception. Reviewer controls never grant adjudication, skip prerequisites or allow a second look at a photo in a different tier. An active assignment outside the new selection cannot be downloaded, voted on or undone.
+
 ## Project membership controls
 
 Open **Admin → View members**, choose the member and scroll to **Project membership**. Both actions require a reason and confirmation. Each request checks the separate server-managed \`canModerateMembers\` grant on the operator’s existing \`projectAdmins\` record. Project reviewers and the site directory grant alone confer no moderation authority. Self-targeting and changes to other administrators are blocked. Browser writes to revoke membership are disabled.

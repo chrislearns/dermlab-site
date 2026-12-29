@@ -119,9 +119,14 @@ function assign(tx, ctx, s, item, session, previous, { unlock, reuse } = {}) {
 // or the highest tier a member could work in. No ID or caption is serialized
 // in a vote receipt, a speculative preview, or an activity event.
 const captionSources = new WeakMap();
+// A hidden assignment never sends the custom list, tier badge or counts.
+// Caption and comment access always follows the actual authorized assignment.
+const showsTier = s => s.tierAccess ? s.tierAccess.visible : s.tiers.length > 1;
 function publicLease(s, current, item, base = { token: current.token, until: current.until }) {
   const lease = { ...base, ...lowerComments(item, current.tier) };
-  if (s.tiers.length > 1) lease.reviewTier = current.tier;
+  if (showsTier(s)) lease.reviewTier = current.tier;
+  if (s.tierAccess && !s.tierAccess.visible && lease.comments)
+    lease.comments = lease.comments.map(({ text }) => ({ text }));
   if (current.tier >= 2 && current.tier === item.tier) captionSources.set(lease, item.id);
   return lease;
 }
@@ -154,9 +159,10 @@ async function withCaption(ctx, input, lease) {
 
 async function memberOverview(ctx) {
   return ctx.db.runTransaction(async (tx) => {
-    const { task } = await authorize(ctx, tx);
+    const { task, tierAccess } = await authorize(ctx, tx, false, true);
     const [personal, percent] = await Promise.all([contributions(ctx, tx), completionPercent(ctx, tx)]);
-    return { personal, tutorialAvailable: !!tutorialKey(ctx, task), completionPercent: percent };
+    return { personal, tutorialAvailable: !!tutorialKey(ctx, task), completionPercent: percent,
+      ...(tierAccess?.visible ? { assignedTiers: [...tierAccess.tiers].reverse() } : {}) };
   }, { readOnly: true });
 }
 
@@ -233,7 +239,7 @@ function undoLookup(tx, ctx, s, person) {
         const batch = (await tx.get(ref)).data();
         const state = batch?.version === s.definition.version && batch.openedAt &&
           (batch.status === 'complete' || openBatches(s.task).includes(entry.batch))
-          ? { ...s, ref, batch, tiers: eligibleTiers(s.definition, batch, s.role) } : null;
+          ? { ...s, ref, batch, tiers: eligibleTiers(s.definition, batch, s.role, s.tierAccess) } : null;
         batches.set(entry.batch, { state });
       }
       const cached = batches.get(entry.batch);
@@ -260,7 +266,8 @@ function undoFields(target, batch) {
 const queueModes = { tier1: 1, fresh: 1, confirmation: 1, tier2: 2, tier3: 3 };
 const adminGrant = (tx, ctx) => tx.get(ctx.db.collection('projectAdmins').doc(ctx.user.uid));
 async function queueOptions(tx, ctx, s, input) {
-  if (input.admin || input.action !== 'info' || !(await adminGrant(tx, ctx)).exists) return {};
+  if (input.admin || input.action !== 'info' || s.tierAccess?.visible === false ||
+      !(await adminGrant(tx, ctx)).exists) return {};
   const tiers = new Set(s.tiers);
   const others = openBatches(s.task).filter(id => id !== s.batch?.id);
   if (others.length && input.acrossBatches) {
@@ -268,7 +275,7 @@ async function queueOptions(tx, ctx, s, input) {
     for (const doc of docs) {
       const batch = doc.data();
       if (batch?.status === 'open' && batch.version === s.definition.version)
-        for (const tier of eligibleTiers(s.definition, batch, s.role)) tiers.add(tier);
+        for (const tier of eligibleTiers(s.definition, batch, s.role, s.tierAccess)) tiers.add(tier);
     }
   }
   return { adminQueues: Object.keys(queueModes).filter(key => tiers.has(queueModes[key])) };
@@ -321,7 +328,9 @@ async function info(ctx, input) {
       presentation: d.presentation,
       onboarding: lessonInstructions(s.task, d.onboarding),
       version: d.version,
-      tier: s.tiers[0],
+      // Legacy info reports the primary role. The active tier, when visible,
+      // is reported separately with each authorized photo.
+      tier: d.tiers.indexOf(s.role) + 1,
       acknowledged: s.acknowledged,
       batch: batch?.id || null,
       status: batch?.status || 'unreleased',
@@ -501,7 +510,7 @@ async function next(ctx, input) {
     for (const [index, ref] of refs.entries()) {
       const batch = ref.id === input.batch ? s.batch : batches.get(ref.id);
       if (batch?.status !== 'open' || batch.version !== input.version) continue;
-      const tiers = eligibleTiers(s.definition, batch, s.role);
+      const tiers = eligibleTiers(s.definition, batch, s.role, s.tierAccess);
       const state = { ...s, ref, batch, tiers };
       const person = docs[index].data() || {};
       const session = person[sessionKey(state)] || {};
@@ -532,8 +541,13 @@ async function next(ctx, input) {
       const { state, person, session } = q;
       const { current } = session;
       const item = current && (await tx.get(imageRef(state, current.photo))).data();
-      if (!leased(item, current, ctx.user.uid, ctx.clock()) || current.tier !== item.tier ||
-          !allowed(state, person, item, item.tier)) continue;
+      if (!leased(item, current, ctx.user.uid, ctx.clock()) || current.tier !== item.tier) continue;
+      if (!allowed(state, person, item, item.tier)) {
+        // Return an obsolete reservation when the member requests new work.
+        q.session = { current: null, parked: parked(session) };
+        releases.push({state, person, session:q.session, item});
+        continue;
+      }
       if (matchesQueue(state, item)) {
         releaseSkipped();
         return route(state, publicLease(state, current, item));
@@ -622,7 +636,7 @@ async function preview(ctx, input) {
       const person = (await tx.get(participant(s, ctx))).data();
       const ticket = person && buffered(s, ctx, person).find((entry) => entry.id === input.id);
       const current = person?.[sessionKey(s)]?.current;
-      conflict(ticket && current?.served && current.until > ctx.clock());
+      conflict(ticket && current?.served && s.tiers.includes(current.tier) && current.until > ctx.clock());
       const item = (await tx.get(imageRef(s, ticket.photo))).data();
       conflict(eligible(ctx, s, person, item, { slot: ticket.slot, tier: ticket.tier, ticket }));
       return { item, ticket };
@@ -700,7 +714,7 @@ async function tierRemaining(ctx, input, cache) {
   return ctx.db.runTransaction(async tx => {
     const s = await scope(ctx, tx, false, false, input.batch);
     validate(s, input);
-    requireThat(s.tiers.length > 1);
+    requireThat(showsTier(s));
     const { item, session, person } = await loadLease(tx, ctx, s, input);
     conflict(session.current.served);
     const tier = item.tier;
@@ -709,7 +723,7 @@ async function tierRemaining(ctx, input, cache) {
     const eligible = docs.filter(doc => {
       const batch = doc.data();
       return batch?.status === 'open' && batch.version === input.version &&
-        eligibleTiers(s.definition, batch, s.role).includes(tier);
+        eligibleTiers(s.definition, batch, s.role, s.tierAccess).includes(tier);
     });
     const people = eligible.length ? await tx.getAll(...eligible.map(doc =>
       doc.ref.collection('participants').doc(ctx.user.uid))) : [];
