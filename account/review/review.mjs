@@ -54,6 +54,30 @@ export function review(call, adjudicate, openTutorial = false) {
   }
   const hints = Array.from(feedback.children);
   const undoButtons = [get('undo'), get('undoFinal')];
+  const queueControl = get('queueControl');
+  const queuePicker = get('reviewQueue');
+  const queueNames = { tier1: 'Tier 1 · All', fresh: 'Tier 1 · Fresh', confirmation: 'Tier 1 · Confirmation',
+    tier2: 'Tier 2', tier3: 'Tier 3' };
+  let queue = '';
+  function configureQueue() {
+    const options = (task.adminQueues || []).filter(key => Object.hasOwn(queueNames, key));
+    if (!options.includes(queue)) queue = '';
+    queuePicker.replaceChildren(new Option('Auto · Highest first', ''),
+      ...options.map(key => new Option(queueNames[key], key)));
+    queuePicker.value = queue;
+  }
+  queuePicker.onchange = () => {
+    if (busy || paused || retry || !task?.adminQueues ||
+        (comment.value.trim() && !confirm('Switch queues and discard this unsaved comment?'))) {
+      queuePicker.value = queue;
+      return;
+    }
+    queue = queuePicker.value;
+    queuePicker.blur();
+    buffer.stop(true);
+    clear();
+    run(next);
+  };
   const dialogOpen = () => !!document.querySelector('dialog[open]');
   let task, options, assignment, objectURL, stagedURL, expiry, loading, drag, retry;
   let busy = false;
@@ -183,11 +207,14 @@ export function review(call, adjudicate, openTutorial = false) {
     for (const name of ['onboard', 'workspace', 'finished']) get(name).hidden = name !== id;
     tools.hidden = id === 'onboard' || !task || !!retry;
     get('pause').hidden = id !== 'workspace';
+    queueControl.hidden = tools.hidden || adjudicate || !task?.adminQueues?.length ||
+      !task.acknowledged || task.status !== 'open' || locked();
   }
   function refresh() {
     for (const button of controls.children) button.disabled = busy || !objectURL || paused;
     for (const button of undoButtons) button.disabled = busy || !task?.lastVote || paused;
     comment.disabled = busy || !objectURL || paused;
+    queuePicker.disabled = busy || paused || !!retry;
     get('resume').disabled = busy;
     get('begin').disabled = busy || locked();
     get('reset').disabled = get('help').disabled = busy;
@@ -253,7 +280,8 @@ export function review(call, adjudicate, openTutorial = false) {
     }
   }
   const request = (action, fields = {}, signal) =>
-    call(action, { batch: task.batch, version: task.version, acrossBatches: true, ...fields }, signal);
+    call(action, { batch: task.batch, version: task.version, acrossBatches: true,
+      ...(queue && ['next', 'prefetch', 'vote'].includes(action) ? { queue } : {}), ...fields }, signal);
   const buffer = previewBuffer(request);
   const enabled = () => task.bufferSize === 5 && !!crypto.subtle;
   const ready = () => (enabled() ? { ready: buffer.ready() } : {});
@@ -342,7 +370,6 @@ export function review(call, adjudicate, openTutorial = false) {
     }
     screen('workspace');
     if (document.hidden || lease.until <= Date.now()) return pause();
-    get('position').textContent = adjudicate ? 'Batch ' + task.batch.toUpperCase() + ' · Adjudication' : 'Your reviews';
     if (!assignment) get('photoMessage').hidden = false;
     totals();
     const cached = enabled() && (await buffer.take(lease, undoVote, assignment));
@@ -362,6 +389,9 @@ export function review(call, adjudicate, openTutorial = false) {
     clear();
     objectURL = url;
     photo.src = url;
+    // Update this with the decoded photo, never during the previous transition.
+    get('position').textContent = adjudicate ? 'Batch ' + task.batch.toUpperCase() + ' · Adjudication'
+      : lease.reviewTier ? 'Tier ' + lease.reviewTier : 'Your reviews';
     showNotes(lease.comments);
     if (Object.hasOwn(lease, 'caption')) {
       captionText.textContent = lease.caption === null
@@ -389,8 +419,10 @@ export function review(call, adjudicate, openTutorial = false) {
     if (paused) return;
     const keep = !!updated.lastVote && updated.batch === task.batch && updated.version === task.version;
     task = updated;
+    configureQueue();
     progress.textContent = '';
     if (task.status === 'complete') return finish('All caught up', 'Thank you for reviewing. Check back for more photos.', keep);
+    if (queue) return finish('No photos in this queue', 'Choose another queue or switch to Auto.', keep);
     finish('All caught up', 'There are no photos waiting for you right now.', keep && task.status === 'open');
   }
   async function load() {
@@ -398,6 +430,7 @@ export function review(call, adjudicate, openTutorial = false) {
     progress.textContent = 'Checking access…';
     task = await call('info', { acrossBatches: true });
     controlsForTask();
+    configureQueue();
     progress.textContent = '';
     if (openTutorial) {
       openTutorial = false;
@@ -421,13 +454,17 @@ export function review(call, adjudicate, openTutorial = false) {
       retry = null;
       if (paused || !photo.isConnected) return;
       if (action === 'undo') {
-        task.lastVote = null;
+        // Corrections can cross queues. Return to automatic routing for replay.
+        queue = queuePicker.value = '';
+        task.status = 'open';
+        task.lastVote = result.lastVote || null;
+        task.lastVoteBatch = result.lastVoteBatch || fields.batch;
         task.totals.count = Math.max(0, (task.totals.count || 0) - 1);
         return show({ ...result, batch: fields.batch }, feedbackDone, fields.vote);
       }
       if (enabled()) buffer.remember(result.vote, assignment);
-      task.lastVote = result.vote;
-      task.lastVoteBatch = task.batch;
+      task.lastVote = result.vote || result.lastVote || null;
+      task.lastVoteBatch = result.lastVoteBatch || task.batch;
       task.totals.count = (task.totals.count || 0) + 1;
       return next(result.next, feedbackDone);
     };

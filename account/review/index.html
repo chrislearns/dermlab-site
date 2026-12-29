@@ -9,11 +9,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/11.10.0/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://auth.dermlab.ai/__/auth/; style-src 'self'; img-src 'self' blob:; media-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Derm1M Review · DermLab</title>
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="/account/review/style.css?v=13">
+<link rel="stylesheet" href="/account/review/style.css?v=14">
 <link rel="stylesheet" href="/account/contributions.css?v=1">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="/account/review/main.mjs?v=21"></script>
+<script type="module" src="/account/review/main.mjs?v=22"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -37,6 +37,7 @@
 <main id="review" class="review">
 <header>
  <div class="brand"><a class="logo" href="/projects/derm1m-review/"><img src="/assets/mark.svg" alt="">DermLab</a><a class="brand-name" id="brandTask" href="/projects/derm1m-review/" title="Return to project">Derm1M Review</a></div>
+ <label id="queueControl" hidden>Review queue<select id="reviewQueue"></select></label>
  <div class="tools" hidden>
   <button type="button" id="help" class="tool" aria-label="Controls and shortcuts" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#ic-help"/></svg><span>Controls</span></button>
   <button type="button" id="pause" class="tool" aria-label="Pause review" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#ic-pause"/></svg><span>Pause</span></button>
@@ -94,7 +95,7 @@
  </figure>
  <div class="panel">
    <div class="progress">
-    <div class="progress-label"><span class="counter" id="position"></span><span id="reviewed">0 reviewed</span></div>
+    <div class="progress-label"><span class="counter" id="position" aria-live="polite"></span><span id="reviewed">0 reviewed</span></div>
 
    </div>
    <h1 id="question" tabindex="-1"></h1>
@@ -250,7 +251,7 @@
  <dl id="answerHelp">
   <div id="undoHelp" class="row"><dt>Undo &amp; go back</dt><dd><kbd>Ctrl Z</kbd> or <kbd>⌘ Z</kbd></dd></div>
  </dl>
- <p>Tap No or swipe left for No. Tap Yes or swipe right for Yes. For Unsure, tap the button or press U or the down arrow. You can undo your last answer until someone else reviews that photo.</p>
+ <p>Tap No or swipe left for No. Tap Yes or swipe right for Yes. For Unsure, tap the button or press U or the down arrow. Undo steps back through your last 10 reviews, newest first. It skips photos someone else reviewed after you.</p>
  <button id="reopen" class="pill">View instructions</button>
 </dialog>
 <dialog id="paused" aria-labelledby="pauseTitle">

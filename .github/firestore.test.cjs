@@ -11,7 +11,7 @@ let env;
 const profile = () => ({
   country: 'US', state: 'MD', phone: '+12025550123',
   agreement:{version:2,acceptedAt:serverTimestamp()},
-  firstName: 'Alex', lastName: 'Lee', institution: 'Lab', qualification: { type:'attending', email:'a@lab.edu' }, updatedAt: serverTimestamp(),
+  firstName: 'Alex', lastName: 'Lee', institution: 'Lab', qualification: { type:'attending', specialty:'Dermatology', email:'a@lab.edu' }, updatedAt: serverTimestamp(),
 });
 const user = (uid, verified = true) => env.authenticatedContext(uid, {
   email: uid + '@example.test', email_verified: verified,
@@ -53,6 +53,25 @@ test('anonymous, unverified and other users cannot read or write the profile', a
     await assertFails(getDoc(target));
     await assertFails(setDoc(target, profile()));
   }
+});
+
+test('validated physician specialties and prior website profiles coexist during rollout',async()=>{
+  const db=user('physician'), target=ref(db,'physician');
+  const save=q=>setDoc(target,{...profile(),qualification:{email:'alex@lab.edu',...q}});
+  for (const type of ['attending','resident']) {
+    const q=type==='resident'?{type,month:5,year:2099}:{type};
+    for(const fields of [{specialty:''},{specialty:'unknown'},{specialty:'Other'},
+      {specialty:'Other',specialtyOther:'   '},{specialty:'Other',specialtyOther:'\u00a0'},
+      {specialty:'Other',specialtyOther:'a'.repeat(101)},{specialty:'Other',specialtyOther:'mixed\nfield'},
+      {specialty:'Dermatology',specialtyOther:'extra'}])
+      await assertFails(save({...q,...fields}));
+  }
+  await assertFails(save({type:'medical',month:7,year:2099,specialty:'Dermatology'}));
+  await assertSucceeds(save({type:'resident',month:7,year:2099,specialty:'Micrographic Dermatologic Surgery (Mohs)'}));
+  const edit=qualification=>updateDoc(target,{qualification,updatedAt:serverTimestamp()});
+  await assertSucceeds(edit({type:'attending',email:'a@lab.edu'}));
+  await assertSucceeds(edit({type:'attending',email:'a@lab.edu',specialty:'Other',specialtyOther:'Clinical Dermatoimmunology'}));
+  await assertSucceeds(edit({type:'attending',email:'a@lab.edu',specialty:'Otolaryngology – Head and Neck Surgery'}));
 });
 
 test('phone is required on profile writes, private to the account, and excluded from applications', async () => {
@@ -180,7 +199,7 @@ test('submissions require real profiles, a matching form, verified identity and 
   await admin.update(id, open);
   const { db, api, who } = await applicant('writer');
   const answers = ['One\ntwo', 'Three'];
-  const submission = { ...who, firstName: 'Alex', lastName: 'Lee', institution: 'Lab', qualification: { type:'attending', email:'a@lab.edu' },
+  const submission = { ...who, firstName: 'Alex', lastName: 'Lee', institution: 'Lab', qualification: { type:'attending', specialty:'Dermatology', email:'a@lab.edu' },
     attempt: 1, status: 'pending', submittedAt: serverTimestamp(), questions, answers };
   delete submission.uid;
   const target = entry(db, id, who.uid);
@@ -417,7 +436,7 @@ test('role requirements, eligibility, frozen applications and server-only tasks'
     await assertFails(save(q));
   await save({type:'other',other:'Researcher'});
   await save({...medical,type:'undergraduate'});
-  await save({...medical,type:'resident'});
+  await save({...medical,type:'resident',specialty:'Dermatology'});
   await save(medical);
   const id = 'screening';
   await admin.create(projectData(id));
@@ -547,7 +566,7 @@ test('a year-only pending submission needs a month and keeps its original signed
   });
   await assertFails(admin.decide(id,who.uid,identity('admin'),'accepted',1));
   await assertFails(api.apply(id,who));
-  await updateDoc(ref(db,who.uid),{qualification:{...qualification,month:12},updatedAt:serverTimestamp()});
+  await updateDoc(ref(db,who.uid),{qualification:{...qualification,month:12,specialty:'Family Medicine'},updatedAt:serverTimestamp()});
   await api.apply(id,who);
   assert.deepEqual((await api.history(id,who.uid)).docs[0].data(), pending);
   assert.deepEqual((await getDoc(ref(db,who.uid))).data().agreement,agreement);

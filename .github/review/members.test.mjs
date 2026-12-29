@@ -23,7 +23,7 @@ async function fixture() {
   const batch = db.batch();
   batch.set(root,{status:'active'}).set(grant,{}).set(account,current)
     .set(profile,{...current, firstName:'Current', lastName:'Name', institution:'Research Lab',
-      qualification:{type:'resident',email:'member@lab.edu',month:7,year:2090}})
+      qualification:{type:'resident',email:'member@lab.edu',specialty:'Other',specialtyOther:'Teledermatology',month:7,year:2090}})
     .set(profile.collection('media').doc('avatar'),{thumbnail:Buffer.from('test-image'),version:'private-id',original:'never expose'})
     .set(entry,{status:'accepted',firstName:'Old',qualification:{type:'medical'},decidedAt:new Date(2000),
       email:'member@example.test',answers:['sensitive'],decidedBy:'hidden'});
@@ -61,6 +61,7 @@ test('member lists and individual profiles verify admin privileges and exact pro
   assert.equal(details.approvedRole,'medical');
   assert.equal(details.institutionalEmail,'member@lab.edu');
   assert.equal(details.graduationMonth,7);
+  assert.equal(details.specialty,'Teledermatology');
   assert.equal(details.joinedAt,2000);
   assert.doesNotMatch(JSON.stringify(details),/sensitive|private-id|never expose|hidden|agreement/);
   assert.deepEqual((await request({portraits:[member,outsider]})).portraits,[{id:member,thumbnail:details.thumbnail}]);
@@ -73,6 +74,32 @@ test('member lists and individual profiles verify admin privileges and exact pro
   await account.update({phone:'+12025550111'});
   await grant.delete();
   await denied(request());
+});
+
+test('project activity needs the separate directory permission and active project membership on every page',async()=>{
+  const {request,member,entry,grant}=await fixture();
+  await db.doc('memberActivity/'+member).set({lastAt:new Date(8100)});
+  const log=db.collection('activityLog');
+  await log.add({uid:member,at:new Date(8100),action:'vote',source:'service',answer:'yes',comment:'private-text'});
+  const timeline=()=>request({member,activity:'all'});
+  const denied=(promise,status=403)=>assert.rejects(promise,e=>e.status===status);
+  await grant.update({canApproveOwnApplications:true});
+  assert(!Object.hasOwn((await request()).members[0],'lastActive'));
+  assert(!Object.hasOwn(await request({member}),'lastActive'));
+  await denied(timeline());
+  await grant.update({canBrowseSiteMembers:true});
+  assert.equal((await request()).members[0].lastActive,8100);
+  assert.equal((await request({member})).lastActive,8100);
+  const page=await timeline();
+  assert.equal(page.events[0].at,8100);
+  assert.doesNotMatch(JSON.stringify(page), /answer|private-text/);
+  await denied(request({activity:'all'}),400);
+  await denied(request({member:randomUUID(),activity:'all'}),404);
+  await grant.update({canBrowseSiteMembers:false});
+  await denied(timeline());
+  await grant.update({canBrowseSiteMembers:true});
+  await entry.update({status:'revoked'});
+  await denied(timeline(),404);
 });
 
 test('accepted directory paginates without skipping or duplicating members and supports missing profiles',async()=>{
@@ -213,7 +240,7 @@ test('activity history isolates members, paginates equal timestamps and applies 
   const log=db.collection('activityLog');
   const load=(input={},actor=user)=>siteMembers(db)(actor,{member,activity:'all',...input});
   await denied(load());
-  await denied(request({member,activity:'all'}),400);
+  await denied(request({member,activity:'all'}));
   await grant.update({canBrowseSiteMembers:true});
   await denied(load({}, {...user,email_verified:false}));
   await denied(load({member:other}),404);

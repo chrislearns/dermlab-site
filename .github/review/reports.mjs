@@ -82,10 +82,12 @@ export async function report(ctx, input) {
     });
     for (const p of people) if (p.exists) names.set(p.id, p.data().firstName + ' ' + p.data().lastName);
   }
-  const totals = uid && (await ctx.ref.collection('totals').doc(uid).get()).data();
+  const data = uid && (await ctx.ref.collection('totals').doc(uid).get()).data();
+  // Per-reviewer correction pointers are private to the assignment service.
+  const { reviewLast, adjudicationLast, ...totals } = data || {};
   return {
     rows: rows.map((r) => ({ ...r, name: names.get(r.uid) || r.uid })),
-    totals: totals || {},
+    totals,
     cursor: page.size > 50 ? page.docs[49].id : null,
   };
 }

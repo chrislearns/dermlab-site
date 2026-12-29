@@ -50,6 +50,8 @@ async function fixture(samplePercent = [0, 0], size = 1, bucket) {
   for (const name of ['a', 'b', 'c', 'd', 'e', 'resident', 'attending', 'admin']) {
     await profile(name).set({
       firstName: 'Test',
+      qualification: name.length === 1 ? { type: 'medical' } :
+        { type: name === 'resident' ? 'resident' : 'attending', specialty: 'Dermatology' },
       country: 'US', state: 'MD', phone: '+12025550123',
       lastName: name,
       agreement: { version: 2, acceptedAt: new Date() },
@@ -361,6 +363,72 @@ test('concurrent requests from two devices share one lease, and undo restores th
   assert.equal((await f.lease('a')).token, another.token);
 });
 
+test('ten undos survive reload, preserve replacement links and resume the untouched photo', async () => {
+  const f = await fixture([0, 0], 12);
+  await f.release();
+  const ids = [];
+  for (let n = 0; n < 11; n++) ids.push((await f.vote('a', 'no')).vote);
+  const waiting = await f.lease('a');
+  assert(!Object.hasOwn(waiting, 'reviewTier'));
+  const report = await f.admin('report', { uid: f.uid('a') });
+  assert(!Object.hasOwn(report.totals, 'reviewLast'));
+  await rejects(f.undo('a', ids[9]), 409);
+  await f.ack('b');
+  await rejects(f.undo('b', ids[10]), 409);
+  const corrections = [];
+  for (let n = 10; n >= 1; n--) {
+    const info = await f.call('a', 'info');
+    assert.equal(info.lastVote, ids[n]);
+    assert(!Object.hasOwn(info.totals, 'reviewLast'));
+    const requestId = randomUUID();
+    const corrected = await f.undo('a', ids[n], requestId);
+    assert.deepEqual(await f.undo('a', ids[n], requestId), corrected);
+    assert.equal(corrected.lastVote, n === 1 ? undefined : ids[n - 1]);
+    assert.equal((await f.submit('a', 'next')).token, corrected.token);
+    await f.submit('a', 'image', corrected);
+    corrections.unshift(corrected);
+  }
+  assert.equal((await f.call('a', 'info')).lastVote, null);
+  await rejects(f.undo('a', ids[0]), 409);
+  assert.equal((await f.call('a', 'contributions')).personal.count, 1);
+  assert.deepEqual(await f.submit('a', 'prefetch', corrections[0]), { previews: [] });
+  for (const [i, lease] of corrections.entries()) {
+    assert.equal((await f.submit('a', 'next')).token, lease.token);
+    const result = await f.vote('a', 'yes', lease);
+    const doc = await f.ref.collection('votes').doc(result.vote).get();
+    assert.equal(doc.get('replaces'), ids[i+1]);
+    assert.equal(doc.get('photo'), (await f.ref.collection('votes').doc(ids[i+1]).get()).get('photo'));
+  }
+  assert.equal((await f.lease('a')).token, waiting.token);
+  const totals = await f.admin('reconcile', { uid: f.uid('a') });
+  assert(totals.matches);
+  assert.equal(totals.counts.count, 11);
+  assert.equal(totals.counts.yes, 10);
+});
+
+test('legacy history skips a locked consensus and rejects a stale undo without undoing another photo', async () => {
+  const f = await fixture([0, 0], 3);
+  await f.release();
+  const ids = [];
+  for (let n = 0; n < 3; n++) ids.push((await f.vote('a', 'yes')).vote);
+  await f.ref.collection('totals').doc(f.uid('a')).update({reviewLast: {batch:'00', vote:ids[2]}});
+  assert.equal((await f.call('a','info')).lastVote, ids[2]);
+  const locked = await f.vote('b', 'yes');
+  const photo = (await f.ref.collection('votes').doc(locked.vote).get()).get('photo');
+  const prior = (await f.ref.collection('votes').where('uid','==',f.uid('a')).get())
+    .docs.find(doc=>doc.get('photo') === photo).id;
+  await rejects(f.undo('a', prior),409);
+  const remaining = ids.filter(id => id !== prior);
+  for (const id of remaining.reverse()) {
+    assert.equal((await f.call('a','info')).lastVote, id);
+    await f.undo('a',id);
+  }
+  assert.equal((await f.call('a','info')).lastVote, null);
+  assert.equal((await f.call('a','contributions')).personal.count,1);
+  await f.undo('b', locked.vote);
+  await rejects(f.undo('a', prior),409);
+});
+
 test('a full batch resumes, isolates assignments and finds the last unanswered photo in one request', async (t) => {
   const f = await fixture([0, 0], 1626);
   const inventory = f.store.inventory;
@@ -496,6 +564,92 @@ async function overlap(f, extraTiers) {
   await f.admin('release', { batch: '00', confirm: '00', extraTiers });
 }
 
+test('admin queue selection releases skipped leases, hides decisions and respects eligibility and revocation', async () => {
+  const f = await fixture([0,0], 4);
+  await overlap(f, ['resident/1']);
+  await f.ack('resident');
+  const next = queue => f.submit('resident', 'next', { queue, acrossBatches: true });
+  assert(!Object.hasOwn(await f.call('resident', 'info'), 'adminQueues'));
+  await rejects(next('fresh'));
+  const grant = db.collection('projectAdmins').doc(f.uid('resident'));
+  await grant.set({ createdAt:new Date() });
+  assert.deepEqual((await f.call('resident','info')).adminQueues, ['tier1','fresh','confirmation','tier2']);
+  await rejects(next('admin'));
+  await rejects(next('toString'));
+  assert.deepEqual(await next('tier3'), {cursor:null});
+  assert.deepEqual(await next('confirmation'), {cursor:null});
+  const voted = await f.vote('a', 'no');
+  const answered = (await f.ref.collection('votes').doc(voted.vote).get()).get('photo');
+  const batch = f.ref.collection('batches').doc('00');
+  const person = batch.collection('participants').doc(f.uid('resident'));
+  const fresh = await next('fresh');
+  assert.equal(fresh.reviewTier,1);
+  await f.submit('resident','image',fresh);
+  const first = (await person.get()).get('review.current.photo');
+  assert.notEqual(first,answered);
+  const freshPreviews=await f.submit('resident','prefetch',{token:fresh.token,queue:'fresh'});
+  assert.equal(freshPreviews.previews.length,2);
+  const confirm = await next('confirmation');
+  assert.equal((await person.get()).get('review.current.photo'),answered);
+  assert(!Object.hasOwn(confirm,'answer'));
+  assert.equal((await batch.collection('items').doc(first).get()).get('leases').length,0);
+  await rejects(f.submit('resident','image',fresh),409);
+  await f.submit('resident','image',confirm);
+  assert.equal((await next('tier1')).token,confirm.token);
+  assert.equal((await f.call('resident','contributions')).personal.count,0);
+  await grant.delete();
+  await rejects(next('tier1'));
+  await rejects(f.submit('resident','prefetch',{token:confirm.token,queue:'fresh'}));
+  await rejects(f.submit('resident','vote',{token:confirm.token,queue:'fresh',answer:'yes',requestId:randomUUID()}));
+  assert.equal((await f.submit('resident','next')).token,confirm.token);
+});
+
+test('an admin can find a single unreviewed slot across multiple pages of fresh candidates',async()=>{
+  const f=await fixture([0,0],70);
+  await f.release();
+  await f.ack('a');
+  await db.collection('projectAdmins').doc(f.uid('a')).set({createdAt:new Date()});
+  const person=f.ref.collection('batches').doc('00').collection('participants').doc(f.uid('a'));
+  const answered=Buffer.alloc(9,255);
+  answered[8]=255 ^ (1 << 5);
+  await person.set({answered});
+  const current=await f.submit('a','next',{queue:'fresh'});
+  assert(current.token);
+  assert.equal((await person.get()).get('review.current.photo'),hash('00-69'));
+  assert.equal((await f.submit('a','next',{queue:'fresh'})).token,current.token);
+});
+
+test('filtered reviews stay in their queue and allow corrections across tiers without revealing other decisions', async () => {
+  const f=await fixture([100,0], 2);
+  await overlap(f,['resident/1']);
+  await db.collection('projectAdmins').doc(f.uid('resident')).set({createdAt:new Date()});
+  await f.ack('resident');
+  for(let i=0;i<2;i++) await f.vote('a','yes');
+  await f.vote('b','yes');
+  const select = queue => f.submit('resident','next',{queue,acrossBatches:true});
+  const first=await select('tier2');
+  assert.equal(first.reviewTier,2);
+  await f.submit('resident','image',first);
+  const second=await select('confirmation');
+  assert.equal(second.reviewTier,1);
+  await f.submit('resident','image',second);
+  const vote=await f.submit('resident','vote',{token:second.token,queue:'confirmation',answer:'yes',
+    requestId:randomUUID(),ready:[],acrossBatches:true});
+  assert.deepEqual(vote.next,{cursor:null});
+  const higher=await select('tier2');
+  assert.equal(higher.reviewTier,2);
+  await f.submit('resident','image',higher);
+  const correction=await f.undo('resident',vote.vote);
+  assert.equal(correction.reviewTier,1);
+  const switched=await select('tier2');
+  assert.equal(switched.token,higher.token);
+  const again=await select('confirmation');
+  assert.equal(again.token,correction.token);
+  await f.submit('resident','image',again);
+  const corrected=await f.vote('resident','no',again);
+  assert.equal((await f.ref.collection('votes').doc(corrected.vote).get()).get('replaces'),vote.vote);
+});
+
 test('overlap is admin-only, pinned at release and cannot promote a role or override adjudication', async () => {
   const f = await fixture([100, 0]);
   const extraTiers = ['resident/1'];
@@ -517,6 +671,7 @@ test('overlap is admin-only, pinned at release and cannot promote a role or over
   assert.deepEqual(updated.batches[0].extraTiers, extraTiers);
   assert.deepEqual(updated.extraTiers, []);
   await f.application('b').update({ 'qualification.type': 'resident' });
+  await f.profile('b').update({ qualification:{type:'resident',specialty:'Dermatology'} });
   const vote = await f.vote('resident', 'yes');
   const correction = await f.undo('resident', vote.vote);
   await f.submit('resident', 'image', correction);
@@ -563,6 +718,7 @@ test('a resident who saw an expired Tier 1 assignment never gets it in Tier 2', 
   await f.vote('a', 'unsure');
   await f.vote('b', 'unsure');
   await f.application('c').update({ 'qualification.type': 'resident' });
+  await f.profile('c').update({ qualification:{type:'resident',specialty:'Dermatology'} });
   const next = await f.submit('resident', 'next', { tier: 2 });
   assert.deepEqual(next, { cursor: null });
   await rejects(f.submit('resident', 'image', prior), 409);
@@ -582,6 +738,7 @@ test('late credit at a lower tier cannot unlock the same photo for the next tier
   assert.equal((await f.call('resident', 'info')).totals.creditOnly, 1);
   assert.deepEqual(await f.submit('resident', 'next'), { cursor: null });
   await f.application('c').update({ 'qualification.type': 'resident' });
+  await f.profile('c').update({ qualification:{type:'resident',specialty:'Dermatology'} });
   await f.vote('c', 'yes');
 });
 
@@ -596,6 +753,7 @@ test('an attending cannot repeat at Tier 3 or as an admin after viewing Tier 2 o
   await f.vote('resident', 'unsure');
   assert.deepEqual(await f.submit('attending', 'next'), { cursor: null });
   await f.application('c').update({ 'qualification.type': 'attending' });
+  await f.profile('c').update({ qualification:{type:'attending',specialty:'Dermatology'} });
   await f.vote('c', 'unsure');
   await db.collection('projectAdmins').doc(f.uid('attending')).set({ createdAt: new Date() });
   await f.submit('attending', 'acknowledge', { admin: true, revision: 1 });
@@ -1804,7 +1962,7 @@ test('a second release preserves the legacy open queue, retries, active assignme
   assert.equal((await f.admin('dashboard')).batches.filter(b=>b.status==='open').length,2);
 });
 
-test('all open batches share one last answer and undo restores the right lease across a release',async()=>{
+test('undo follows the newest eligible answer back across releases',async()=>{
   const f=await fixture();
   await f.release();
   await f.admin('release',{batch:'01',confirm:'01',alongside:'00'});
@@ -1825,9 +1983,15 @@ test('all open batches share one last answer and undo restores the right lease a
   const other=await f.submit('a','vote',{batch:'01',token:updated.next.token,answer:'yes',requestId:randomUUID()});
   await rejects(f.undo('a',updated.vote),409);
   assert.equal((await f.call('a','contributions')).personal.count,2);
-  await f.submit('a','undo',{batch:'01',vote:other.vote,requestId:randomUUID()});
-  await rejects(f.undo('a',updated.vote),409);
-  assert.equal((await f.call('a','contributions')).personal.count,1);
+  const undone = await f.submit('a','undo',{batch:'01',vote:other.vote,requestId:randomUUID()});
+  assert.equal(undone.lastVote,updated.vote);
+  assert.equal(undone.lastVoteBatch,'00');
+  const earlier=await f.undo('a',updated.vote);
+  assert.equal((await f.call('a','contributions')).personal.count,0);
+  await f.submit('a','image',earlier);
+  const forward=await f.submit('a','vote',{token:earlier.token,answer:'yes',requestId:randomUUID(),ready:[],acrossBatches:true});
+  assert.equal(forward.next.batch,'01');
+  assert.equal(forward.next.token,undone.token);
   assert((await f.admin('reconcile',{uid:f.uid('a')})).matches);
 });
 
@@ -1836,6 +2000,7 @@ test('a higher eligible tier in another batch outranks a warm first-tier preview
   const extraTiers=['resident/1','attending/1','attending/2'];
   await overlap(f,extraTiers);
   const first=await f.lease('resident');
+  assert.equal(first.reviewTier,1);
   const {previews}=await f.submit('resident','prefetch',first);
   const ready=await Promise.all(previews.map(async p=>receipt(await f.submit('resident','preview',p))));
   await f.admin('release',{batch:'01',confirm:'01',alongside:'00',extraTiers});
@@ -1853,6 +2018,7 @@ test('a higher eligible tier in another batch outranks a warm first-tier preview
   const result=await f.submit('resident','vote',{token:first.token,answer:'yes',requestId:randomUUID(),ready,acrossBatches:true});
   assert.equal(result.next.batch,'01');
   assert.equal(result.next.caption,'Second batch example');
+  assert.equal(result.next.reviewTier,2);
   assert(!result.next.preview);
   await f.submit('resident','image',result.next);
   await f.submit('resident','vote',{batch:'01',token:result.next.token,answer:'yes',requestId:randomUUID()});
@@ -1860,7 +2026,15 @@ test('a higher eligible tier in another batch outranks a warm first-tier preview
   assert.equal(next.batch,'00');
   assert(next.token);
   assert(!Object.hasOwn(next,'caption'));
+  assert.equal(next.reviewTier,1);
   assert.equal((await f.call('resident','info')).status,'open');
+  const latest = await f.call('resident','info',{acrossBatches:true});
+  const retry = {batch:'01',vote:latest.lastVote,requestId:randomUUID()};
+  const back = await f.submit('resident','undo',retry);
+  assert.equal(back.reviewTier,2);
+  assert.equal((await f.submit('resident','undo',retry)).reviewTier,2);
+  assert.equal(back.lastVote,result.vote);
+  assert.equal((await f.undo('resident',back.lastVote)).reviewTier,1);
 });
 
 test('admin project meters count all releases and the full manifest separately without exposing photos', async () => {
@@ -1962,6 +2136,28 @@ test('the project breakdown counts each photo once through all tiers, admin revi
   await check(0);
 });
 
+test('Tier 1 groups active vote counts across releases without exposing decisions or counting an undo',async()=>{
+  const f=await fixture();
+  const options={allReleased:true,stage:1};
+  const check=async (byVotes,anyVotes)=>assert.deepEqual(await f.admin('progress',options),
+    {stage:1,counts:{byVotes,anyVotes}});
+  await rejects(f.call('a','progress',options));
+  await f.release();
+  await check([1,0,0,0],0);
+  await f.vote('a','yes');
+  await check([0,1,0,0],1);
+  await f.vote('b','no');
+  await check([0,0,1,0],1);
+  const lead=await f.vote('c','yes');
+  await check([0,0,0,1],1);
+  await f.admin('release',{batch:'01',confirm:'01',alongside:'00'});
+  await check([1,0,0,1],1);
+  await f.undo('c',lead.vote);
+  await check([1,0,1,0],1);
+  await f.vote('c','unsure');
+  await check([1,0,0,0],0);
+});
+
 test('stage details count prior-tier decisions once, including ties, conflicts, escalation and undo', async () => {
   const f = await fixture([100, 100]);
   const input = { allReleased:true, stage:2 };
@@ -1971,7 +2167,7 @@ test('stage details count prior-tier decisions once, including ties, conflicts, 
   };
   await rejects(f.call('a','progress', { ...input, admin:true }));
   await rejects(f.call('a','progress', input));
-  for (const stage of [1, 5, '2', null]) await rejects(f.admin('progress', { ...input, stage }), 400);
+  for (const stage of [-1, 5, '2', null]) await rejects(f.admin('progress', { ...input, stage }), 400);
   await rejects(f.admin('progress', { ...input, focus:'00' }), 400);
   await rejects(f.admin('progress', { stage:2 }), 400);
   await check(2);

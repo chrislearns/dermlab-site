@@ -189,6 +189,12 @@ The release workflow builds the separate `mail` container on every pull request.
 
 Private receipts use a digest of project, account, attempt and decision. A submitted receipt means the provider accepted the request. Use its provider ID in the sender dashboard to check delivery or bounce. Check the dashboard before any manual intervention on a `check-receipt` outcome. After an ambiguous network failure the worker stops automatic retries before the provider's 24-hour deduplication window ends. Throttled messages wait for capacity within the configured task retention period.
 
+## Review controls
+
+The review page labels each assignment with its actual tier when the reviewer has multiple eligible tiers. An approved reviewer who is also an administrator can narrow automatic routing to an eligible tier or to fresh or confirmation work in Tier 1. Fresh means zero active votes. Confirmation includes all other open Tier 1 photos. A switch releases unmatched ordinary assignments without submitting an answer. A served image remains restricted to the original tier. Admin adjudication is separate.
+
+Undo checks the last ten reviews in the current task and mode in reverse order across releases. A later action permanently locks the earlier answer, including after a later undo. Each correction gets a new assignment and links the new answer to the reversed vote. Task totals contain private, bounded pointers for this purpose. The browser keeps the existing five-photo in-memory history. The reviewer can undo from any queue, which returns routing to Auto.
+
 ## Contributions order
 
 The admin contribution report defaults to the newest votes first. Admins can select oldest first. Both directions sort by the original server timestamp with the document ID as a tie-breaker. The cursor is a vote ID scoped to the current task. Date filters use the selected local days, including the start and excluding midnight after the end date.
