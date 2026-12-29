@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { provision } from './batches.mjs';
+import { projectMembers } from './members.mjs';
 import { createService } from './review.mjs';
 import { hash, task, screeningQuestion } from './policy.mjs';
 
@@ -81,6 +82,7 @@ async function fixture(samplePercent = [0, 0], size = 1, bucket) {
   return {
     call,
     schedule,
+    clock:()=>now,
     admin,
     submit,
     ack,
@@ -2393,4 +2395,229 @@ test('sparse filters find photos beyond a page of complete batches without count
   const photos = await f.admin('browse', {allReleased:true,filter:'comments'});
   assert.equal(photos.more,false);
   assert.deepEqual(photos.photos.map(p=>p.batch),['10']);
+});
+
+function moderation(f, target = 'a') {
+  const role = db.collection('projectAdmins').doc(f.uid('admin'));
+  const service = projectMembers(db, f.projects, f.schedule, f.clock);
+  const call = (action, data = {}, user = {}) => service(
+    { uid:f.uid('admin'), email:'admin@example.test', email_verified:true, ...user },
+    {project:f.project, member:f.uid(target), action, ...data});
+  const preview = () => call('memberPreview');
+  const confirm = async () => ({requestId:randomUUID(),reason:'Synthetic test', preview:(await preview()).preview});
+  const advance = ({requestId,step}) => call('advanceInvalidation',{requestId,step});
+  return { role, call, preview, confirm, advance, grant:()=>role.update({canModerateMembers:true}),
+    invalidate:async()=>advance(await call('startInvalidation',await confirm())) };
+}
+
+test('moderation separates access from votes, protects admins and rejects stale or forged confirmations',async()=>{
+  const f=await fixture([0,0],2);
+  await f.release();
+  const m=moderation(f);
+  await m.role.update({canBrowseSiteMembers:true});
+  await rejects(m.preview());
+  await m.grant();
+  await rejects(m.call('memberPreview',{}, {email_verified:false}));
+  await rejects(m.call('memberPreview',{member:f.uid('admin')}));
+  await rejects(m.call('memberPreview',{member:'../a'}),400);
+  await rejects(m.call('memberPreview',{project:'different'}));
+  await rejects(m.call('memberPreview',{member:f.uid('stranger')}));
+  await rejects(m.call('memberPreview',{task:'unknown'}),400);
+  await db.doc('projectAdmins/'+f.uid('b')).set({});
+  await rejects(moderation(f,'b').preview());
+  const stale=await m.confirm();
+  const first=await f.vote('a','yes');
+  const lease=await f.lease('a');
+  await rejects(m.call('startInvalidation',stale),409);
+  const payload=await m.confirm();
+  await rejects(m.call('removeMember',{...payload,reason:'  '}),400);
+  await rejects(m.call('removeMember',{...payload,member:f.uid('c')}),409);
+  const root=f.ref.parent.parent;
+  const refs=['reviewers','invitations'].map(group=>root.collection(group).doc(f.uid('a')));
+  for (const group of ['projectReviews','projectInvitations']) refs.push(f.profile('a').collection(group).doc(f.project));
+  for(const doc of refs)await doc.set({});
+  assert.ok((await m.call('removeMember',payload)).removed);
+  assert.ok((await m.call('removeMember',payload)).removed);
+  for(const doc of refs)assert.ok(!(await doc.get()).exists);
+  assert.equal((await f.application('a').get()).get('status'),'revoked');
+  assert.ok((await f.profile('a').get()).exists);
+  await rejects(f.submit('a','image',lease));
+  await rejects(f.vote('a','no',lease));
+  assert.equal((await m.preview()).total,1);
+  const vote=f.ref.collection('votes').doc(first.vote);
+  assert.equal((await vote.get()).get('active'),true);
+  const result=await m.invalidate();
+  assert.equal(result.invalidated,1);
+  assert.equal((await vote.get()).get('active'),false);
+  assert.equal((await m.preview()).total,0);
+  assert.equal((await root.collection('memberActions').get()).size,2);
+  assert.ok((await f.admin('reconcile',{uid:f.uid('a')})).matches);
+});
+
+test('moderation reopens decisions, reverses exclusions and points, and verifies the replay after a new decision',async()=>{
+  const f=await fixture();
+  const m=moderation(f);
+  await m.grant();
+  await f.release();
+  const a=await f.submit('a','vote',{token:(await f.lease('a')).token,answer:'no',comment:'Old',requestId:randomUUID()});
+  const b=await f.vote('b','no');
+  const board=async()=> (await f.call('b','leaderboard')).leaderboard;
+  assert.equal((await board()).leaders.length,2);
+  const batch=f.ref.collection('batches').doc('00');
+  const item=(await batch.collection('items').get()).docs[0].ref;
+  const exclusion=f.ref.collection('exclusions').doc(item.id);
+  assert.equal((await batch.get()).get('status'),'complete');
+  const result=await m.invalidate();
+  assert.equal(result.invalidated,1);
+  assert.equal(result.reopened,1);
+  assert.equal((await batch.get()).get('status'),'open');
+  assert.deepEqual((await f.ref.get()).get('openBatches'),['00']);
+  assert.equal((await exclusion.get()).get('active'),false);
+  assert.equal((await item.get()).get('comments').length,0);
+  assert.ok((await item.collection('comments').doc(a.vote).get()).get('withdrawn'));
+  assert.equal((await board()).personal.pending,1);
+  assert.equal((await board()).leaders.length,0);
+  assert.equal((await f.lease('a')).token,undefined);
+  await rejects(f.undo('b',b.vote),409);
+  const reversed=(await f.admin('report',{outcome:'reversed'})).rows[0];
+  assert.equal(reversed.invalidatedBy,f.uid('admin'));
+  assert.equal(reversed.answer,undefined);
+  await rejects(f.admin('history',{vote:a.vote}),409);
+  const c=await f.vote('c','no');
+  for (const vote of [a.vote,b.vote,c.vote]) {
+    const details=await f.admin('history',{vote});
+    assert.ok(details.verified);
+    assert.equal(details.actions.find(a=>a.kind==='invalidate').reason,undefined);
+  }
+  assert.equal((await board()).leaders.length,2);
+  assert.ok((await exclusion.get()).get('active'));
+  assert.equal((await m.preview()).total,0);
+  await rejects(m.call('startInvalidation',await m.confirm()),409);
+  const action=item.collection('actions').doc(reversed.reversedBy);
+  await action.update({retained:[]});
+  assert.equal((await f.admin('history',{vote:b.vote})).verified,false);
+});
+
+test('moderation distinguishes late credit, same-tier dissent and detached later work',async()=>{
+  const f=await fixture();
+  await f.release();
+  const m=moderation(f);
+  await m.grant();
+  const a=await f.vote('a','yes');
+  const b=await f.vote('b','no');
+  const c=await f.vote('c','no');
+  const [lease,other]=await Promise.all([f.lease('d'),f.lease('e')]);
+  const d=await f.vote('d','no',lease);
+  await f.vote('e','no',other);
+  const late=(await f.admin('report',{uid:f.uid('e')})).rows[0];
+  const board=async()=> (await f.call('b','leaderboard')).leaderboard;
+  assert.equal((await board()).leaders.length,4);
+  const result=await moderation(f,'e').invalidate();
+  assert.equal(result.reopened,0);
+  assert.equal((await board()).leaders.length,3);
+  assert.ok((await f.admin('history',{vote:late.id})).verified);
+  const correction=await m.invalidate();
+  assert.equal(correction.detached,1);
+  assert.equal(correction.reopened,0);
+  assert.equal((await board()).leaders.length,3);
+  for (const vote of [a.vote,b.vote,c.vote,d.vote])
+    assert.ok((await f.admin('history',{vote})).verified);
+  for(const name of ['a','b','c','d','e']){
+    const totals=await f.admin('reconcile',{uid:f.uid(name)});
+    assert.ok(totals.matches);
+    assert.equal(totals.counts.creditOnly,name==='d'?1:0);
+  }
+  await moderation(f,'d').invalidate();
+  assert.ok((await f.admin('history',{vote:d.vote})).verified);
+  assert.equal((await board()).leaders.length,2);
+});
+
+test('moderation resumes in bounded steps and preserves later votes, previous undos and a paused batch',async()=>{
+  const f=await fixture([0,0],13);
+  await f.release();
+  const m=moderation(f);
+  await m.grant();
+  const undone=await f.vote('a','no');
+  const replacement=await f.undo('a',undone.vote);
+  await f.submit('a','image',replacement);
+  await f.vote('a','yes',replacement);
+  for (let i=0;i<10;i++) await f.vote('a','yes');
+  const request=await m.confirm();
+  const job=await m.call('startInvalidation',request);
+  assert.equal(job.total,11);
+  assert.deepEqual(await m.call('startInvalidation',request),job);
+  await rejects(m.call('removeMember',{...request,requestId:randomUUID()}),409);
+  const later=await f.vote('a','unsure');
+  await f.admin('pause',{batch:'00'});
+  const page=await m.advance(job);
+  assert.equal(page.invalidated,10);
+  assert.equal(page.finished,false);
+  assert.deepEqual(await m.advance(job),page);
+  const active=(await m.preview()).job;
+  assert.deepEqual(active,page);
+  await m.role.update({canModerateMembers:false});
+  await rejects(m.advance(active));
+  await m.grant();
+  const result=await m.advance(active);
+  assert.equal(result.invalidated,11);
+  assert.equal(result.finished,true);
+  assert.deepEqual(await m.advance(active),result);
+  assert.equal((await f.ref.collection('batches').doc('00').get()).get('status'),'paused');
+  assert.equal((await f.ref.collection('votes').doc(undone.vote).get()).get('invalidatedBy'),undefined);
+  assert.equal((await f.ref.collection('votes').doc(later.vote).get()).get('active'),true);
+  assert.equal((await m.preview()).total,1);
+  assert.ok((await f.admin('reconcile',{uid:f.uid('a')})).matches);
+});
+
+test('moderation corrects all releases, recalculates higher-tier outcomes and audits multiple corrections',async()=>{
+  const f=await fixture();
+  const m=moderation(f);
+  await m.grant();
+  await f.release();
+  const first=await f.vote('a','unsure');
+  const second=await f.vote('b','unsure');
+  const higher=await f.vote('resident','yes');
+  await f.release('01');
+  for (const name of ['a','b']) {
+    const lease=await f.submit(name,'next',{batch:'01'});
+    await f.submit(name,'image',{...lease,batch:'01'});
+    await f.submit(name,'vote',{batch:'01',token:lease.token,answer:'yes',requestId:randomUUID()});
+  }
+  const board=async()=> (await f.call('b','leaderboard')).leaderboard;
+  assert.deepEqual((await board()).leaders.map(v=>v.score),[2,2,1]);
+  const result=await m.invalidate();
+  assert.equal(result.invalidated,2);
+  assert.equal(result.detached,1);
+  assert.equal(result.reopened,2);
+  assert.deepEqual((await f.admin('progress',{allReleased:true})).queues,[0,2,0,0,0]);
+  assert.deepEqual((await f.ref.get()).get('openBatches').sort(),['00','01']);
+  assert.equal((await board()).personal.pending,2);
+  const lower=await moderation(f,'b').invalidate();
+  assert.equal(lower.invalidated,2);
+  assert.equal(lower.reopened,0);
+  const c=await f.vote('c','no');
+  const d=await f.vote('d','no');
+  for (const vote of [first.vote,second.vote,higher.vote,c.vote,d.vote])
+    assert.ok((await f.admin('history',{vote})).verified);
+  assert.equal((await board()).personal.pending,0);
+  assert.deepEqual((await board()).leaders.map(v=>v.score),[1,1,1]);
+  assert.equal((await f.admin('reconcile',{uid:f.uid('resident')})).counts.creditOnly,1);
+});
+
+test('moderation can resolve open work by removing a dissent while an earlier lease is live',async()=>{
+  const f=await fixture();
+  const m=moderation(f);
+  await m.grant();
+  await f.release();
+  await f.vote('a','yes');
+  await f.vote('b','no');
+  await f.vote('c','no');
+  const lease=await f.lease('d');
+  const result=await m.invalidate();
+  assert.equal(result.reopened,0);
+  assert.equal((await f.ref.collection('batches').doc('00').get()).get('status'),'complete');
+  assert.deepEqual((await f.ref.get()).get('openBatches'),[]);
+  await rejects(f.vote('d','no',lease),409);
+  assert.deepEqual((await f.call('b','leaderboard')).leaderboard.leaders.map(v=>v.score),[1,1]);
+  assert.ok((await f.admin('reconcile',{uid:f.uid('a')})).matches);
 });

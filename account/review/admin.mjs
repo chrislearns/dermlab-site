@@ -32,7 +32,7 @@ const date = (at) => new Date(at).toLocaleString();
 const count = (value) => (value || 0).toLocaleString();
 const describe = (r) =>
   !r.active
-    ? 'Undone'
+    ? (r.invalidatedBy ? 'Invalidated' : 'Undone')
     : r.outcome === 'credit-only'
       ? 'Credit only'
       : r.outcome === 'overturned'
@@ -293,7 +293,9 @@ export function management(call, memberLink) {
     for (const action of details.actions) {
       const entry = node('article');
       const active = action.id === row.id;
-      const headline = '#' + action.sequence + ' · ' + reviewer(action) + ' · ' + (action.answer || 'Undo');
+      const invalidated = ['invalidate','invalidateCredit'].includes(action.kind);
+      const headline = '#' + action.sequence + ' · ' + (invalidated ? 'Admin · Invalidated vote' :
+        reviewer(action) + ' · ' + (action.answer || 'Undo'));
       entry.append(node('strong', headline, active ? 'selected' : linked.has(action.id) ? 'linked' : ''));
       entry.append(node('small', date(action.at) + ' · ' + action.uid));
       entry.append(node('p', state(action.before) + ' → ' + state(action.after)));
@@ -309,7 +311,12 @@ export function management(call, memberLink) {
               '%',
           ),
         );
-      if (action.reverses) entry.append(node('code', 'Undoes ' + action.reverses));
+      if (action.reverses) entry.append(node('code', (invalidated ? 'Invalidates ' : 'Undoes ') + action.reverses));
+      if (invalidated) {
+        entry.append(node('code', 'Correction ' + action.job));
+        for (const id of action.retained || []) entry.append(node('code', 'Retained ' + id));
+        for (const id of action.detached || []) entry.append(node('code', 'Credit only ' + id));
+      }
       if (action.replaces) entry.append(node('code', 'Corrects ' + action.replaces));
       entry.append(node('code', 'Action ' + action.id));
       if (linked.has(action.id)) entry.append(node('small', 'Part of this overturn', 'linked'));

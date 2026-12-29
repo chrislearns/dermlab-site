@@ -25,7 +25,6 @@ const clientActions = new Set([
   'applicationSubmitted',
   'applicationAccepted',
   'applicationRejected',
-  'membershipRevoked',
   'projectCreated',
   'projectUpdated',
   'reviewerAssigned',
@@ -74,6 +73,13 @@ const fields = (uid, source, action, project) => ({
 // of a user's vote volume. Never accept a client-provided identity or date.
 function latest(batch, db, uid) {
   batch.set(db.collection('memberActivity').doc(uid), { lastAt: at() });
+}
+
+export function logModeration(tx, db, uid, project, action, member, requestId) {
+  latest(tx, db, uid);
+  tx.create(db.collection('activityLog').doc(hash([project, 'moderation', requestId].join('/'))), {
+    ...fields(uid, 'service', action, project), member, requestId,
+  });
 }
 
 export function logVote(tx, ctx, id, action, commented = false) {
@@ -160,6 +166,7 @@ const groups = {
     admin: 'Opened the admin dashboard', adminProject: 'Opened project administration',
     adminReviewPage: 'Opened review management', applicationAccepted: 'Approved an application',
     applicationRejected: 'Declined an application', membershipRevoked: 'Revoked membership',
+    votesInvalidated: 'Invalidated project votes',
     projectCreated: 'Created a project', projectUpdated: 'Updated a project',
     reviewerAssigned: 'Assigned a reviewer', reviewerRemoved: 'Removed a reviewer',
     invitationCreated: 'Created an invitation', invitationCancelled: 'Cancelled an invitation',

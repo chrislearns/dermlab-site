@@ -99,6 +99,116 @@ function contestAccess(contest, save, refresh) {
 }
 
 
+// Preview and confirmation are separate requests. The server binds the
+// confirmation to this membership and its current set of active votes.
+function memberActions(name, project, removed, call, current, onRemoved) {
+  const card = el('div', '', 'member-actions');
+  card.setAttribute('role','group');
+  card.setAttribute('aria-label','Project membership');
+  const title = el('strong');
+  const note = el('p');
+  note.setAttribute('role','status');
+  const tools = el('div');
+  const content = el('div');
+  card.append(title, note, content, tools);
+  const valid = () => current() && card.isConnected;
+  const votes = n => n.toLocaleString() + (n === 1 ? ' vote' : ' votes');
+  function idle(message = '') {
+    title.textContent = 'Project membership';
+    note.textContent = message;
+    content.replaceChildren();
+    tools.replaceChildren();
+    if (!removed) tools.append(button('Remove from project', () => prepare(true)));
+    tools.append(button('Invalidate votes', () => prepare(false)));
+  }
+  function busy(text) {
+    content.replaceChildren();
+    tools.replaceChildren();
+    note.textContent = text;
+  }
+  function failed(error, removing) {
+    if (!valid()) return;
+    if ([401,403,404].includes(error.status)) {
+      title.textContent = 'Action unavailable';
+      busy('Close this profile and check your permissions.');
+      return;
+    }
+    busy(error.status === 409 ? 'Membership or votes changed. Check the latest details before continuing.' :
+      'Couldn’t verify the result. Check the current status before trying again.');
+    tools.append(button('Check status', () => prepare(removing)), button('Back', () => idle()));
+  }
+  async function run(job) {
+    title.textContent = 'Invalidating votes';
+    try {
+      while (valid() && !job.finished) {
+        busy(job.invalidated.toLocaleString() + ' of ' + votes(job.total) + ' invalidated. Keep this window open to finish.');
+        job = await call({action:'advanceInvalidation', requestId:job.requestId, step:job.step});
+      }
+      if (!valid()) return;
+      window.dispatchEvent(new Event('dermlab-eligibility'));
+      idle(votes(job.invalidated) + ' invalidated. ' + job.reopened.toLocaleString() +
+        (job.reopened === 1 ? ' photo reopened.' : ' photos reopened.') +
+        (job.detached ? ' ' + votes(job.detached) + ' kept for credit only.' : ''));
+    } catch (error) { failed(error, false); }
+  }
+  async function prepare(removing) {
+    if (!valid()) return;
+    title.textContent = removing ? 'Remove from project' : 'Invalidate votes';
+    busy('Checking membership and votes…');
+    try {
+      const plan = await call({action:'memberPreview'});
+      if (!valid()) return;
+      if (plan.job) {
+        title.textContent = 'Unfinished vote correction';
+        note.textContent = plan.job.invalidated.toLocaleString() + ' of ' + votes(plan.job.total) +
+          ' by ' + name + ' invalidated. Resume to finish updating this project.';
+        tools.append(button('Resume invalidation', () => run(plan.job)), button('Back', () => idle()));
+        return;
+      }
+      if (plan.status === 'revoked' && !removed) return onRemoved();
+      if (removed && plan.status !== 'revoked') return failed({status:403});
+      if (!removing && !plan.total) return idle(name + ' has no active votes in this project.');
+      title.textContent = removing ? 'Remove ' + name + '?' : 'Invalidate ' + votes(plan.total) + ' by ' + name + '?';
+      note.textContent = removing ?
+        'They’ll lose access to ' + project + ' immediately. Their account, other projects and existing votes will stay intact.' :
+        'This removes their votes and points across all batches of ' + project +
+        '. Photos that lose consensus return to review. ' +
+        (removed ? 'They’ll stay removed.' : 'Their access stays the same.') + ' This can’t be undone.';
+      const label = el('label', 'Reason for the audit log');
+      const reason = el('textarea');
+      reason.required = true;
+      reason.maxLength = 300;
+      reason.rows = 2;
+      reason.autocomplete = 'off';
+      label.append(reason);
+      content.append(label);
+      const confirm = button(removing ? 'Confirm removal' : 'Invalidate ' + votes(plan.total), async () => {
+        if (!valid() || confirm.disabled || !reason.value.trim()) return;
+        confirm.disabled = true;
+        busy(removing ? 'Removing member…' : 'Starting correction…');
+        try {
+          const result = await call({
+            action: removing ? 'removeMember' : 'startInvalidation', requestId:crypto.randomUUID(),
+            preview: plan.preview, reason: reason.value.trim(),
+          });
+          if (!valid()) return;
+          if (removing) {
+            if (!result.removed) throw Error();
+            onRemoved();
+          } else await run(result);
+        } catch (error) { failed(error, removing); }
+      }, 'member-confirm');
+      confirm.disabled = true;
+      reason.oninput = () => { confirm.disabled = !reason.value.trim(); };
+      tools.append(button('Cancel', () => idle()), confirm);
+      reason.focus({preventScroll:true});
+      tools.scrollIntoView({block:'nearest'});
+    } catch (error) { failed(error, removing); }
+  }
+  idle();
+  return card;
+}
+
 function details(person, site = false) {
   const result = el('div', '', 'member-details');
   const header = el('div', '', 'member-heading');
@@ -258,7 +368,7 @@ function activityHistory(panel, read, signal, current, denied, unavailable) {
     profile.setAttribute('aria-pressed',String(!show));
     history.setAttribute('aria-pressed',String(show));
     fields.hidden = show;
-    for (const card of panel.querySelectorAll('.contest-access')) card.hidden = show;
+    for (const card of panel.querySelectorAll('.contest-access,.member-actions')) card.hidden = show;
     view.hidden = !show;
     list.replaceChildren();
     if (show) refresh();
@@ -267,7 +377,8 @@ function activityHistory(panel, read, signal, current, denied, unavailable) {
   switchTo(false);
 }
 
-export function memberDirectory(api, viewer, canBrowse = () => false) {
+export function memberDirectory(api, viewer, canBrowse = () => false, canModerate = () => false) {
+  const canManage = id => canModerate() && !!viewer() && viewer().uid !== id;
   const dialog = el('dialog');
   dialog.id = 'members-dialog';
   dialog.setAttribute('aria-label', 'Project members');
@@ -289,7 +400,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
   dialog.oncancel = event => { event.preventDefault(); close(); };
   window.addEventListener('pagehide', close);
 
-  function open(project, selected) {
+  function open(project, selected, removedName) {
     close();
     const site = project === null;
     const user = viewer();
@@ -393,13 +504,33 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
         drawFlow();
         profile.replaceChildren(el('p','This member is no longer available.','member-state'));
       }
+      function actions(name, removed = false) {
+        return memberActions(name, project.name, removed, async fields => {
+          if (!current() || !canManage(id)) throw Error();
+          return read({member:id, ...fields},controller.signal);
+        }, () => current() && canManage(id), () => removedProfile(name));
+      }
+      function removedProfile(name) {
+        if (!current() || !canManage(id)) return unavailable();
+        stop?.();
+        stop = null;
+        entries.delete(id);
+        drawFlow();
+        profile.replaceChildren(el('h2',name),el('p','Removed from '+project.name+'.','member-state'),actions(name,true));
+        dialog.scrollTop = 0;
+        window.dispatchEvent(new Event('dermlab-eligibility'));
+      }
+      if (removedName && !site) return removedProfile(removedName);
+      let memberName;
       if (!site) stop = api.watchApplication(project.id, id, data => {
+        if (data?.status === 'revoked' && memberName && canManage(id)) return removedProfile(memberName);
         if (data?.status !== 'accepted' || data.revokedAt) unavailable();
       }, unavailable);
       read({member:id}, controller.signal).then(person => {
         if (!current()) return;
         if (person.id !== id) return unavailable();
         const panel=details(person,site);
+        memberName = fullName(person);
         for (const period of person.contests || []) {
           panel.append(contestAccess(period, contest=>{
             if (!current()) throw Error();
@@ -409,6 +540,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
             },controller.signal,'https://dermlab-review-11533392174.us-central1.run.app/review');
           },()=>show(id,row)));
         }
+        if (!site && canManage(id) && !person.protectedMember) panel.append(actions(memberName));
         profile.replaceChildren(panel);
         if (activityAllowed) activityHistory(panel, (filters, cancel) => read({member:id,...filters},cancel),
           controller.signal, current, close, unavailable);
@@ -502,7 +634,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false) {
     else load();
   }
   return {
-    open, close,
+    open, close, canManage,
     async portraits(project, ids, signal) {
       const user = viewer();
       if (!user || !ids.length) return [];

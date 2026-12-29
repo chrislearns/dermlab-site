@@ -4,13 +4,13 @@ import { dermLabApp } from './firebase-app.mjs?v=1';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
 import { approvalBadges } from './approval-badges.mjs?v=3';
-import { projects } from './projects.mjs?v=21';
+import { projects } from './projects.mjs?v=22';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=2';
 import { discovery } from './discovery.mjs?v=32';
 import { overview } from './overview.mjs?v=21';
-import { applicationReview } from './reviews.mjs?v=21';
-import { memberDirectory } from './members.mjs?v=8';
+import { applicationReview } from './reviews.mjs?v=22';
+import { memberDirectory } from './members.mjs?v=9';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
@@ -41,7 +41,7 @@ async function initialize() {
   const api = projects(database, firestore, (event,id) => { void track(auth.currentUser,event,id); });
   const showCollaboration = collaboration(database, firestore, () => auth.currentUser);
   const members = memberDirectory(api, () => isAdmin && adminView && savedProfile ? auth.currentUser : null,
-    () => canBrowseSiteMembers);
+    () => canBrowseSiteMembers, () => canModerateMembers);
   get('site-members').onclick = () => members.open(null);
   const badges = approvalBadges(api);
   const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications, members, badges);
@@ -65,6 +65,7 @@ async function initialize() {
   let isAdmin = false;
   let canApproveOwnApplications = false;
   let canBrowseSiteMembers = false;
+  let canModerateMembers = false;
   let adminView = false;
   const profileRef = user => doc(database, 'profiles', user.uid);
   let savedProfile = null;
@@ -80,12 +81,13 @@ async function initialize() {
   const save = get('save-profile');
 
   function watchRole(user, active) {
-    function roleChanged(granted, ownApproval = false, browseSite = false) {
+    function roleChanged(granted, ownApproval = false, browseSite = false, moderate = false) {
       if (active !== revision || auth.currentUser?.uid !== user.uid) return;
-      if (isAdmin === granted && canApproveOwnApplications === ownApproval && canBrowseSiteMembers === browseSite) return;
+      if (isAdmin === granted && canApproveOwnApplications === ownApproval && canBrowseSiteMembers === browseSite && canModerateMembers === moderate) return;
       isAdmin = granted;
       canApproveOwnApplications = ownApproval;
       canBrowseSiteMembers = browseSite;
+      canModerateMembers = moderate;
       if (!granted) adminView = false;
       else if (new URLSearchParams(location.search).get('view') === 'admin') adminView = true;
       render();
@@ -95,7 +97,8 @@ async function initialize() {
       snapshot => {
         const granted = !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites && snapshot.exists();
         roleChanged(granted, granted && snapshot.data().canApproveOwnApplications === true,
-          granted && snapshot.data().canBrowseSiteMembers === true);
+          granted && snapshot.data().canBrowseSiteMembers === true,
+          granted && snapshot.data().canModerateMembers === true);
       },
       () => roleChanged(false));
   }
@@ -369,6 +372,7 @@ async function initialize() {
     isAdmin = false;
     canApproveOwnApplications = false;
     canBrowseSiteMembers = false;
+    canModerateMembers = false;
     adminView = false;
     savedProfile = null;
     receipt = null;

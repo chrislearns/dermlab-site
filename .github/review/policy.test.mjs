@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { advance, replay, task, hash, prefix, sampleDraw } from './policy.mjs';
+import { advance, replay, withoutVote, task, hash, prefix, sampleDraw } from './policy.mjs';
 import { preview, inventory, counts } from './images.mjs';
 import { movieDuration } from './requirements.mjs';
 import { authentication, server } from './server.mjs';
@@ -189,4 +189,30 @@ test('movie runtime comes from the movie header, including large boxes and wide 
   assert.equal(movieDuration(wrap()), null);
   header[0] = 3;
   assert.equal(movieDuration(wrap()), null);
+});
+
+test('withdrawing any counted vote keeps only valid independent reviews under the pinned sampling rules',()=>{
+  let paths=0;
+  for (const batch of [sample(),sample(100,100),sample(100,0),sample(0,100)]) {
+    function visit(votes) {
+      const {state}=replay('test',votes,batch,task);
+      if (!state.final) {
+        for (const value of state.tier===4?['yes','no','exclude']:['yes','no','unsure']) {
+          const id=String(votes.length+1);
+          visit([...votes,{id,uid:id,tier:state.tier,route:state.route,answer:value}]);
+        }
+      }
+      for (const target of votes) {
+        const {kept,detached}=withoutVote('test',votes,target.id,batch,task);
+        assert.equal(kept.length+detached.length,votes.length-1);
+        assert(!kept.some(v=>v.uid===target.uid));
+        const after=replay('test',kept,batch,task);
+        assert(!after.results.some(r=>r.decisionActions.includes(target.id) ||
+          r.overturns.some(reason=>reason.actionIds.includes(target.id))));
+        paths++;
+      }
+    }
+    visit([]);
+  }
+  assert(paths>1000);
 });

@@ -27,7 +27,7 @@ import {
   manage,
   dashboard,
 } from './batches.mjs';
-import { hash, replay } from './policy.mjs';
+import { hash, replay, withoutVote } from './policy.mjs';
 import { inspect, commentText, saveComment, reverseComment, lowerComments } from './inspection.mjs';
 import { report, history, reconcile } from './reports.mjs';
 
@@ -670,7 +670,8 @@ async function image(ctx, input) {
 
 function updateTotals(tx, ctx, vote, oldResult, newResult) {
   const change = {};
-  if (newResult?.counted === false) change.creditOnly = FieldValue.increment(1);
+  const creditOnly = Number(newResult?.counted === false) - Number(oldResult?.counted === false);
+  if (creditOnly) change.creditOnly = FieldValue.increment(creditOnly);
   const count = Number(!!newResult) - Number(!!oldResult);
   if (count) {
     change.count = FieldValue.increment(count);
@@ -690,10 +691,10 @@ function updateTotals(tx, ctx, vote, oldResult, newResult) {
 
 // Keep the ledger, counters, reversible exclusion and append-only event in the
 // same commit. Only the active path (at most seven voters) is replayed.
-function record(tx, ctx, s, item, votes, event) {
+function record(tx, ctx, s, item, votes, event, correction) {
   const ref = imageRef(s, item.id);
-  const before = replay(item.id, item.votes, s.batch, s.definition);
-  const after = replay(item.id, votes, s.batch, s.definition);
+  const before = correction?.before ?? replay(item.id, item.votes, s.batch, s.definition);
+  const after = correction?.after ?? replay(item.id, votes, s.batch, s.definition);
   const index = new Map(before.results.map((r) => [r.id, r]));
   const actionRef = ref.collection('actions').doc(event.id);
   const sequence = item.sequence + 1;
@@ -755,7 +756,7 @@ function record(tx, ctx, s, item, votes, event) {
     });
   }
   const tier = after.state.tier;
-  const closed = event.kind === 'undo' || tier !== item.tier;
+  const closed = event.kind !== 'vote' || tier !== item.tier;
   if (closed)
     tx.create(ref.collection('transitions').doc(String(item.epoch)), {
       action: event.id,
@@ -772,6 +773,7 @@ function record(tx, ctx, s, item, votes, event) {
     state: after.state,
     tier,
     latest: event.id,
+    ...(event.kind === 'invalidate' ? { replayAction: event.id } : {}),
     sequence,
     leases,
     epoch: item.epoch + Number(closed),
@@ -779,6 +781,62 @@ function record(tx, ctx, s, item, votes, event) {
   });
   return after.state;
 }
+// Withdrawing someone else's vote may change the route for every later voter.
+// Keep the original receipts and actions. Never put a reviewer back in the
+// queue for a photo they already answered, even when their work is detached.
+export function invalidateReceipt(tx, ctx, s, item, vote, job) {
+  const ref = imageRef(s, item.id);
+  const at = timestamp();
+  const id = hash('invalidate/' + job + '/' + vote.id);
+  const event = { id, job, uid: ctx.user.uid, subject: vote.uid, reverses: vote.id };
+  const changes = new Map([[vote.id, { active: false }]]);
+  const removed = item.votes.find(v => v.id === vote.id);
+  requireThat(vote.active && vote.version === s.batch.version &&
+    (vote.counted === false ? !removed : removed?.uid === vote.uid && removed.answer === vote.answer),
+    409, 'Contribution needs verification.');
+  tx.update(voteRef(ctx, vote.id), {
+    active: false, invalidatedAt: at, invalidatedBy: ctx.user.uid, reversedBy: id, undoneAt: at,
+  });
+  reverseComment(tx, ref, item, vote.id);
+  if (!removed) {
+    // A late or detached credit cannot change an assignment or break an undo.
+    tx.create(ref.collection('actions').doc(id), {
+      ...event, kind: 'invalidateCredit', sequence: item.sequence + 1, at,
+      previous: item.latest, before: item.state, after: item.state, sampling: null,
+    });
+    tx.update(ref, { sequence: item.sequence + 1 });
+    updateTotals(tx, ctx, vote, vote, null);
+    return { changes, reopened: false, detached: 0 };
+  }
+
+  const correction = withoutVote(item.id, item.votes, vote.id, s.batch, s.definition);
+  const { kept, detached, before, after } = correction;
+  const state = record(tx, ctx, s, item, kept, {
+    ...event, kind: 'invalidate', prior: item.votes.map(v => v.id),
+    retained: kept.map(v => v.id), detached, previousReplay: item.replayAction || null,
+  }, correction);
+  updateTotals(tx, ctx, vote, before.results.find(r => r.id === vote.id), null);
+  for (const result of after.results)
+    changes.set(result.id, { ...result, sameTier: result.overturns.some(r => r.kind === 'same-tier') });
+
+  for (const oldId of detached) {
+    const original = item.votes.find(v => v.id === oldId);
+    const credit = {
+      counted: false, detachedBy: id, outcome: 'credit-only', final: null, finalTier: null,
+      decisionActions: [], overturns: [], higherTier: false, sameTier: false,
+    };
+    changes.set(oldId, credit);
+    tx.update(voteRef(ctx, oldId), credit);
+    updateTotals(tx, ctx, original, before.results.find(r => r.id === oldId), credit);
+  }
+  if (detached.length && item.comments) {
+    for (const c of item.comments) if (detached.includes(c.id))
+      tx.update(ref.collection('comments').doc(c.id), { withdrawn: true });
+    tx.update(ref, { comments: item.comments.filter(c => c.id !== vote.id && !detached.includes(c.id)) });
+  }
+  return { changes, reopened: !item.tier && !!state.tier, resolved: !!item.tier && !state.tier, detached: detached.length };
+}
+
 // Only fold a warm, first-choice assignment into the vote. A new higher
 // round, stale ticket or missing download uses the ordinary queue instead.
 async function warmCandidate(ctx, s, person, issued, input) {

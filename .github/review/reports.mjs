@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { FieldPath, Timestamp } from 'firebase-admin/firestore';
 import { authorize, batchRef, guardInput, requireThat, versionRef } from './batches.mjs';
-import { replay } from './policy.mjs';
+import { replay, withoutVote } from './policy.mjs';
 
 const checkAdmin = (ctx) => ctx.db.runTransaction((tx) => authorize(ctx, tx, true));
 const identifier = (value) => guardInput(value, /^[a-f0-9]{64}$/);
@@ -10,6 +10,7 @@ const dated = (doc) => ({
   ...doc.data(),
   at: doc.data().at.toMillis(),
   undoneAt: doc.data().undoneAt?.toMillis() || null,
+  ...(doc.get('invalidatedAt') ? { invalidatedAt:doc.get('invalidatedAt').toMillis() } : {}),
 });
 
 export async function report(ctx, input) {
@@ -122,6 +123,45 @@ export async function reconcile(ctx, input) {
   };
 }
 
+// Retained votes can have different before/after states after a correction.
+// Verify each original transition against its original context, then independently
+// derive the ordered subset carried forward by each administrative action.
+async function verifyPath(refs, item, votes, batch, definition) {
+  const corrections = new Map();
+  let checkpoint = item.replayAction;
+  let upper = Infinity;
+  for (;;) {
+    const correction = checkpoint && (await refs.doc(checkpoint).get()).data();
+    if (checkpoint && (correction?.kind !== 'invalidate' || correction.id !== checkpoint ||
+      !(correction.sequence < upper) || !Array.isArray(correction.retained) ||
+      !isDeepStrictEqual(correction.retained, votes.slice(0,correction.retained.length).map(v=>v.id)))) return null;
+    const path = replay(item.id, votes, batch, definition);
+    const skip = correction?.retained.length || 0;
+    if (!path.chain.every((step,i)=> {
+      const v = votes[i];
+      if (v?.kind !== 'vote' || v.sequence >= upper || (i && v.sequence <= votes[i-1].sequence)) return false;
+      if (i < skip) return v.sequence < correction.sequence;
+      return (!correction || v.sequence > correction.sequence) &&
+        isDeepStrictEqual(step.before,v.before) && isDeepStrictEqual(step.after,v.after) &&
+        isDeepStrictEqual(step.sampling,v.sampling);
+    })) return null;
+    if (!correction) return corrections;
+    if (!correction.prior?.length || correction.prior.length>7) return null;
+    const prior = await refs.firestore.getAll(...correction.prior.map(id=>refs.doc(id)));
+    votes = prior.map(doc=>doc.data());
+    if (votes.some((v,i)=>v?.id!==correction.prior[i]) ||
+      !votes.some(v=>v.id===correction.reverses && v.uid===correction.subject)) return null;
+    const { kept, detached, before, after } = withoutVote(item.id,votes,correction.reverses,batch,definition);
+    if (!isDeepStrictEqual(kept.map(v=>v.id),correction.retained) ||
+        !isDeepStrictEqual(detached,correction.detached) ||
+        !isDeepStrictEqual(before.state,correction.before) ||
+        !isDeepStrictEqual(after.state,correction.after)) return null;
+    corrections.set(checkpoint,correction);
+    upper=correction.sequence;
+    checkpoint=correction.previousReplay;
+  }
+}
+
 export async function history(ctx, input) {
   await checkAdmin(ctx);
   const vote = (await ctx.ref.collection('votes').doc(identifier(input.vote)).get()).data();
@@ -144,16 +184,17 @@ export async function history(ctx, input) {
   );
   const path = replay(item.id, consistent ? votes : item.votes, batch, definition);
   const result = path.results.find((r) => r.id === vote.id);
-  let verified =
-    consistent &&
-    isDeepStrictEqual(path.state, item.state) &&
-    path.chain.every(
-      (step, i) =>
-        isDeepStrictEqual(step.before, votes[i].before) &&
-        isDeepStrictEqual(step.after, votes[i].after) &&
-        isDeepStrictEqual(step.sampling, votes[i].sampling),
-    );
-  if (vote.counted === false) {
+  const corrections = consistent && await verifyPath(refs, item, votes, batch, definition);
+  let verified = !!corrections && isDeepStrictEqual(path.state, item.state);
+  if (vote.invalidatedBy) {
+    const reversal = (await refs.doc(vote.reversedBy).get()).data();
+    verified &&= !vote.active && !result && reversal?.reverses === vote.id &&
+      reversal.subject === vote.uid && reversal.uid === vote.invalidatedBy &&
+      (vote.counted === false ? reversal.kind === 'invalidateCredit' : corrections.has(reversal.id));
+  } else if (vote.detachedBy) {
+    verified &&= vote.active && vote.counted === false && !result &&
+      !!corrections.get(vote.detachedBy)?.detached.includes(vote.id);
+  } else if (vote.counted === false) {
     const closing = (await refs.doc(vote.closedBy).get()).data();
     verified &&= !result && closing?.tier === vote.tier && closing.after.tier !== vote.tier;
   } else if (vote.active) {

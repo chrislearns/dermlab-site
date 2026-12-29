@@ -179,20 +179,75 @@ function stream(tx, votes, field, cursor, limit) {
 // deciding action supplies the competition timestamp. A late receipt is never
 // the deciding action, even if it arrived in a different period.
 function outcome(ctx, docs) {
-  const closing = docs.find((doc) => {
-    const vote = doc.data();
-    return vote.active && vote.final && vote.decisionActions?.at(-1) === doc.id;
+  const closing = docs.find((vote) => {
+    return vote.active && vote.final && vote.decisionActions?.at(-1) === vote.id;
   });
-  const at = closing?.get('at')?.toMillis();
+  const at = closing?.at?.toMillis();
   const period = closing && ctx.contests.find((p) => p.task === ctx.ref.id && active(p, ctx.root.id, at));
   const credits = docs
-    .filter((doc) => counts(doc.data()))
-    .map((doc) => doc.get('uid'))
+    .filter(counts)
+    .map(vote => vote.uid)
     .sort();
   return {
     bucket: closing ? period?.id || 'outside' : 'pending',
     action: closing?.id || null,
     credits,
+  };
+}
+
+// The changelog and administrative corrections use the same per-photo ledger.
+// A later pass over an already corrected receipt therefore applies zero delta.
+function scoreChanges(tx, ctx) {
+  const deltas = new Map();
+  function change(result, sign) {
+    if (!result || result.bucket === 'outside') return;
+    for (const uid of result.credits) {
+      const ref =
+        result.bucket === 'pending'
+          ? pending(ctx, uid)
+          : entry(ctx.ref.collection('leaderboards').doc(result.bucket), uid);
+      const previous = deltas.get(ref.path);
+      deltas.set(ref.path, { ref, delta: (previous?.delta || 0) + sign });
+    }
+  }
+  return {
+    get size() { return deltas.size; },
+    update(doc, result) {
+      const old = doc.data();
+      if (!isDeepStrictEqual(old, result)) {
+        change(old, -1);
+        change(result, 1);
+        tx.set(doc.ref, result);
+      }
+    },
+    commit() {
+      for (const { ref, delta } of deltas.values()) {
+        if (delta) tx.set(ref, { score: FieldValue.increment(delta) }, { merge: true });
+      }
+    },
+  };
+}
+
+// Read before any writes. Apply the projected receipts inside the same
+// transaction as the correction, including changes to other members' scores.
+export async function prepareScoreCorrection(tx, ctx, receipts) {
+  const { periods } = await calendar(tx, ctx.ref, ctx.contests);
+  const refs = receipts.map(v => projection(ctx).collection('photos').doc(photoKey(v)));
+  const [before, votes] = await Promise.all([
+    tx.getAll(...refs),
+    tx.get(ctx.ref.collection('votes').where('photo', 'in', [...new Set(receipts.map(v => v.photo))])
+      .select('uid','at','active','batch','photo','final','decisionActions','sameTier','overturns')),
+  ]);
+  return corrections => {
+    const tally = scoreChanges(tx, ctx);
+    for (const [i, doc] of before.entries()) {
+      const rows = votes.docs.filter(v => photoKey(v.data()) === doc.id);
+      const patches = corrections[i].changes;
+      requireThat(rows.filter(v => patches.has(v.id)).length === patches.size, 409, 'Incomplete vote history.');
+      const projected = rows.map(v => ({ id: v.id, ...v.data(), ...patches.get(v.id) }));
+      tally.update(doc, outcome({ ...ctx, contests: periods }, projected));
+    }
+    tally.commit();
   };
 }
 
@@ -238,34 +293,16 @@ async function advance(ctx, admin) {
     const refs = [...groups.keys()].map((key) => checkpoint.collection('photos').doc(key));
     const [before, ...pages] = await Promise.all([tx.getAll(...refs), ...queries]);
     for (const page of pages) for (const doc of page.docs) groups.get(photoKey(doc.data()))?.push(doc);
-    const deltas = new Map();
-    function change(result, sign) {
-      if (!result || result.bucket === 'outside') return;
-      for (const uid of result.credits) {
-        const ref =
-          result.bucket === 'pending'
-            ? pending(ctx, uid)
-            : entry(ctx.ref.collection('leaderboards').doc(result.bucket), uid);
-        const previous = deltas.get(ref.path);
-        deltas.set(ref.path, { ref, delta: (previous?.delta || 0) + sign });
-      }
-    }
+    const tally = scoreChanges(tx, ctx);
     const done = new Set();
-    for (const [i, doc] of before.entries()) {
-      const result = outcome(ctx, groups.get(doc.id));
-      const old = doc.data();
-      if (!isDeepStrictEqual(old, result)) {
-        change(old, -1);
-        change(result, 1);
-        tx.set(refs[i], result);
-      }
+    for (const doc of before) {
+      const result = outcome(ctx, groups.get(doc.id).map(v => ({ id: v.id, ...v.data() })));
+      tally.update(doc, result);
       done.add(doc.id);
       // Keep the transaction bounded when many different reviewers are active.
-      if (deltas.size + done.size >= 400) break;
+      if (tally.size + done.size >= 400) break;
     }
-    for (const { ref, delta } of deltas.values()) {
-      if (delta) tx.set(ref, { score: FieldValue.increment(delta) }, { merge: true });
-    }
+    tally.commit();
     // Never advance over an unprocessed photo. The same photo can have several
     // receipts in either page. Applying its before/after delta is idempotent.
     const next = {};

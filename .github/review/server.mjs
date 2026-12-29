@@ -209,7 +209,7 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       }
       if (members) {
         const result = await memberHandler(user, input);
-        if (!input.portraits) await log(input.member ? 'memberProfile' : 'memberList', input.project);
+        if (!input.portraits && !input.action) await log(input.member ? 'memberProfile' : 'memberList', input.project);
         res.end(JSON.stringify(result));
         return;
       }

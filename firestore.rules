@@ -363,12 +363,7 @@ service cloud.firestore {
                 a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy', 'independentReview'])
               : a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy']));
         }
-        function revocation() {
-          let a = request.resource.data;
-          return resource.data.status == 'accepted' && a.status == 'revoked' &&
-            a.revokedBy == request.auth.uid && a.revokedAt == request.time &&
-            a.diff(resource.data).affectedKeys().hasOnly(['status', 'revokedAt', 'revokedBy']);
-        }
+        // Project removal is restricted to the audited membership service.
         allow create: if verified() && request.auth.uid == uid &&
           request.resource.data.attempt == 1 && acceptingApplications() && validSubmission() &&
           existsAfter(/databases/$(database)/documents/profiles/$(uid)/projectApplications/$(projectId));
@@ -376,7 +371,7 @@ service cloud.firestore {
         allow list: if reviewer() && page();
         allow update: if verified() && (request.auth.uid == uid
           ? (reapply() || (ownApproval() && decision()))
-          : (reviewGrant() && (decision() || revocation())));
+          : (reviewGrant() && decision()));
 
         match /history/{number} {
           function archivesAttempt() {

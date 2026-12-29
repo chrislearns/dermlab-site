@@ -1,7 +1,8 @@
 import { FieldPath } from 'firebase-admin/firestore';
 import { activityPage } from './activity.mjs';
 import { specialtyName } from './specialties.mjs';
-import { memberContests } from './leaderboards.mjs';
+import { moderate } from './moderation.mjs';
+import { memberContests, contests } from './leaderboards.mjs';
 import { catalog, completeAccount, requireThat } from './batches.mjs';
 import { evaluateRequirements } from './requirements.mjs';
 
@@ -33,9 +34,10 @@ function summary(id, profile, application) {
 }
 
 // A restricted read model. Profile documents and full-size photos stay owner-only.
-export function projectMembers(db, projects = catalog) {
+export function projectMembers(db, projects = catalog, schedule = contests, clock = Date.now) {
   return async (user, input) => {
     requireThat(user?.email_verified === true && user.email && validId(user.uid));
+    if (Object.hasOwn(input, 'action')) return moderate(db, user, input, projects, schedule, clock);
     const { project, member, after, portraits } = input;
     const history = Object.hasOwn(input, 'activity');
     const keys = history ? ['project','member','activity','after','from','until'] : ['project','member','after','portraits'];
@@ -77,6 +79,8 @@ export function projectMembers(db, projects = catalog) {
         const role = data?.qualification;
         return {
           ...summary(member, data, application),
+          ...(admin.get('canModerateMembers') === true && (await tx.get(db.collection('projectAdmins').doc(member))).exists
+            ? { protectedMember:true } : {}),
           ...(canSeeActivity ? recency(data, activity) : {}),
           contests: await memberContests(tx,root,member),
           applicationEmail: text(application.email),
