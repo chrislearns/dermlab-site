@@ -150,16 +150,19 @@ function infoChip(style, label, explanation) {
     button.closest('.ranking-row, .private-points').append(note);
     note.showPopover?.();
     button.setAttribute('aria-expanded', 'true');
-    const anchor = button.getBoundingClientRect();
-    const { width, height } = note.getBoundingClientRect();
-    const center = anchor.left + anchor.width / 2;
-    const left = Math.max(10, Math.min(center - width / 2, document.documentElement.clientWidth - width - 10));
-    const below = anchor.top < height + 20 && innerHeight - anchor.bottom > anchor.top;
-    const top = below ? anchor.bottom + 9 : anchor.top - height - 9;
-    note.classList.toggle('below', below);
-    note.style.left = left + 'px';
-    note.style.top = Math.max(6, Math.min(top, innerHeight - height - 6)) + 'px';
-    note.style.setProperty('--tip', Math.max(12, Math.min(width - 12, center - left)) + 'px');
+    function position() {
+      const anchor = button.getBoundingClientRect();
+      const { width, height } = note.getBoundingClientRect();
+      const center = anchor.left + anchor.width / 2;
+      const left = Math.max(10, Math.min(center - width / 2, document.documentElement.clientWidth - width - 10));
+      const below = anchor.top < height + 20 && innerHeight - anchor.bottom > anchor.top;
+      const top = below ? anchor.bottom + 9 : anchor.top - height - 9;
+      note.classList.toggle('below', below);
+      note.style.left = left + 'px';
+      note.style.top = Math.max(6, Math.min(top, innerHeight - height - 6)) + 'px';
+      note.style.setProperty('--tip', Math.max(12, Math.min(width - 12, center - left)) + 'px');
+    }
+    position();
     signal.addEventListener('abort', () => note.remove(), { once: true });
     document.addEventListener('pointerdown', event => {
       if (!button.contains(event.target)) hide();
@@ -170,7 +173,19 @@ function infoChip(style, label, explanation) {
       event.stopPropagation();
       hide();
     }, { capture: true, signal });
-    document.addEventListener('scroll', hide, { capture: true, passive: true, signal });
+    // Ignore queued events from scrolling the chip into view. Track actual
+    // offsets so opening animations and unrelated scrolling don't dismiss it.
+    for (let parent = button.parentElement; parent; parent = parent.parentElement) {
+      for (const animation of parent.getAnimations()) {
+        if (animation.animationName === 'enter' && animation.playState === 'running')
+          animation.addEventListener('finish', position, { once: true, signal });
+      }
+      const { scrollLeft, scrollTop } = parent;
+      const target = parent === document.scrollingElement ? document : parent;
+      target.addEventListener('scroll', () => {
+        if (parent.scrollLeft !== scrollLeft || parent.scrollTop !== scrollTop) hide();
+      }, { passive: true, signal });
+    }
     window.addEventListener('resize', hide, { signal });
   };
   let collapse = false;

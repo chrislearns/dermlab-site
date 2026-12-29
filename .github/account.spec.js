@@ -1871,6 +1871,14 @@ test('missing phone requires repair, national and international entries save con
   await expect(input).toHaveValue('');
 });
 
+async function settleBoard(page) {
+  await page.evaluate(async()=>{
+    await document.fonts.ready;
+    const entering=document.getAnimations().filter(animation=>animation.animationName==='enter');
+    await Promise.allSettled(entering.map(animation=>animation.finished));
+  });
+}
+
 test('the private leaderboard shows 25 on desktop or three with an expandable phone dialog and clears on revocation',async({page,isMobile})=>{
   const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
   const path='projects/'+study.id+'/applications/sample';
@@ -1930,6 +1938,7 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   const layout=()=>card.locator('.ranking-list').evaluate(list=>[
     list.scrollHeight, ...Array.from(list.querySelectorAll('.ranking-row'),r=>[r.offsetTop,r.offsetHeight]),
   ]);
+  await settleBoard(page);
   const initial=await layout();
   if(isMobile)await green.tap(); else await green.hover();
   await expect(card.locator('.point-explanation')).toContainText('42 finalized credits × 10 points');
@@ -2492,6 +2501,7 @@ test('a changing 27-person admin board refreshes stale pages and keeps the unnum
   await expect(list.locator('.accuracy-chip')).toHaveText(['97.5% accuracy','— accuracy']);
   const accuracy=list.locator('.accuracy-chip').first();
   const height=()=>list.locator('.ranking-row').first().evaluate(el=>[el.offsetHeight,el.parentElement.scrollHeight]);
+  await settleBoard(page);
   const baseHeight=await height();
   if(isMobile) await accuracy.tap(); else await accuracy.hover();
   await expect(list.locator('.point-explanation').first()).toContainText('39 of 40');
@@ -2499,6 +2509,17 @@ test('a changing 27-person admin board refreshes stale pages and keeps the unnum
   await expect(list.locator('.point-explanation')).toBeVisible();
   if(isMobile) await accuracy.tap(); else await list.locator('.ranking-score').first().hover({force:true});
   await expect(list.locator('.point-explanation')).toBeHidden();
+  // Open in the same frame that brought the chip to its new position.
+  await accuracy.evaluate(el=>new Promise(resolve=>{
+    const list=el.closest('.ranking-list');
+    list.addEventListener('scroll',()=>resolve(),{once:true});
+    list.scrollTop=list.scrollTop===12?16:12;
+    el.click();
+  }));
+  await expect(list.locator('.point-explanation')).toBeVisible();
+  await list.evaluate(el=>{el.scrollTop=0});
+  await expect(list.locator('.point-explanation')).toBeHidden();
+  expect(await height()).toEqual(baseHeight);
   await page.evaluate(()=>{
     const fetch=window.fetch.bind(window);
     window.fetch=(url,opts)=>String(url).endsWith('/review') && JSON.parse(opts.body).after==='old'
