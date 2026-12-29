@@ -173,7 +173,9 @@ Technical and research contributors use their verified sign-in email. An indepen
 
 ## Collaboration proposals
 
-The homepage links to `/account/#propose`. Signed-in contributors with a complete profile can send a title and short message to administrators. The title and timestamp live in `collaborationProposals/{id}`. The private submission document holds the profile snapshot, verified contact and message. Firestore requires both documents in the same write. Administrators open individual proposals from Admin Home. Each administrator has a separate unread count and read receipts.
+The homepage links to `/account/#propose`. Signed-in contributors with a complete profile can send a title and short message to administrators. The title and timestamp live in `collaborationProposals/{id}`. The private submission document holds the profile snapshot, verified contact and message. Firestore requires both documents in the same write. Administrators open individual proposals from Admin Home. Each administrator has a separate unread count and read receipts. **Mark as unread** clears only the current admin's receipt, closes the proposal and updates a private timestamp at `projectAdmins/{uid}/proposalInbox/lastUnread` in the same write. That timestamp keeps the count current on other devices even if an older proposal is marked unread. Opening a proposal again marks it read after the submission loads.
+
+The Admin switch on the personal home page combines unread proposals with applications awaiting that admin's decision. On project pages, Home identifies unread proposals and Admin shows that project's applications. Manage photo reviews and Resolve cases show only the cases available for admin review in open batches. A separate red dot signals release work.
 
 ## Review prerequisites
 

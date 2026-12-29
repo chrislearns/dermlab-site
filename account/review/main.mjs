@@ -11,7 +11,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import { messages } from '../messages.mjs?v=3';
 import { review } from './review.mjs?v=16';
-import { management } from './admin.mjs?v=12';
+import { management } from './admin.mjs?v=13';
 import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=3';
 
 const target = reviewTarget(location.search, true);

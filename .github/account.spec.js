@@ -1143,7 +1143,7 @@ test('member details open below actions and counts while admin details stay coll
     }
     expect(req.postDataJSON()).toEqual({admin:true,action:'progress',allReleased:true,project:study.id,task:'relevance'});
     requests++;
-    return route.fulfill({headers,json:{personal, queues:[729,146,1826,522,17], released:{count:2,size:3240}, all:{count:256,size:423016}, canRelease:true,
+    return route.fulfill({headers,json:{personal, openAdmin:12, queues:[729,146,1826,522,17], released:{count:2,size:3240}, all:{count:256,size:423016}, canRelease:true,
       live:{size:3240,reviewed:3174,throughFirst:3094,alerts:['firstReview','firstStage']}}});
   });
   const path = '/projects/derm1m-review/';
@@ -1177,6 +1177,8 @@ test('member details open below actions and counts while admin details stay coll
   await expect(summary.getByRole('region',{name:'All batches'})).toContainText('All batches · 256');
   await expect(summary).not.toContainText(/Batch [0-9a-f]{2} ·/i);
   await expect(summary).toContainText('729 of 3,240 resolved');
+  await expect(page.locator('.manage-review .review-badge')).toHaveText('12');
+  await expect(page.locator('.manage-review')).toHaveAttribute('data-release','');
   await expect(summary).toContainText('2,511 left');
   await expect(summary.locator('strong')).toHaveText(['22.5%','0.172%']);
   await expect(summary).toContainText('729 of 423,016 resolved');
@@ -1357,6 +1359,8 @@ test('each admin sees a live unread count and only opening a message marks it re
   await signIn(page,{admin:true,profile,records});
   const inbox = page.locator('#proposal-inbox');
   await expect(inbox).toBeHidden();
+  await expect(page.locator('#admin-view .approval-badge')).toHaveText('1');
+  await expect(page.locator('#admin-view')).toHaveAttribute('aria-description','1 unread proposal');
   await page.locator('#admin-view').click();
   await expect(inbox).toContainText('1 unread');
   await page.evaluate(()=>{
@@ -1378,11 +1382,72 @@ test('each admin sees a live unread count and only opening a message marks it re
   await page.locator('#proposal-close').click();
   await inbox.click();
   await expect(panel.locator('.idea-unread:visible')).toHaveCount(1);
+  const toggle=panel.getByRole('button',{name:'Mark as unread'});
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  await expect(inbox).toContainText('2 unread');
+  await expect(panel.locator('.idea-unread:visible')).toHaveCount(2);
+  await expect(panel.locator('details[open]')).toHaveCount(0);
+  await expect(panel.locator('summary').first()).toBeFocused();
+  await page.locator('#proposal-refresh').click();
+  await expect(panel.locator('.idea-unread:visible')).toHaveCount(2);
+  await panel.locator('summary').first().click();
+  await expect(inbox).toContainText('1 unread');
+  await page.evaluate(()=>{window.fakeFirebase.writeFails=true;});
+  await toggle.click();
+  await expect(panel.locator('#proposal-status')).toContainText('Could not mark');
+  await expect(panel.locator('.idea-body')).toContainText('Hello');
+  await expect(toggle).toBeEnabled();
+  await page.evaluate(()=>{window.fakeFirebase.writeFails=false;});
+  await toggle.click();
+  await expect(inbox).toContainText('2 unread');
+  await expect(panel.locator('.idea-body')).toHaveCount(0);
+  await expect(panel.locator('details[open]')).toHaveCount(0);
   await page.evaluate(()=>{ window.fakeFirebase.admin=false;window.refreshRole(); });
   await expect(inbox).toBeHidden();
   await expect(panel).toBeHidden();
   await expect(panel.locator('details')).toHaveCount(0);
   await checkLayout(page);
+});
+
+test('read-only proposal controls keep working until unread permissions deploy',async({page})=>{
+  const key='collaborationProposals/sample';
+  const records={ [key]:{title:'A proposed study'},[key+'/private/submission']:{...applicant,message:'Example idea'} };
+  await signIn(page,{admin:true,profile,records,oldProposalRules:true});
+  await page.locator('#admin-view').click();
+  await expect(page.locator('#proposal-count')).toContainText('1 unread');
+  await page.locator('#proposal-inbox').click();
+  await page.locator('#proposal-dialog summary').click();
+  await expect(page.locator('.idea-body')).toHaveText('Example idea');
+  await expect(page.locator('#proposal-count')).toBeHidden();
+  await expect(page.locator('.idea-mark')).toBeHidden();
+});
+
+test('an admin can follow personal and project badges without opening private proposals',async({page})=>{
+  const first='collaborationProposals/project1';
+  const records={ [first]:{title:'Test idea'},[first+'/private/submission']:{...applicant,message:'Private idea'},
+    'projects/signed/applications/one':applicant,'projects/web/applications/two':applicant,
+    'projects/signed/applications/sample':{...applicant,status:'accepted'} };
+  await signIn(page,{admin:true,profile,projects:[signedStudy,webStudy],records});
+  const indicator=page.locator('#admin-view .approval-badge');
+  await expect(indicator).toHaveText('3');
+  await expect(page.locator('#admin-view')).toHaveAttribute('aria-description','1 unread proposal, 2 pending applications');
+  expect((await readState(page)).reads).not.toContain(first+'/private/submission');
+  await page.locator('a[href="/projects/?project=signed"]').click();
+  await expect(indicator).toHaveText('1');
+  await expect(page.locator('#my-projects .approval-badge')).toHaveText('1');
+  await checkLayout(page);
+  await page.locator('#my-projects').click();
+  await expect(indicator).toHaveText('3');
+  await page.locator('#admin-view').click();
+  await expect(page.locator('#proposal-count')).toContainText('1 unread');
+  await expect(page.locator('#project-list summary .approval-badge')).toHaveCount(2);
+  await page.locator('#personal-view').click();
+  await expect(indicator).toHaveText('3');
+  await page.evaluate(()=>{window.fakeFirebase.admin=false;window.refreshRole();window.refreshInbox();});
+  await expect(page.locator('.approval-badge')).toHaveCount(0);
+  await expect(page.locator('#proposal-count')).toHaveText('');
+  await expect(page.locator('#proposal-inbox')).toBeHidden();
 });
 
 test('independent project applicants get an additional required review', async ({page})=>{

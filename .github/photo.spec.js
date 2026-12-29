@@ -578,6 +578,7 @@ test('batch release requires confirmation, controls work and admins can verify o
   await expect(page.getByRole('link', { name: 'Resolve cases' })).toBeHidden();
   await page.getByRole('button', { name: 'Resume batch' }).click();
   await expect(page.getByRole('link', { name: 'Resolve cases' })).toBeVisible();
+  await expect(page.locator('#resolveCases .review-badge')).toHaveText('1');
   await page.locator('[name=outcome]').selectOption('sameTier');
   await page.getByRole('button', { name: 'Filter' }).click();
   await page.getByRole('button', { name: 'test-reviewer' }).click();

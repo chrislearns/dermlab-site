@@ -1,5 +1,5 @@
 import { track } from './activity.mjs?v=1';
-import { proposals } from './proposals.mjs?v=1';
+import { proposals } from './proposals.mjs?v=2';
 import { types } from './qualification.mjs?v=16';
 
 const get = (id) => document.getElementById(id);
@@ -10,7 +10,7 @@ function element(tag, text, className) {
   return node;
 }
 
-export function collaboration(db, sdk, currentUser) {
+export function collaboration(db, sdk, currentUser, showBadge) {
   const api = proposals(db, sdk);
   const form = get('proposal-form');
   const title = get('proposal-title');
@@ -92,7 +92,13 @@ export function collaboration(db, sdk, currentUser) {
   };
 
   function row(entry, current, uid) {
+    const wrapper = element('div', '', 'idea-row');
     const card = element('details', '');
+    const unread = element('button', 'Mark as unread', 'idea-mark');
+    unread.type = 'button';
+    unread.setAttribute('aria-description', entry.title);
+    unread.hidden = entry.unread;
+    wrapper.append(card, unread);
     const headline = element('summary', '');
     const label = element('span', entry.title, 'idea-title');
     const flag = element('span', 'Unread', 'idea-unread');
@@ -107,9 +113,29 @@ export function collaboration(db, sdk, currentUser) {
     card.append(headline, message);
     let loaded = false,
       pending = false;
+    unread.onclick = async () => {
+      if (pending || unread.hidden || !panel.hasAttribute('data-can-unread') || !current()) return;
+      pending = unread.disabled = true;
+      status.textContent = '';
+      try {
+        await api.markUnread(uid, entry.id);
+        if (!current()) return;
+        card.open = false;
+        loaded = false;
+        message.replaceChildren();
+        flag.hidden = false;
+        unread.hidden = true;
+        headline.focus({ preventScroll: true });
+      } catch {
+        if (current()) status.textContent = 'Could not mark this proposal as unread. Please try again.';
+      } finally {
+        pending = unread.disabled = false;
+      }
+    };
     card.ontoggle = async () => {
       if (!card.open || !current() || pending || (loaded && flag.hidden)) return;
       pending = true;
+      status.textContent = '';
       try {
         if (!loaded) {
           message.textContent = 'Loading proposal…';
@@ -126,7 +152,10 @@ export function collaboration(db, sdk, currentUser) {
         }
         if (!flag.hidden) {
           await api.markRead(uid, entry.id);
-          if (current()) flag.hidden = true;
+          if (current()) {
+            flag.hidden = true;
+            unread.hidden = false;
+          }
         }
       } catch {
         if (!current()) return;
@@ -136,7 +165,7 @@ export function collaboration(db, sdk, currentUser) {
         pending = false;
       }
     };
-    return card;
+    return wrapper;
   }
 
   async function load(after) {
@@ -168,13 +197,16 @@ export function collaboration(db, sdk, currentUser) {
   refresh.onclick = () => load();
   more.onclick = () => load(cursor);
 
-  function showInbox(uid) {
+  function showInbox(uid, adminHome) {
+    inbox.hidden = !uid || !adminHome;
+    if (inbox.hidden && panel.open) close();
     if (uid === recipient) return;
     close();
     stop?.();
     recipient = uid;
     total = undefined;
-    inbox.hidden = !uid;
+    showBadge(0);
+    panel.removeAttribute('data-can-unread');
     badge.hidden = true;
     badge.textContent = '';
     if (!uid) return;
@@ -182,25 +214,33 @@ export function collaboration(db, sdk, currentUser) {
       uid,
       (unread, count) => {
         if (uid !== recipient) return;
+        showBadge(unread);
         badge.hidden = !unread;
-        badge.textContent = unread ? unread + ' unread' : '';
+        badge.classList.remove('unavailable');
+        badge.replaceChildren();
+        if (unread) badge.append(String(unread), element('span', ' unread', 'idea-a11y'));
         if (panel.open && total !== undefined && count > total)
           status.textContent = 'New proposal received. Refresh to see it.';
         total = count;
       },
       () => {
         if (uid !== recipient) return;
+        showBadge(0);
         badge.hidden = false;
+        badge.classList.add('unavailable');
         badge.textContent = 'Count unavailable';
         if (panel.open) {
           clear();
           status.textContent = 'Inbox connection interrupted. Refresh to try again.';
         }
       },
+      (available) => {
+        if (uid === recipient) panel.toggleAttribute('data-can-unread', available);
+      },
     );
   }
-  return (person, uid) => {
+  return (person, uid, adminHome) => {
     showForm(person);
-    showInbox(uid);
+    showInbox(uid, adminHome);
   };
 }

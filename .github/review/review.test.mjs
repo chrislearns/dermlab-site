@@ -264,6 +264,12 @@ test('a sampled decision locks when a resident responds, even if it remains unse
   await rejects(f.submit('b', 'undo', { token: photo.token, vote: b.vote, requestId: randomUUID() }), 409);
   await f.vote('attending', 'unsure');
   assert.deepEqual((await f.admin('dashboard')).queues, [0, 0, 0, 0, 1]);
+  assert.equal((await f.admin('progress', { allReleased:true })).openAdmin, 1);
+  await f.admin('pause', {batch:'00'});
+  const paused = await f.admin('progress', { allReleased:true });
+  assert.equal(paused.queues[4], 1);
+  assert.equal(paused.openAdmin, 0);
+  await f.admin('resume', {batch:'00'});
   assert.equal((await f.call('b','leaderboard')).leaderboard.personal.pending,1);
   await f.vote('admin', 'no');
   assert.equal((await f.call('b','leaderboard')).leaderboard.leaders.some(r=>r.you),true);
@@ -2220,7 +2226,7 @@ test('admin project meters count all releases and the full manifest separately w
   assert.deepEqual(paused.released, both.released);
   assert.deepEqual(paused.queues, [1, 2, 0, 0, 0]);
   assert.deepEqual(paused.live, { size:1, reviewed:0, throughFirst:0, alerts:[] });
-  assert.deepEqual(Object.keys(paused).sort(), ['all','canRelease','live','personal','queues','released']);
+  assert.deepEqual(Object.keys(paused).sort(), ['all','canRelease','live','openAdmin','personal','queues','released']);
   assert.deepEqual(paused.personal, { count:0, yes:0, no:0, unsure:0, exclude:0 });
   assert.equal(await participantData(f, 'admin'), undefined);
 });

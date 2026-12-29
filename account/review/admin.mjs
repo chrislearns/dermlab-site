@@ -1,5 +1,5 @@
 import { processMap } from './process-map.mjs?v=1';
-import { releaseAlerts } from '../release-alerts.mjs?v=2';
+import { releaseAlerts, reviewBadge } from '../release-alerts.mjs?v=3';
 import { showContributions } from '../contributions.mjs?v=1';
 import { batchEmail } from './batch-email.mjs?v=1';
 import { inspector } from './inspector.mjs?v=2';
@@ -95,6 +95,7 @@ export function management(call, memberLink) {
             ? 'The review service is updating. Refresh in a few minutes to release more photos.'
             : '';
     release.disabled = !!reason;
+    reviewBadge(release, 0, !reason && (data.staging || (data.canRelease && data.live?.alerts?.length)));
     get('releaseHint').textContent = reason;
     get('releaseHint').hidden = !reason;
     release.textContent = selection?.status === 'staging' ? 'Continue release' : 'Release batch';
@@ -132,7 +133,9 @@ export function management(call, memberLink) {
     progress.value = queues[0];
     get('viewProcess').hidden = !snapshot.processMap;
     get('browseAll').hidden = !released.size || !snapshot.browseEnabled;
-    get('resolveCases').hidden = !(snapshot.openAdmin ?? (live?.size && queues[4]));
+    const cases = snapshot.openAdmin ?? (live?.size && queues[4]);
+    get('resolveCases').hidden = !cases;
+    reviewBadge(get('resolveCases'), cases);
     const host = get('queues');
     if (!released.size) host.replaceChildren();
     else {
