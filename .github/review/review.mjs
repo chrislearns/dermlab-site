@@ -4,7 +4,7 @@ import { announcement } from './announcements.mjs';
 import { logVote } from './activity.mjs';
 import { readCalendar, saveCompetition, competitionMembers } from './competitions.mjs';
 import { friendLink, referralReport } from './invites.mjs';
-import { contests, leaderboard, setExclusion, setPresentation } from './leaderboards.mjs';
+import { contests, leaderboard, prepareUnsure, setExclusion, setPresentation } from './leaderboards.mjs';
 import { tutorialKey, movieDuration, firstTutorial, issuePlayback, recordPlayback } from './requirements.mjs';
 import { createHash, randomUUID, randomInt, randomBytes, createCipheriv } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1233,6 +1233,7 @@ export function createService({ db, bucket, store = archive, projects = catalog,
       case 'referralReport':
         return referralReport(ctx,input);
       case 'contestCalendar':
+        if (!(await prepareUnsure(ctx,input))) return {preparingUnsure:true};
         return readCalendar(ctx, input);
       case 'saveCompetition':
         return saveCompetition(ctx, input);

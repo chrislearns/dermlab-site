@@ -2237,7 +2237,7 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
     profile,projects:[study],signedIn:true,initialSession:true,admin:true,
   }),{profile,study});
   const prize='Dermatology Surprise Gift Box';
-  const current={id:'winter',pointsPerPhoto:10,sameTierPenalty:100,startDate:'2026-12-01',endDate:'2027-01-31',winners:1,trophyRanks:[1,2],prize,appearanceRevision:0,status:'current'};
+  const current={id:'winter',pointsPerPhoto:10,unsurePoints:10,sameTierPenalty:100,startDate:'2026-12-01',endDate:'2027-01-31',winners:1,trophyRanks:[1,2],prize,appearanceRevision:0,status:'current'};
   const calendar={revision:0,today:'2027-01-05',periods:[current,{...current,id:'past',startDate:'2026-11-01',endDate:'2026-11-30',status:'past'}]};
   const member={id:'sam',name:'Sam Lee',excluded:false,revision:0};
   const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
@@ -2273,14 +2273,25 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
   await dialog.getByLabel('Number of winners').fill('2');
   await expect(dialog.getByLabel('Points per photo')).toHaveValue('10');
   await dialog.getByLabel('Points per photo').fill('12');
+  const unsure=dialog.getByLabel('Points for Unsure');
+  await expect(unsure).toHaveValue('12');
+  await unsure.fill('-1');
+  await click('Save settings');
+  expect(calendar.revision).toBe(0);
+  await unsure.fill('0');
   const penalty=dialog.getByLabel('Same-tier deduction');
   await expect(penalty).toHaveValue('100');
   await expect(dialog).toContainText('recalculate this entire competition');
   await penalty.fill('75');
   await click('Save settings');
-  await expect(dialog).toContainText('2 winners · 12 points per photo · −75 per same-tier overturn');
+  await expect(dialog).toContainText('2 winners · 12 points per photo · −75 per same-tier overturn · 0 for Unsure');
+  expect(current.unsurePoints).toBe(0);
+  await click('Edit settings');
+  await expect(unsure).toHaveValue('0');
+  await click('Cancel');
   await click('New competition');
   await expect(penalty).toHaveValue('0');
+  await expect(unsure).toHaveValue('1');
   await dialog.getByLabel('Start date').fill('2027-02-01');
   await dialog.getByLabel('End date').fill('2027-02-28');
   await click('Schedule competition');
@@ -3204,5 +3215,35 @@ test('private review feedback opens only when shared, pages through photos and c
   await filter.selectOption('all');
   await expect(view).toHaveCount(0);
   await expect(link).toHaveCount(0);
+  await checkLayout(page);
+});
+
+test('a zero Unsure rate appears in the earned points and pending explanations',async({page,isMobile})=>{
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
+  const path='projects/'+study.id+'/applications/sample';
+  await page.addInitScript(({profile,study,path})=>Object.assign(window.fakeFirebase,{
+    signedIn:true,initialSession:true,profile,projects:[study],records:{[path]:{status:'accepted',qualification:profile.qualification}},
+  }),{profile,study,path});
+  const leaderboard={leaders:[{firstName:'Alex',lastName:'L.',you:true,rank:1,score:320}],
+    pointsPerPhoto:10,unsurePoints:0,sameTierPenalty:100,breakdown:{earned:420,lost:100,regular:42,unsure:8},
+    personal:{score:320,pending:40,excluded:false},endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box'};
+  await page.route(feedbackURL,route=>{
+    const req=route.request(),headers=privateHeaders;
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    if(req.postDataJSON().action==='contributions')return route.fulfill({headers,json:{personal:{count:55}}});
+    return route.fulfill({headers,json:{leaderboard}});
+  });
+  await page.goto('/account/#project/derm1m-review');
+  const card=page.locator('.contest>.contest-content');
+  const chip=card.locator('.point-change.earned');
+  await expect(chip).toContainText('+420');
+  if(isMobile)await chip.tap();else await chip.hover();
+  await expect(card.locator('.point-explanation')).toContainText('42 regular × 10 + 8 Unsure × 0 points');
+  await page.keyboard.press('Escape');
+  await card.locator('.pending-chip').click();
+  const help=page.locator('dialog.point-help');
+  await expect(help).toContainText('0 points per Unsure');
+  await expect(help).toContainText('Late votes use the rate for their answer');
+  await expect(help).not.toContainText('Unsure and late votes count too');
   await checkLayout(page);
 });

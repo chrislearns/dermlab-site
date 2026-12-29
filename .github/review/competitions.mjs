@@ -34,7 +34,10 @@ const phase = (p, now) => (now < p.from ? 'upcoming' : now >= p.until ? 'past' :
 
 export const validPoints = (value) => Number.isSafeInteger(value) && value >= 1 && value <= 1000000;
 
-export const validPenalty = value => Number.isSafeInteger(value) && value >= 0 && value <= 1000000;
+export const validNonnegativePoints = value => Number.isSafeInteger(value) && value >= 0 && value <= 1000000;
+
+export const validPenalty = validNonnegativePoints;
+export const indexRef = ref => ref.collection('leaderboardIndex').doc('finalized-v1');
 
 export async function calendar(tx, ref, defaults) {
   const record = (await tx.get(settingsRef(ref))).data();
@@ -47,6 +50,8 @@ export async function calendar(tx, ref, defaults) {
       ...p,
       pointsPerPhoto: p.pointsPerPhoto ?? rules.get(p.id)?.pointsPerPhoto ?? 1,
       sameTierPenalty: p.sameTierPenalty ?? rules.get(p.id)?.sameTierPenalty ?? 0,
+      ...(p.unsurePoints == null && rules.get(p.id)?.unsurePoints != null
+        ? {unsurePoints:rules.get(p.id).unsurePoints} : {}),
     })),
   };
 }
@@ -75,6 +80,7 @@ export async function readCalendar(ctx, input) {
             endDate: p.endDate,
             status: phase(p, now),
             pointsPerPhoto: p.pointsPerPhoto,
+            unsurePoints: p.unsurePoints ?? p.pointsPerPhoto,
             sameTierPenalty: p.sameTierPenalty,
             prize: display.prize ?? p.prize,
             trophyRanks: display.trophyRanks ?? p.trophyRanks ?? [1, 2],
@@ -104,6 +110,7 @@ export function saveCompetition(ctx, input) {
     requireThat(
       (input.pointsPerPhoto === undefined || validPoints(input.pointsPerPhoto)) &&
         (input.sameTierPenalty === undefined || validPenalty(input.sameTierPenalty)) &&
+        (input.unsurePoints === undefined || validNonnegativePoints(input.unsurePoints)) &&
         Number.isSafeInteger(winners) &&
         winners >= 1 &&
         winners <= 10 &&
@@ -158,6 +165,13 @@ export function saveCompetition(ctx, input) {
         409,
         'These dates overlap another competition.',
       );
+      const rate = input.pointsPerPhoto ?? old?.pointsPerPhoto ?? 1;
+      const unsure = input.unsurePoints ?? old?.unsurePoints ?? rate;
+      if (unsure !== rate) {
+        const index = (await tx.get(indexRef(ctx.ref))).data();
+        requireThat(!index?.created || index.unsureReady === true,409,
+          'Preparing historical Unsure credits. Reopen the manager in a few seconds.');
+      }
       next = {
         id,
         project: ctx.root.id,
@@ -167,7 +181,8 @@ export function saveCompetition(ctx, input) {
         from,
         until,
         prize,
-        pointsPerPhoto: input.pointsPerPhoto ?? old?.pointsPerPhoto ?? 1,
+        pointsPerPhoto: rate,
+        ...(unsure !== rate ? {unsurePoints:unsure} : {}),
         sameTierPenalty: input.sameTierPenalty ?? old?.sameTierPenalty ?? 0,
         winners,
         trophyRanks: [...trophyRanks].sort((a, b) => a - b),

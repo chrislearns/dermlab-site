@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import { hash } from './policy.mjs';
-import { calendar, validPenalty, validPoints } from './competitions.mjs';
+import { calendar, indexRef, validNonnegativePoints, validPenalty, validPoints } from './competitions.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { authorize, requireThat, timestamp } from './batches.mjs';
@@ -24,6 +24,8 @@ export function periods(entries) {
   for (const item of entries) {
     if (item.pointsPerPhoto !== undefined && !validPoints(item.pointsPerPhoto))
       throw Error('Invalid points per photo');
+    if (item.unsurePoints !== undefined && !validNonnegativePoints(item.unsurePoints))
+      throw Error('Invalid Unsure rate');
     if (item.sameTierPenalty !== undefined && !validPenalty(item.sameTierPenalty))
       throw Error('Invalid same-tier deduction');
     const from = Date.parse(item.startsAt);
@@ -165,7 +167,7 @@ function currentPeriod(ctx) {
 
 // Read the two existing append-only timestamps. A new decision, a late
 // receipt and a reversal are all visible without slowing down the voting path.
-const projection = (ctx) => ctx.ref.collection('leaderboardIndex').doc('finalized-v1');
+const projection = ctx => indexRef(ctx.ref);
 const pending = (ctx, uid) => projection(ctx).collection('pending').doc(uid);
 const photoKey = (data) => data.batch + '-' + data.photo;
 const counts = (vote) =>
@@ -206,6 +208,7 @@ function outcome(ctx, docs) {
     bucket: closing ? period?.id || 'outside' : 'pending',
     action: closing?.id || null,
     credits,
+    unsure:docs.filter(v=>counts(v) && v.answer==='unsure').map(v=>v.uid).sort(),
     ...(period ? decisionMetrics(docs, closing.final) : {}),
   };
 }
@@ -216,7 +219,7 @@ function scoreChanges(tx, ctx) {
   const deltas = new Map();
   function change(result, sign) {
     if (!result || result.bucket === 'outside') return;
-    for (const field of ['credits', 'penalties', 'judged', 'matches']) {
+    for (const field of ['credits', 'unsure', 'penalties', 'judged', 'matches']) {
       const key = field === 'credits' ? 'score' : field;
       for (const uid of result[field] || []) {
         const ref = result.bucket === 'pending' ? pending(ctx, uid)
@@ -270,7 +273,58 @@ export async function prepareScoreCorrection(tx, ctx, receipts) {
   };
 }
 
-async function advance(ctx, admin) {
+// Legacy ledgers already know the contest that owns each credit, including
+// late arrivals. Add just the Unsure subset, in resumable, idempotent pages.
+// Concurrent changes use outcome() above and share the same ledger transaction.
+async function indexUnsure(tx,ctx,checkpoint,prior) {
+  const size = 150;
+  let q = ctx.ref.collection('votes').where('answer','==','unsure').orderBy(FieldPath.documentId());
+  if (prior.unsureAfter) q = q.startAfter(prior.unsureAfter);
+  const page = await tx.get(q.select('batch','photo','active','uid').limit(size));
+  const groups = new Map();
+  for (const doc of page.docs) {
+    const vote = doc.data();
+    if (!vote.active) continue;
+    const key = photoKey(vote);
+    if (!groups.has(key)) groups.set(key,new Set());
+    groups.get(key).add(vote.uid);
+  }
+  if (groups.size) {
+    const refs = [...groups.keys()].map(key=>checkpoint.collection('photos').doc(key));
+    const ledger = await tx.getAll(...refs);
+    const changes = scoreChanges(tx,ctx);
+    for (const doc of ledger) {
+      const result = doc.data();
+      if (!result || result.bucket==='outside') continue;
+      const unsure = new Set(result.unsure || []);
+      for (const uid of groups.get(doc.id)) if (result.credits.includes(uid)) unsure.add(uid);
+      if (unsure.size !== (result.unsure?.length || 0))
+        changes.update(doc,{...result,unsure:[...unsure].sort()});
+    }
+    changes.commit();
+  }
+  const complete = page.size < size;
+  tx.update(checkpoint, {unsureReady:complete, unsureAfter:complete ? FieldValue.delete() : page.docs.at(-1).id});
+  return complete;
+}
+
+// Normal leaderboard visits prepare one page. Opening the settings can
+// finish an older index without delaying the review queue or changing rates.
+export async function prepareUnsure(ctx,input) {
+  requireThat(input.admin === true);
+  for (let i=0;i<5;i++) {
+    const ready = await ctx.db.runTransaction(async tx=>{
+      await authorize(ctx,tx,true);
+      const checkpoint = projection(ctx);
+      const prior = (await tx.get(checkpoint)).data();
+      return !prior?.created || prior.unsureReady === true || indexUnsure(tx,ctx,checkpoint,prior);
+    });
+    if (ready) return true;
+  }
+  return false;
+}
+
+async function advance(ctx, admin, prepare) {
   const votes = ctx.ref.collection('votes');
   const checkpoint = projection(ctx);
   return ctx.db.runTransaction(async (tx) => {
@@ -282,6 +336,10 @@ async function advance(ctx, admin) {
       'The schedule changed. Refresh the leaderboard.',
     );
     const prior = (await tx.get(checkpoint)).data() || {};
+    if (prepare && prior.created && prior.unsureReady !== true) {
+      await indexUnsure(tx,ctx,checkpoint,prior);
+      return true;
+    }
     const [created, undone] = await Promise.all([
       stream(tx, votes, 'at', prior.created, 120),
       stream(tx, votes, 'undoneAt', prior.undone, 20),
@@ -338,7 +396,7 @@ async function advance(ctx, admin) {
     }
     // An older index keeps its published scores until the one-time
     // historical tally is complete. New indexes start with all metrics.
-    if (!prior.created) next.metricsReady = true;
+    if (!prior.created) next.metricsReady = next.unsureReady = true;
     tx.set(checkpoint, next, { merge: true });
     return done.size < groups.size || created.size === 120 || undone.size === 20;
   });
@@ -347,13 +405,23 @@ async function advance(ctx, admin) {
 async function scoring(tx, ctx, period) {
   const state = (await tx.get(projection(ctx))).data();
   const ready = !state?.created || state.metricsReady === true;
-  return { ...period, ready, sameTierPenalty: ready ? period.sameTierPenalty || 0 : 0 };
+  const indexed = !state?.created || state.unsureReady === true;
+  return { ...period, ready, sameTierPenalty: ready ? period.sameTierPenalty || 0 : 0,
+    unsurePoints: indexed ? period.unsurePoints ?? period.pointsPerPhoto : period.pointsPerPhoto };
+}
+
+function earnings(doc, period) {
+  const total = doc.get('score') || 0;
+  const unsure = doc.get('unsure') || 0;
+  return (total - unsure) * period.pointsPerPhoto + unsure * period.unsurePoints;
 }
 
 function breakdown(doc, period) {
-  const earned = (doc.get('score') || 0) * period.pointsPerPhoto;
+  const earned = earnings(doc,period);
   const lost = (doc.get('penalties') || 0) * period.sameTierPenalty;
-  return { earned, lost };
+  return { earned, lost, ...(period.unsurePoints === period.pointsPerPhoto ? {} : {
+    unsure:doc.get('unsure') || 0, regular:(doc.get('score') || 0) - (doc.get('unsure') || 0),
+  }) };
 }
 
 function points(doc, period) {
@@ -361,17 +429,17 @@ function points(doc, period) {
   return earned - lost;
 }
 
-// Raw credits times the rate bound every unseen net score. Read another
+// The higher of the two rates bounds every unseen net score. Read another
 // page only while it could outrank a candidate. Keep Firestore tie order.
 async function* scorePages(tx, board, period, admin) {
   const size = 40;
   const base = board.collection('participants').where('score', '>', 0).orderBy('score', 'desc')
-    .select('score', 'excluded', 'penalties', ...(admin ? ['judged', 'matches'] : []));
+    .select('score', 'unsure', 'excluded', 'penalties', ...(admin ? ['judged', 'matches'] : []));
   let last, waiting = [];
   do {
     const page = await tx.get((last ? base.startAfter(last) : base).limit(size));
     last = page.size === size && page.docs.at(-1);
-    if (!period.sameTierPenalty) {
+    if (!period.sameTierPenalty && period.unsurePoints === period.pointsPerPhoto) {
       yield page.docs;
       continue;
     }
@@ -380,7 +448,7 @@ async function* scorePages(tx, board, period, admin) {
       if (score > 0) waiting.push({ doc, score });
     }
     waiting.sort((a, b) => b.score - a.score);
-    const bound = last ? last.get('score') * period.pointsPerPhoto : 0;
+    const bound = last ? last.get('score') * Math.max(period.pointsPerPhoto,period.unsurePoints) : 0;
     while (waiting.length && waiting[0].score >= bound) {
       let length = 1;
       while (length < size && waiting[length]?.score >= bound) length++;
@@ -507,13 +575,14 @@ async function standings(ctx, board, p, admin, after) {
       if (!admin) {
         personal = {
           score: points(own, p),
-          pending: (waiting.get('score') || 0) * pointsPerPhoto,
+          pending: earnings(waiting,p),
           excluded: !!own.get('excluded'),
         };
       }
       return {
         endDate: p.endDate,
         pointsPerPhoto,
+        unsurePoints:p.unsurePoints,
         ...(p.ready ? { sameTierPenalty: p.sameTierPenalty, breakdown: breakdown(own, p) } : {}),
         winners,
         prize,
@@ -565,7 +634,7 @@ export async function leaderboard(ctx, input) {
   for (let page = 0; page < 12; page++) {
     // Opening or refreshing the board updates scores. Fetching the next
     // page only reads the current standings and always rechecks access.
-    if (input.after || !(await advance(ctx, admin))) {
+    if (input.after || !(await advance(ctx, admin, page===0))) {
       const result = await standings(ctx, ref, p, admin, input.after);
       if (admin) result.periods = available.map(({ id, endDate }) => ({ id, endDate }));
       return { leaderboard: admin || currentPeriod(ctx) === p ? result : null };
