@@ -1,3 +1,4 @@
+import { conversationRefs } from './activity.mjs';
 import { FieldPath } from 'firebase-admin/firestore';
 import { authorize, batchRef, guardInput, requireThat, conflict } from './batches.mjs';
 import { evaluateRequirements } from './requirements.mjs';
@@ -87,6 +88,13 @@ async function list(ctx,tx,input,uid) {
   const docs = (await tx.get(query.limit(pageSize+1))).docs;
   const page = docs.slice(0,pageSize);
   const candidates = page.filter(doc=>eligible(doc.data(),uid)).map(doc=>({...doc.data(),id:doc.id}));
+  return {
+    rows:await comparisons(ctx,tx,candidates,input.admin),
+    next:docs.length > pageSize ? page.at(-1).id : null,
+  };
+}
+
+async function comparisons(ctx,tx,candidates,admin,allowPaused=admin) {
   const batches = new Map();
   const items = candidates.map(v=>{
     const ref = batchRef(ctx,v.batch);
@@ -102,11 +110,79 @@ async function list(ctx,tx,input,uid) {
     for (const record of records) batches.set(record.id,record.data());
     for (const [i,v] of candidates.entries()) {
       const item = images[i].data();
-      if (released(batches.get(v.batch),v,input.admin) && matches(item,v))
-        rows.push(comparison(item,v,input.admin));
+      if (released(batches.get(v.batch),v,allowPaused) && matches(item,v))
+        rows.push(comparison(item,v,admin));
     }
   }
-  return {rows,next:docs.length > pageSize ? page.at(-1).id : null};
+  return rows;
+}
+
+// A direct message holds only the receipt references. No transferable
+// image links or permission to browse the member's other votes are issued.
+const shape=(obj,keys)=>!!obj && typeof obj==='object' && !Array.isArray(obj) &&
+  Object.keys(obj).length===keys.length && keys.every(k=>Object.hasOwn(obj,k));
+
+async function selectedRows(ctx,tx,uid,items,admin) {
+  const votes=ctx.ref.collection('votes');
+  const docs=await tx.getAll(...items.map(item=>votes.doc(item.vote)));
+  const live=[];
+  for (const [i,doc] of docs.entries()) {
+    const v=doc.data();
+    if (eligible(v,uid) && v.id===doc.id && revision(v)===items[i].revision) live.push(v);
+  }
+  // Paused work is never shared, even if the sender can inspect it.
+  return comparisons(ctx,tx,live,admin,false);
+}
+
+export async function prepareAttachment(ctx,tx,peer,input) {
+  requireThat(shape(input,['task','items']) &&
+    Object.hasOwn(ctx.projects,ctx.root.id) && ctx.projects[ctx.root.id].some(task=>task.id===input.task) &&
+    Array.isArray(input.items) && input.items.length>0 && input.items.length<=20,400,'Invalid selection');
+  const items=input.items.map(row=>{
+    requireThat(shape(row,['vote','revision']),400,'Invalid selection');
+    return {vote:identifier(row.vote),revision:identifier(row.revision)};
+  });
+  requireThat(new Set(items.map(item=>item.vote)).size===items.length,400,'Repeated photo');
+  const review={...ctx,ref:ctx.root.collection('tasks').doc(input.task)};
+  const {operator}=await authorize(review,tx,true);
+  requireThat(operator);
+  const recipient={...review,user:{uid:peer}};
+  const {task,decidedAt}=await authorize(recipient,tx,false);
+  await requireTraining(recipient,tx,task);
+  const rows=await selectedRows(review,tx,peer,items,false);
+  requireThat(rows.length===items.length,409,'Review the selected photos again.');
+  return {task:input.task,items,decidedAt};
+}
+
+async function requireTraining(ctx,tx,task) {
+  const receipt=await tx.get(ctx.ref.collection('acknowledgements').doc(ctx.user.uid));
+  requireThat(evaluateRequirements(ctx,task,receipt.data()).ready);
+}
+
+async function shared(ctx,tx,input,page) {
+  const {message,admin}=input;
+  requireThat(shape(message,['entry','peer']) && !Object.hasOwn(input,'member') &&
+    !Object.hasOwn(input,'after') && !Object.hasOwn(input,'filter'),400,'Invalid selection');
+  const peer=guardInput(message.peer,/^[a-zA-Z0-9_-]{1,128}$/);
+  const uid=ctx.user.uid;
+  requireThat(peer!==uid);
+  const sender=admin?uid:peer;
+  const recipient=admin?peer:uid;
+  const {ref,block}=conversationRefs(ctx.db,ctx.root.id,uid,peer);
+  const [thread,entry,restriction]=await tx.getAll(ref,ref.collection('entries').doc(identifier(message.entry)),block);
+  const data=entry.get('feedback');
+  requireThat(thread.get('members')?.includes(uid) && thread.get('members')?.includes(peer) &&
+    !restriction.get('by')?.length && entry.get('sender')===sender && !entry.get('feedbackStoppedAt') &&
+    data?.task===ctx.ref.id && data.items?.length);
+  const operator=await authorize({...ctx,user:{uid:sender}},tx,true);
+  requireThat(operator.operator);
+  const member={...ctx,user:{uid:recipient}};
+  const {task,decidedAt}=await authorize(member,tx,false);
+  requireThat(decidedAt.isEqual(data.decidedAt));
+  await requireTraining(member,tx,task);
+  if (page) return {rows:await selectedRows(ctx,tx,recipient,data.items,admin),next:null};
+  requireThat(data.items.some(item=>item.vote===input.vote && item.revision===input.revision));
+  return selected(ctx,tx,{...input,admin:false},recipient);
 }
 
 async function selected(ctx,tx,input,uid) {
@@ -122,9 +198,10 @@ async function selected(ctx,tx,input,uid) {
 
 export async function feedback(ctx,input) {
   const page = input.action === 'feedback';
-  const keys = ['action','admin','project','task','member',...(page ? ['after','filter'] : ['vote','revision'])];
+  const keys = ['action','admin','project','task','member','message',...(page ? ['after','filter'] : ['vote','revision'])];
   requireThat(Object.keys(input).every(k=>keys.includes(k)),400,'Invalid feedback request');
   const read = () => ctx.db.runTransaction(async tx=>{
+    if (Object.hasOwn(input,'message')) return shared(ctx,tx,input,page);
     const uid = await access(ctx,tx,input);
     return page ? list(ctx,tx,input,uid) : selected(ctx,tx,input,uid);
   },{readOnly:true});

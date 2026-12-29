@@ -271,13 +271,21 @@ Use collection-scope indexes on `activityLog` for `uid ASC, at DESC` and `uid AS
 
 The existing `memberActivity` document stores the latest server timestamp. Regular actions and votes already update it. The browser can also report a single presence signal per minute during foreground interaction or tutorial playback. This signal carries no text, keys, positions or client timestamp and creates no event in the history. Polls query only the recent window, require the directory grant on each page and do not keep the operator online.
 
+Project admins see online dots in their leaderboard view and Messages. **Manage leaderboard → Edit settings → Show online status to project members** is off by default. While enabled for an active competition, approved members see dots on that leaderboard and in that project's inbox, contact picker and conversations. Neither guests nor people blocked in either direction see peer status. The leaderboard checks the displayed rows on refresh. Messages checks up to 20 visible contacts every 30 seconds while open. These views receive only a yes or no for each eligible person. Activity timestamps and history remain restricted to the site directory permission.
+
 ## Private review feedback
 
 On an approved reviewer's profile under **View members**, choose **Review feedback → View photos**. The site directory permission is required to browse another person's feedback or use **Share with this member**. Sharing starts off and applies to that member's historical and future finalized overturns in this project. Each change has a private audit entry and is bound to the approval being edited. A fresh approval starts with sharing off.
 
 Once enabled, an eligible member who has met current tutorial requirements can open **View my feedback** below their own contribution totals on the project page. The comparison shows the original vote, the final decision and how they differed. A same-tier overturn can still be present if a later decision agreed with the original vote. The operator sees an anonymous vote sequence. Members see no identities or individual vote sequence.
 
-The viewer reads active, counted overturns from the existing vote ledger, newest first. It omits pending decisions, Unsure votes, late credit, withdrawals and invalidated votes. Only operators can view paused batches. Opening feedback has no effect on assignments, votes or points. The API checks the approval, sharing grant, decision path and photo version again before delivering each protected image. Turning off sharing blocks new requests. Open comparisons recheck access every 30 seconds and clear the image when the tab is hidden.
+The viewer reads active, counted overturns from the existing vote ledger, newest first. It omits pending decisions, Unsure votes, late credit, withdrawals and invalidated votes. Only operators can view paused batches. Opening feedback has no effect on assignments, votes or points. The API checks the approval, sharing grant, decision path and photo version again before delivering each protected image. Turning off full history blocks new requests for the full history. Open comparisons recheck access every 30 seconds and clear the image when the tab is hidden.
+
+### Sending selected reviews
+
+In **View photos**, choose **Add to message** on up to 20 photos for that member. Selections persist across filters and pages until the viewer closes. **Message** opens a private draft. Tap a row to preview it, remove individual rows, edit the note and choose **Send**. The draft stays in memory. Nothing is sent by selecting photos or opening a preview.
+
+This message grants access only to the selected decisions. Full history stays independent. In **Messages**, the sender can choose **Stop sharing** and confirm to revoke that message's photos. The note remains in the conversation. The message stores references to vote versions, bound to the current approval. Opening or fetching a photo rechecks both participants, the operator grant, project access, blocking, training, the original decision and batch availability. Corrections and invalidations remove stale examples. Email nudges remain separate and never include the photos.
 
 ## Managing review tiers
 

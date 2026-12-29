@@ -1,8 +1,8 @@
 import { projectPath } from './project-routes.mjs?v=1';
 import { releaseAlerts, reviewBadge } from './release-alerts.mjs?v=3';
 import { inviteCode, invitation, welcome } from './invites.mjs?v=3';
-import { showGuestLeaderboard, showLeaderboard } from './leaderboard.mjs?v=13';
-import { openFeedback } from './feedback.mjs?v=1';
+import { showGuestLeaderboard, showLeaderboard } from './leaderboard.mjs?v=14';
+import { openFeedback } from './feedback.mjs?v=2';
 import { showContributions } from './contributions.mjs?v=1';
 import { reviewPath, screening } from './review-link.mjs?v=3';
 import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=18';

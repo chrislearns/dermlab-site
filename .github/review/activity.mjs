@@ -64,6 +64,8 @@ const serverActions = new Set([
   'memberProfile',
   'feedback',
   'feedbackImage',
+  'sendFeedback',
+  'stopFeedback',
 ]);
 // Coarse, best-effort display data only. Never persist the request headers
 // or use them for identity, permissions, votes or contest scoring.
@@ -102,6 +104,27 @@ const windowMs = 120000;
 export function isOnline(doc, now = Date.now()) {
   const seen = doc?.get('lastAt')?.toMillis?.();
   return !!seen && !doc.get('signedOut') && seen <= now && seen > now - windowMs;
+}
+
+const blockRef=(db,pair)=>db.collection('directBlocks').doc(hash(JSON.stringify(pair)));
+export function conversationRefs(db,project,uid,peer) {
+  const pair=[uid,peer].sort();
+  const key=hash(JSON.stringify([project,...pair]));
+  return {pair,key,ref:db.collection('directThreads').doc(key),
+    block:blockRef(db,pair)};
+}
+
+// Only call with peers already visible on this page. A block in either
+// direction suppresses presence. No timestamp or activity record is shared.
+export async function visibleOnline(tx,db,uid,peers,now) {
+  const ids=[...new Set(peers)];
+  if (!ids.length) return new Set();
+  const states=await tx.getAll(...ids.map(id=>db.collection('memberActivity').doc(id)),
+    {fieldMask:['lastAt','signedOut']});
+  const active=states.filter(doc=>isOnline(doc,now)).map(doc=>doc.id);
+  if (!active.length) return new Set();
+  const blocks=await tx.getAll(...active.map(peer=>blockRef(db,[uid,peer].sort())),{fieldMask:['by']});
+  return new Set(active.filter((id,i)=>!blocks[i].get('by')?.length));
 }
 
 export async function onlinePage(tx, collection, after, now) {
@@ -201,6 +224,7 @@ const groups = {
   reviews: {
     reviewPage: 'Opened photo review', tutorialPage: 'Opened the tutorial page',
     tutorial: 'Loaded the tutorial', acknowledge: 'Accepted review instructions',
+    sendFeedback: 'Sent selected feedback', stopFeedback: 'Stopped sharing selected feedback',
     feedback: 'Opened review feedback', feedbackImage: 'Viewed a feedback photo',
     vote: 'Reviewed a photo', lateVote: 'Reviewed a photo after the decision', undo: 'Undid a review',
   },

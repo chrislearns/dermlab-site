@@ -217,3 +217,11 @@ body:has(.competitions[open]){overflow:hidden}
 .point-explanation::after{content:"";position:absolute;left:var(--tip);bottom:-4px;width:9px;height:9px;transform:translateX(-50%) rotate(45deg);background:inherit}
 .point-explanation.below::after{top:-4px;bottom:auto}
 @media(max-width:400px){.ranking-row .point-details{grid-column:2/-1}}
+
+.ranking-online{position:relative;display:inline-flex;align-items:center;justify-content:center}
+.ranking-online::after{content:'';position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;box-sizing:content-box;background:#83e5b1;border:2px solid #191817}
+#home .competitions form>.competition-presence{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 15px;border-radius:14px;border:1px solid var(--rule);background:#ffffff05;color:var(--ink);font-size:15px;cursor:pointer}
+#home .competition-presence input{order:2;appearance:none;flex:none;position:relative;margin:0;width:43px;height:25px;background:#56534f;border-radius:18px;cursor:pointer}
+#home .competition-presence input::before{content:'';position:absolute;border-radius:50%;height:19px;width:19px;left:3px;top:3px;background:var(--ink)}
+#home .competition-presence input:checked{background:#a5ebce}
+#home .competition-presence input:checked::before{left:21px;background:#173227}

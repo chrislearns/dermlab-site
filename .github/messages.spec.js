@@ -71,6 +71,13 @@ async function open(page) {
     const data = request.postDataJSON();
     const ok = (json) => route.fulfill({ headers, json });
     switch (data.action) {
+      case 'online':
+        state.presence=data.targets;
+        return ok({online:data.targets.map(t=>t.peer==='sam' && state.online===true && !state.blocked)});
+      case 'stopFeedback':
+        state.stopped=data;
+        rows.find(r=>r.id===data.entry).feedback.stopped=true;
+        return ok({stopped:true});
       case 'inbox':
         return ok({
           canAnnounce: state.canAnnounce,
@@ -537,4 +544,60 @@ test('a sending admin can see who opened an announcement without showing the lis
   release();
   await expect(page.locator('#dm-entries')).toBeEmpty();
   await expect(page.locator('body')).not.toContainText('Jordan Patel');
+});
+
+test('message presence, private shared examples and sender revocation are bound to the current conversation',async({page})=>{
+  const state=await open(page);
+  state.online=true;
+  state.rows[2].text='Could you take another look at these two reviews?';
+  state.rows[2].feedback={task:'relevance',count:2,stopped:false};
+  const ids=[];
+  const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+  await page.route('**/review',route=>{
+    const req=route.request();
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const input=req.postDataJSON();
+    expect(input).toMatchObject({admin:false,task:'relevance',project:'derm',message:{peer:'sam',entry:'3'}});
+    expect(input.member).toBeUndefined();
+    expect(input.filter).toBeUndefined();
+    if(input.action==='feedbackImage') {
+      ids.push(input.vote);
+      return route.fulfill({contentType:'image/webp',headers,body:Buffer.from('UklGRkQAAABXRUJQVlA4IDgAAABQAwCdASogABgAPm00lkekIyIhKAgAgA2JZQB2APwAAI1/sAD+2ib//153OdnP//maGeSjxwAAAA==','base64')});
+    }
+    return route.fulfill({headers,json:{rows:['one','two'].map(vote=>({vote,revision:'first',answer:'no',final:'yes',
+      sameTier:'yes',at:Date.UTC(2026,11,24)})),next:null}});
+  });
+  await page.locator('#open-messages').click();
+  await expect(page.locator('#dm-list .dm-online')).toBeVisible();
+  await page.getByRole('button',{name:/Sam L/}).click();
+  await expect(page.locator('#dm-face .dm-online')).toBeVisible();
+  expect(state.presence).toContainEqual({peer:'sam',project:'derm'});
+  await page.getByRole('button',{name:'View 2 photos'}).click();
+  const view=page.locator('.feedback-dialog');
+  await expect(view.locator('img')).toBeVisible();
+  await expect(view.getByLabel('Filter feedback')).toBeHidden();
+  await expect(view.locator('.feedback-actions')).toHaveCount(0);
+  await view.getByRole('button',{name:'Next →'}).click();
+  await expect(view).toContainText('2 of 2');
+  expect(ids).toEqual(['one','two']);
+  await expect(page.getByRole('button',{name:'Stop sharing'})).toHaveCount(0);
+  state.rows[2].feedback.stopped=true;
+  state.online=false;
+  await state.refresh();
+  await expect(view).toHaveCount(0);
+  await expect(page.locator('#dm-face .dm-online')).toHaveCount(0);
+  await expect(page.locator('#dm-entries')).toContainText('Photo sharing stopped');
+  state.rows[1].feedback={task:'relevance',count:1,stopped:false};
+  await state.refresh();
+  await page.getByRole('button',{name:'Stop sharing'}).click();
+  expect(state.stopped).toBeUndefined();
+  await page.getByRole('button',{name:'Confirm stop'}).click();
+  await expect(page.locator('.dm-shared-stop')).toHaveCount(2);
+  expect(state.stopped).toEqual({action:'stopFeedback',project:'derm',peer:'sam',entry:'2'});
+  if (await page.locator('#dm-back').isVisible()) await page.locator('#dm-back').click();
+  await page.locator('#dm-new').click();
+  state.online=true;
+  await page.locator('#dm-search').fill('sam');
+  await expect(page.locator('#dm-list .dm-online')).toBeVisible();
+  await checkLayout(page);
 });

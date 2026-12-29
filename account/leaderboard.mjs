@@ -1,4 +1,4 @@
-import { manageCompetitions } from './competitions.mjs?v=3';
+import { manageCompetitions } from './competitions.mjs?v=4';
 import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=5';
 import { portrait } from './members.mjs?v=4';
 
@@ -329,7 +329,15 @@ function ranking(board, openMember, help, expanded = false, guest = false, loadM
     if (!comparison && person.rank >= 1 && person.rank <= 3) group.append(gift());
     group.append(score);
     if (!guest && person.you && board.personal && !openMember) group.append(pendingScore(board.personal, help));
-    row.append(place, guest ? publicPortrait(person.blurred) : portrait(person), label, group);
+    const face=guest ? publicPortrait(person.blurred) : portrait(person);
+    if (!guest && person.online===true) {
+      const wrap=el('span','ranking-online');
+      wrap.title='Online · Active in the last 2 minutes';
+      wrap.setAttribute('role','img');
+      wrap.setAttribute('aria-label','Online');
+      wrap.append(face);
+      row.append(place,wrap,label,group);
+    } else row.append(place,face,label,group);
     if (openMember && person.member && person.accuracy) label.append(accuracyChip(person.accuracy));
     if (!guest && person.you && board.breakdown) row.append(scoreDetails(board));
     list.append(row);
