@@ -1,3 +1,5 @@
+import { answerButton, answerOptions, shortcut, showQuestion, swipeAnswer } from './review/choices.mjs?v=1';
+
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';
 const messagesEndpoint = new URL('/messages',endpoint).href;
 const labels = {yes:'Yes',no:'No',unsure:'Unsure',exclude:'Unreviewable'};
@@ -52,7 +54,7 @@ export function feedbackSettings({settings,save,refresh,...options}) {
   return card;
 }
 
-function decisions(row,admin) {
+function decisions(row,admin,practice) {
   const group=el('div','','feedback-decisions');
   function choice(title,value) {
     const node=el('div');
@@ -62,8 +64,9 @@ function decisions(row,admin) {
     return node;
   }
   const other=row.sameTier && row.sameTier!==row.final;
-  group.append(choice(admin?'Their vote':'Your vote',row.answer));
-  if (other) group.append(choice('Same tier',row.sameTier));
+  group.append(choice(admin?'Their vote':practice?'Original vote':'Your vote',row.answer));
+  if (practice) group.append(choice('This time',practice));
+  else if (other) group.append(choice('Same tier',row.sameTier));
   group.append(choice('Final decision',row.final));
   return group;
 }
@@ -258,13 +261,16 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
   const count=el('span');
   count.setAttribute('aria-live','polite');
   controls.append(prev,count,next);
-  const viewer=el('div');
+  const viewer=el('div','','feedback-viewer');
   viewer.append(toolbar,status,stage,body,controls);
   dialog.append(head,viewer);
   const life=new AbortController();
   let rows=[],index=0,after,job,url,timer;
   const active=()=>!life.signal.aborted && current() && !signal.aborted && dialog.open;
   const admin=!!member;
+  const recipient=!!message && !admin;
+  const responses=new Map();
+  let practice,answerKey;
   const queue=admin && member!==user.uid && !message && !preview ?
     messageQueue({user,project,task,member,name,life,active,
       preview:(items,i)=>openFeedback({user,project,task,member,name,signal:life.signal,
@@ -279,6 +285,9 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
   }
   function dismiss() { if (!queue || queue.canClose()) close(); }
   function clear() {
+    answerKey=null;
+    stage.onpointerdown=stage.onpointermove=stage.onpointerup=stage.onpointercancel=null;
+    delete stage.dataset.drag;
     job?.abort();
     clearTimeout(timer);
     stage.replaceChildren();
@@ -294,6 +303,7 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
     life.abort();
     clear();
     rows=[];
+    responses.clear();
     if (dialog.open) dialog.close();
     dialog.remove();
   }
@@ -330,6 +340,104 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
     after=undefined;
     show(startAt);
   }
+  // Practice is entirely local. The only network operations in this viewer
+  // reauthorize the message and its exact decision versions for display.
+  function exercise(row,valid) {
+    const options=answerOptions(practice.choices);
+    const total=rows.length;
+    const last=index===total-1;
+    const key=row.vote+':'+row.revision;
+    const prompt=el('h2','','practice-prompt');
+    prompt.tabIndex=-1;
+    showQuestion(prompt,practice.question);
+    const progress=el('div','','practice-progress');
+    const meter=el('progress');
+    meter.max=total;
+    meter.setAttribute('aria-label','Shared photos reviewed');
+    const position=el('span');
+    progress.append(position,meter);
+    const choices=el('div','','practice-buttons');
+    choices.setAttribute('role','group');
+    choices.setAttribute('aria-label','Classify this photo');
+    const hint=el('p','Practice only. Your votes and points stay the same.','practice-hint');
+    const tip=el('span','Swipe left for No · right for Yes','practice-touch');
+    const result=el('div','','practice-result');
+    result.setAttribute('aria-live','polite');
+    body.append(progress,prompt,choices,tip,hint,result);
+    const cue=el('span','','practice-cue');
+    cue.hidden=true;
+    stage.append(cue);
+    stage.setAttribute('aria-label','Shared photo');
+    const retry=button('Try again',()=>{
+      if (!valid()) return;
+      responses.delete(key);
+      paint();
+      prompt.focus({preventScroll:true});
+    },'practice-again');
+    function paint() {
+      const answer=responses.get(key);
+      meter.value=rows.filter(r=>responses.has(r.vote+':'+r.revision)).length;
+      position.textContent='Photo '+(index+1)+' of '+total;
+      choices.replaceChildren();
+      result.replaceChildren();
+      choices.hidden=tip.hidden=hint.hidden=!!answer;
+      if (answer) {
+        result.append(decisions(row,false,answer),el('p',note(row)),retry);
+      } else {
+        for (const option of options) choices.append(answerButton(option,choose,true));
+      }
+      next.disabled=!answer;
+      next.textContent=last?'Done':'Next photo →';
+      next.onclick=()=>{if (valid() && !next.disabled) last?close():show(index+1);};
+      prev.disabled=index===0;
+      count.textContent=meter.value+' reviewed';
+      dialog.scrollTop=0;
+    }
+    function choose(choice) {
+      if (!valid() || document.hidden || responses.has(key) || !choice) return;
+      responses.set(key,choice.id);
+      paint();
+      next.focus({preventScroll:true});
+    }
+    answerKey=event=>{
+      if (!valid()) return;
+      const choice=shortcut(options,event.key);
+      if (!choice) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (event.repeat || event.shiftKey || event.isComposing) return;
+      if (!responses.has(key)) choose(choice);
+      else if (event.key==='ArrowRight' && !last) next.click();
+      else if (event.key==='ArrowLeft' && index>0) prev.click();
+    };
+    let drag;
+    stage.onpointerdown=event=>{
+      if (!valid() || responses.has(key) || !event.isPrimary || event.pointerType==='mouse') return;
+      drag={id:event.pointerId,x:event.clientX,y:event.clientY};
+      if (event.isTrusted) stage.setPointerCapture(event.pointerId);
+    };
+    stage.onpointermove=event=>{
+      if (drag?.id!==event.pointerId) return;
+      const x=event.clientX-drag.x;
+      cue.hidden=Math.abs(x)<=22 || Math.abs(x)<=Math.abs(event.clientY-drag.y)*1.4;
+      if (cue.hidden) delete stage.dataset.drag;
+      else {
+        stage.dataset.drag=x>0?'yes':'no';
+        cue.textContent=labels[stage.dataset.drag];
+      }
+    };
+    stage.onpointerup=stage.onpointercancel=event=>{
+      if (drag?.id!==event.pointerId) return;
+      const choice=swipeAnswer(options,event.clientX-drag.x,event.clientY-drag.y);
+      drag=null;
+      cue.hidden=true;
+      delete stage.dataset.drag;
+      if (event.type==='pointerup') choose(choice);
+    };
+    paint();
+    prompt.focus({preventScroll:true});
+  }
+
   async function show(target) {
     if (!active() || target<0) return;
     clear();
@@ -341,6 +449,16 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
       while (target>=rows.length && (!rows.length || after)) {
         const page=await request('feedback',message?{}:{filter:filter.value,after},cancel);
         if (!valid()) return;
+        if (recipient) {
+          if (page.next) throw Error();
+          practice=page.practice;
+          if (practice) {
+            dialog.classList.add('feedback-practice');
+            toolbar.hidden=true;
+            head.firstElementChild.textContent='Shared photos · Practice';
+            dialog.setAttribute('aria-label','Practice shared photos');
+          }
+        }
         rows.push(...page.rows);
         if (page.next && page.next===after) throw Error();
         after=page.next || undefined;
@@ -366,13 +484,16 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
       meta.append(el('span',tag),el('time',dates.format(row.at)));
       stage.append(photo);
       stage.hidden=false;
-      body.append(meta,decisions(row,admin),el('p',note(row)));
-      if (admin && row.path?.length) body.append(pathOf(row.path));
+      if (!practice) {
+        body.append(meta,decisions(row,admin),el('p',note(row)));
+        if (admin && row.path?.length) body.append(pathOf(row.path));
+      }
       status.replaceChildren();
       count.textContent=after?'Photo '+(index+1):(index+1)+' of '+rows.length;
       prev.disabled=index===0;
       next.disabled=!after && index+1===rows.length;
       controls.hidden=false;
+      if (practice) exercise(row,valid);
       queue?.display(row);
       const check=async()=>{
         try {
@@ -387,6 +508,7 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
   filter.onchange=reset;
   dialog.onkeydown=event=>{
     if (viewer.hidden || controls.hidden || event.target===filter || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (answerKey) return answerKey(event);
     if (event.key==='ArrowRight' && !next.disabled) next.click();
     if (event.key==='ArrowLeft' && !prev.disabled) prev.click();
   };

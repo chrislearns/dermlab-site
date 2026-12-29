@@ -1,6 +1,6 @@
 import { conversationRefs } from './activity.mjs';
 import { FieldPath } from 'firebase-admin/firestore';
-import { authorize, batchRef, guardInput, requireThat, conflict } from './batches.mjs';
+import { authorize, batchRef, guardInput, requireThat, conflict, versionRef } from './batches.mjs';
 import { evaluateRequirements } from './requirements.mjs';
 import { hash } from './policy.mjs';
 
@@ -180,7 +180,17 @@ async function shared(ctx,tx,input,page) {
   const {task,decidedAt}=await authorize(member,tx,false);
   requireThat(decidedAt.isEqual(data.decidedAt));
   await requireTraining(member,tx,task);
-  if (page) return {rows:await selectedRows(ctx,tx,recipient,data.items,admin),next:null};
+  if (page) {
+    const rows=await selectedRows(ctx,tx,recipient,data.items,admin);
+    if (admin || !rows.length) return {rows,next:null};
+    // Copy only the normal prompt and answer controls. Do not create a
+    // review session, reserve an assignment, or return a live queue token.
+    const version=await tx.get(versionRef(ctx.ref,task.activeVersion));
+    const question=task.displayQuestion || version.get('question');
+    const choices=version.get('presentation.choices');
+    requireThat(question && Array.isArray(choices));
+    return {rows,next:null,practice:{question,choices}};
+  }
   requireThat(data.items.some(item=>item.vote===input.vote && item.revision===input.revision));
   return selected(ctx,tx,{...input,admin:false},recipient);
 }

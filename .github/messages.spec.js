@@ -560,12 +560,22 @@ test('message presence, private shared examples and sender revocation are bound 
     expect(input).toMatchObject({admin:false,task:'relevance',project:'derm',message:{peer:'sam',entry:'3'}});
     expect(input.member).toBeUndefined();
     expect(input.filter).toBeUndefined();
+    expect(input.answer).toBeUndefined();
+    expect(['feedback','feedbackImage','feedbackCheck']).toContain(input.action);
+    if(input.action==='feedbackCheck') return route.fulfill({headers,json:{current:true}});
     if(input.action==='feedbackImage') {
       ids.push(input.vote);
       return route.fulfill({contentType:'image/webp',headers,body:Buffer.from('UklGRkQAAABXRUJQVlA4IDgAAABQAwCdASogABgAPm00lkekIyIhKAgAgA2JZQB2APwAAI1/sAD+2ib//153OdnP//maGeSjxwAAAA==','base64')});
     }
     return route.fulfill({headers,json:{rows:['one','two'].map(vote=>({vote,revision:'first',answer:'no',final:'yes',
-      sameTier:'yes',at:Date.UTC(2026,11,24)})),next:null}});
+      sameTier:'yes',at:Date.UTC(2026,11,24)})),next:null,practice:{
+        question:{lead:'Does this photo represent either a',emphasis:'dermatologic condition',end:'or normal skin?'},
+        choices:[
+          {id:'no',label:'No',key:'N',arrow:'ArrowLeft',swipe:'left',icon:'ic-x'},
+          {id:'yes',label:'Yes',key:'Y',arrow:'ArrowRight',swipe:'right',icon:'ic-check'},
+          {id:'unsure',label:'Unsure',key:'U',icon:'ic-help'},
+        ],
+      }}});
   });
   await page.locator('#open-messages').click();
   await expect(page.locator('#dm-list .dm-online')).toBeVisible();
@@ -577,9 +587,49 @@ test('message presence, private shared examples and sender revocation are bound 
   await expect(view.locator('img')).toBeVisible();
   await expect(view.getByLabel('Filter feedback')).toBeHidden();
   await expect(view.locator('.feedback-actions')).toHaveCount(0);
-  await view.getByRole('button',{name:'Next →'}).click();
-  await expect(view).toContainText('2 of 2');
+  const choice=name=>view.getByRole('button',{name,exact:true});
+  await expect(view).toContainText('Does this photo represent either a dermatologic condition or normal skin?');
+  await expect(view).toContainText('Photo 1 of 2');
+  await expect(view.locator('.feedback-decisions')).toHaveCount(0);
+  for(const [name,key,arrow] of [['No','N','ArrowLeft'],['Yes','Y','ArrowRight'],['Unsure','U','ArrowDown']])
+    await expect(choice(name)).toHaveAttribute('aria-keyshortcuts',key+' '+arrow);
+  await expect(choice('Next photo →')).toBeDisabled();
+  expect(await view.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
+  const values=view.locator('.feedback-decisions strong');
+  await page.keyboard.press('y');
+  await expect(values).toHaveText(['No','Yes','Yes']);
+  await choice('Try again').click();
+  await page.keyboard.press('ArrowLeft');
+  await expect(values).toHaveText(['No','No','Yes']);
+  await choice('Try again').click();
+  await page.keyboard.press('ArrowDown');
+  await expect(values).toHaveText(['No','Unsure','Yes']);
+  await choice('Try again').click();
+  const stage=view.locator('.feedback-image');
+  const touch={pointerId:1,pointerType:'touch',isPrimary:true,clientX:100,clientY:150};
+  await stage.dispatchEvent('pointerdown',touch);
+  await stage.dispatchEvent('pointermove',{...touch,clientX:205});
+  await expect(view.locator('.practice-cue')).toHaveText('Yes');
+  await stage.dispatchEvent('pointerup',{...touch,clientX:205});
+  await expect(values).toHaveText(['No','Yes','Yes']);
+  await choice('Next photo →').click();
+  await expect(view).toContainText('Photo 2 of 2');
+  await expect(values).toHaveCount(0);
   expect(ids).toEqual(['one','two']);
+  await choice('No').click();
+  await expect(values).toHaveText(['No','No','Yes']);
+  await choice('← Previous').click();
+  await expect(values).toHaveText(['No','Yes','Yes']);
+  await choice('Next photo →').click();
+  await expect(values).toHaveText(['No','No','Yes']);
+  await choice('Done').click();
+  await expect(view).toHaveCount(0);
+  await expect(page.locator('#dm-chat')).toBeVisible();
+  expect(ids).toEqual(['one','two','one','two']);
+  expect(state.sends).toHaveLength(0);
+  await page.getByRole('button',{name:'View 2 photos'}).click();
+  await expect(choice('Yes')).toBeVisible();
+  await expect(values).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Stop sharing'})).toHaveCount(0);
   state.rows[2].feedback.stopped=true;
   state.online=false;

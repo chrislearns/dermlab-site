@@ -1,4 +1,4 @@
-import { feedbackSettings } from './feedback.mjs?v=2';
+import { feedbackSettings } from './feedback.mjs?v=3';
 import { acceptanceLabel, compareMembers, memberOrder } from './member-order.mjs?v=1';
 import { memberFlow } from './member-flow.mjs?v=2';
 import { locationLabel, states, countries } from './location.mjs?v=1';

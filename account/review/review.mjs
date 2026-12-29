@@ -1,3 +1,4 @@
+import { answerButton, answerOptions, keyBoxes, shortcut, showQuestion, swipeAnswer } from './choices.mjs?v=1';
 import { trackTutorial } from './tutorial.mjs?v=1';
 import { previewBuffer } from './buffer.mjs?v=2';
 
@@ -8,13 +9,6 @@ const el = (tag, text, cls) => {
   if (cls) node.className = cls;
   return node;
 };
-const arrowSymbols = { ArrowRight: '→', ArrowLeft: '←', ArrowDown: '↓' };
-function keyBoxes(choice) {
-  const keys = el('span', '', 'shortcut-keys');
-  keys.append(el('kbd', choice.key));
-  if (arrowSymbols[choice.arrow]) keys.append(' or ', el('kbd', arrowSymbols[choice.arrow]));
-  return keys;
-}
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function review(call, adjudicate, openTutorial = false) {
@@ -347,10 +341,7 @@ export function review(call, adjudicate, openTutorial = false) {
   const ready = () => (enabled() ? { ready: buffer.ready() } : {});
   function controlsForTask() {
     const q = task.question;
-    const subject = el('span', '', 'subject');
-    subject.append(el('em', q.emphasis), ' ' + q.end.replace(/\?$/, ''), el('span', '?', 'accent'));
-    get('question').replaceChildren(q.lead + ' ', subject);
-    get('question').classList.toggle('long-question', [q.lead, q.emphasis, q.end].join(' ').length > 42);
+    showQuestion(get('question'),q);
     get('instructions').textContent = [q.lead, q.emphasis, q.end].join(' ');
     get('introTask').textContent = task.name;
     get('introBody').textContent = task.onboarding.body;
@@ -362,27 +353,9 @@ export function review(call, adjudicate, openTutorial = false) {
     get('introChoices').replaceChildren();
     const undoHelp = get('undoHelp');
     get('answerHelp').replaceChildren();
-    // Older releases did not include the secondary Unsure shortcut.
-    options = task.presentation.choices.map((choice) => {
-      if (choice.id !== 'unsure') return choice;
-      if (adjudicate) return { ...choice, id: 'exclude', label: 'Unreviewable', key: 'X', arrow: null };
-      return { ...choice, arrow: 'ArrowDown' };
-    });
+    options = answerOptions(task.presentation.choices,adjudicate);
     for (const choice of options) {
-      const button = el('button', '', 'choice');
-      button.id = choice.id;
-      button.type = 'button';
-      button.disabled = true;
-      button.setAttribute('aria-label', choice.label);
-      button.setAttribute('aria-keyshortcuts', [choice.key, choice.arrow].filter(Boolean).join(' '));
-      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      const use = document.createElementNS(icon.namespaceURI, 'use');
-      use.setAttribute('href', '#' + choice.icon);
-      icon.setAttribute('aria-hidden', 'true');
-      icon.append(use);
-      button.append(icon, choice.label, keyBoxes(choice));
-      button.onclick = () => choose(choice);
-      controls.append(button);
+      controls.append(answerButton(choice,choose));
       const term = el('dt', choice.label);
       term.dataset.tone = choice.tone;
       const row = el('div', '', 'row');
@@ -641,7 +614,7 @@ export function review(call, adjudicate, openTutorial = false) {
       }
       return;
     }
-    const choice = options?.find((c) => c.key === event.key.toUpperCase() || c.arrow === event.key);
+    const choice = shortcut(options,event.key);
     if (choice && assignment) {
       event.preventDefault();
       choose(choice);
@@ -671,9 +644,8 @@ export function review(call, adjudicate, openTutorial = false) {
     drag = null;
     delete stage.dataset.drag;
     if (get('cue')) get('cue').hidden = true;
-    if (event.type === 'pointerup' && Math.abs(x) > 60 && Math.abs(x) > 1.4 * Math.abs(y)) {
-      choose(options.find((c) => c.swipe === (x > 0 ? 'right' : 'left')));
-    }
+    const choice=event.type==='pointerup' && swipeAnswer(options,x,y);
+    if (choice) choose(choice);
   };
   run(load);
   return () => {

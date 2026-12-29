@@ -287,6 +287,8 @@ In **View photos**, choose **Add to message** on up to 20 photos for that member
 
 This message grants access only to the selected decisions. Full history stays independent. In **Messages**, the sender can choose **Stop sharing** and confirm to revoke that message's photos. The note remains in the conversation. The message stores references to vote versions, bound to the current approval. Opening or fetching a photo rechecks both participants, the operator grant, project access, blocking, training, the original decision and batch availability. Corrections and invalidations remove stale examples. Email nudges remain separate and never include the photos.
 
+In a received message, **View photos** opens a practice set containing only the attached examples that are still available. The viewer uses the task's review prompt, Yes, No and Unsure buttons, keyboard shortcuts and swipes. After a choice it compares the original vote, the practice answer and the final decision. Practice answers stay in memory until the viewer closes. They do not change votes, accuracy, points or assignments. **Done** returns to the conversation. The sender still sees the original comparison on their side.
+
 ## Managing review tiers
 
 In **Admin → View members**, open an accepted reviewer's profile and choose **Edit tiers**. All project admins can select one or more of Tiers 1, 2 and 3. **Save tiers** replaces role-based routing for that member across the project's current and future batches. **Restore defaults** returns control to each batch's role settings. Existing votes, points, original qualifications and application decisions stay intact.
