@@ -958,6 +958,10 @@ test('physician specialties are alphabetical with Other last and existing member
   expect(state.writes.map(w=>w.path)).toEqual(['profiles/sample']);
   await page.getByRole('link',{name:'Edit profile'}).click();
   await expect(custom).toHaveValue('Teledermatology');
+  await expect(specialty).toHaveCSS('height', '50px');
+  await specialty.selectOption('Pediatrics / Psychiatry / Child and Adolescent Psychiatry');
+  const bounds=await specialty.boundingBox();
+  expect(bounds.x+bounds.width).toBeLessThanOrEqual(page.viewportSize().width);
   await specialty.selectOption('Dermatology');
   await expect(custom).toBeHidden();
   await page.locator('#save-profile').click();

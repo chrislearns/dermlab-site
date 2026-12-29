@@ -973,6 +973,8 @@ test('admin reviewers can change tiers, choose fresh or confirmation work and le
   await page.locator('#begin').click();
   const picker=page.getByLabel('Review queue');
   await expect(picker).toBeVisible();
+  await expect(page.locator('#yes')).toBeEnabled();
+  await expect(page.locator('#undo')).toBeInViewport({ratio:1});
   for(const queue of ['tier3','fresh','confirmation','tier2','']) {
     await picker.selectOption(queue);
     if(queue==='tier2') {

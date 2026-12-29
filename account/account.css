@@ -157,7 +157,8 @@ h1 em:empty:after{content:none}
 
 #project-list .schedule{font-size:14px;color:#ffb79e}
 @media(max-width:480px){#project-dialog{padding:22px}#project-dialog .project-dates{display:block}#project-dialog .actions{gap:16px}}
-#userType,#graduationMonth{width:100%;border:1px solid #ffffff36;border-radius:12px;padding:0 12px;background:#161514;color:white;font:inherit;font-size:16px;height:50px}
+#profile label:has(#specialty){grid-template-columns:minmax(0,1fr)}
+#userType,#graduationMonth,#specialty{width:100%;min-width:0;text-overflow:ellipsis;border:1px solid #ffffff36;border-radius:12px;padding:0 12px;background:#161514;color:white;font:inherit;font-size:16px;height:50px}
 #project-types{border:1px solid #ffffff30;border-radius:14px;margin:20px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;padding:16px}
 #project-types legend{font-size:14px;padding:0 6px}
 #project-types label{display:flex;margin:0;align-items:center;cursor:pointer}

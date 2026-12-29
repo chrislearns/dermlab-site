@@ -21,13 +21,14 @@ header{min-height:clamp(76px,11svh,108px);border-bottom:1px solid var(--line);ga
 .brand-name{background:linear-gradient(var(--line),var(--line)) left center/1px 55% no-repeat;padding-left:23px;color:#d4cfcb;font-size:16px;letter-spacing:-.025em;min-height:44px;font-weight:500;white-space:nowrap;text-decoration:underline #ff79519e 1px;text-underline-offset:4px}
 .brand-name:hover,.brand-name:focus-visible{color:var(--ink);text-decoration-color:var(--accent)}
 .tools{gap:12px}
-#queueControl{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;color:var(--dim);margin-left:auto}
+#queueControl{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;font-size:14px;color:var(--dim);margin-left:auto}
 #reviewQueue{border:1px solid #ffffff38;color:var(--ink);background:#1a1817;border-radius:24px;min-height:44px;padding:0 12px;font:500 14px DM,Arial,sans-serif;cursor:pointer;width:auto;max-width:100%}
 #reviewQueue:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 @container app (max-width:890px){
   header:has(#queueControl:not([hidden])){flex-wrap:wrap;gap:0;padding:6px 0 10px}
   #queueControl{order:3;flex-basis:100%;font-size:13px;gap:6px;margin-top:5px}
   #reviewQueue{font-size:16px;padding:0 6px;max-width:67%;min-width:0}
+  #review:has(#queueControl:not([hidden])){--queue-room:48px}
 }
 .tool{border-radius:30px;min-height:43px;padding:0 17px;gap:8px;font-size:14px;font-weight:500}
 #help{color:#ccc7c4}
@@ -365,7 +366,7 @@ input:focus,select:focus{outline:2px solid var(--accent)}
 #addAdminComment button{margin-top:12px}
 @container app (max-width:760px){
   #photoNotes{margin:0 0 12px}
-  #workspace:has(#photoNotes:not([hidden])) .stage{height:clamp(155px,min(94cqw,calc(100svh - 473px)),490px)}
+  #workspace:has(#photoNotes:not([hidden])) .stage{height:clamp(155px,min(94cqw,calc(100svh - 473px - var(--queue-room,0px))),490px)}
   #photoNotes textarea{padding:9px 12px}
   .inspect-layout{grid-template-columns:minmax(0,1fr)}
   .inspect-stage{height:clamp(215px,40svh,420px)}
@@ -380,8 +381,8 @@ input:focus,select:focus{outline:2px solid var(--accent)}
 #question.long-question :is(.subject,em){display:inline;margin:0}
 @container app (max-width:760px){
   #question.long-question{font-size:clamp(19px,5.9cqw,29px);margin:16px 0;line-height:1.12}
-  #workspace:has(#earlierComments:not([hidden])) .stage{height:clamp(145px,min(94cqw,calc(100svh - 524px)),490px)}
-  #workspace:has(#earlierComments[open]) .stage{height:clamp(145px,min(94cqw,calc(100svh - 564px)),490px)}
+  #workspace:has(#earlierComments:not([hidden])) .stage{height:clamp(145px,min(94cqw,calc(100svh - 524px - var(--queue-room,0px))),490px)}
+  #workspace:has(#earlierComments[open]) .stage{height:clamp(145px,min(94cqw,calc(100svh - 564px - var(--queue-room,0px))),490px)}
   #earlierComments{margin-bottom:8px}
   #earlierComments summary{padding:3px 0}
   #photoNotes textarea{resize:none}
@@ -406,6 +407,6 @@ input:focus,select:focus{outline:2px solid var(--accent)}
 @container app (max-width:760px){
   #photoCaption{margin:0 0 12px;padding-left:10px}
   #captionText{font-size:14px;line-height:1.35;max-height:4.05em}
-  #workspace:has(#photoCaption:not([hidden])) .stage{height:clamp(150px,min(94cqw,calc(100svh - 572px)),490px)}
-  #workspace:has(#photoCaption:not([hidden])):has(#earlierComments:not([hidden])) .stage{height:clamp(145px,min(94cqw,calc(100svh - 614px)),490px)}
+  #workspace:has(#photoCaption:not([hidden])) .stage{height:clamp(150px,min(94cqw,calc(100svh - 572px - var(--queue-room,0px))),490px)}
+  #workspace:has(#photoCaption:not([hidden])):has(#earlierComments:not([hidden])) .stage{height:clamp(145px,min(94cqw,calc(100svh - 614px - var(--queue-room,0px))),490px)}
 }
