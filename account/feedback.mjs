@@ -1,4 +1,5 @@
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';
+const messagesEndpoint = new URL('/messages',endpoint).href;
 const labels = {yes:'Yes',no:'No',unsure:'Unsure',exclude:'Unreviewable'};
 const dates = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric'});
 function el(tag,text='',style='') {
@@ -38,7 +39,7 @@ export function feedbackSettings({settings,save,refresh,...options}) {
       if (!options.current()) return;
       settings=saved;
       toggle.setAttribute('aria-checked',String(saved.visible));
-      status.textContent=saved.visible ? 'This member can now view their feedback.' : 'Sharing is off.';
+      status.textContent=saved.visible ? 'Full history is on.' : 'Full history is off. Messages are managed separately.';
       toggle.disabled=false;
     } catch {
       if (!options.current()) return;
@@ -47,7 +48,7 @@ export function feedbackSettings({settings,save,refresh,...options}) {
   },'tier-switch');
   toggle.setAttribute('role','switch');
   toggle.setAttribute('aria-checked',String(settings.visible));
-  card.append(bar,task,el('p','Finalized photos where a vote was overturned.'),toggle,status);
+  card.append(bar,task,el('p','Use View photos to message selected examples. The switch shares the full history.'),toggle,status);
   return card;
 }
 
@@ -94,20 +95,159 @@ function pathOf(path) {
   return wrap;
 }
 
+// Keep the draft scoped to this viewer. Selected rows contain only decision
+// metadata, never bytes, signed URLs or a writable reference to another user.
+function messageQueue({user,project,task,member,name,life,active,preview,compose,browse}) {
+  const selected=new Map();
+  const bar=el('div','','feedback-actions');
+  const toggle=button('+ Add to message',select,'feedback-add');
+  const review=button('Message',start,'feedback-compose');
+  review.disabled=true;
+  const notice=el('div','','feedback-note');
+  notice.setAttribute('role','status');
+  bar.append(toggle,review);
+  const panel=el('div','','feedback-draft');
+  panel.hidden=true;
+  const photos=el('div','','feedback-picks');
+  const title=el('h2','Message '+name);
+  const hint=el('p','Only the selected photos are attached. Tap one to preview it.');
+  const label=el('label','Your message');
+  const draft=el('textarea');
+  const suggestion='Could you take another look at the selected photos and compare your votes with the final decisions?';
+  draft.rows=3;
+  draft.maxLength=1200;
+  draft.autocomplete='off';
+  draft.placeholder='Write a note about these reviews…';
+  label.append(draft);
+  const feedback=el('p','','feedback-send-status');
+  feedback.setAttribute('role','status');
+  const bottom=el('div','','feedback-actions');
+  const back=button('Keep selecting',resume,'feedback-add');
+  const send=button('Send',deliver,'feedback-compose');
+  bottom.append(back,send);
+  panel.append(title,hint,photos,label,el('small','Leave out patient information.'),feedback,bottom);
+  let row,sending=false,last;
+  const plural=n=>n===1?'1 photo':n+' photos';
+  function display(current) {
+    row=current;
+    const picked=!!row && selected.get(row.vote)?.revision===row.revision;
+    toggle.textContent=picked?'✓ Selected':'+ Add to message';
+    toggle.title=picked?'Remove from message':'Add to message';
+    toggle.setAttribute('aria-pressed',String(picked));
+    toggle.disabled=!row || (!picked && selected.size>=20 && !selected.has(row.vote));
+    review.disabled=!selected.size;
+    review.textContent='Message ('+selected.size+')';
+    bar.hidden=!row && !selected.size;
+    if (selected.size===20) notice.textContent='Up to 20 photos per message.';
+    else if (notice.textContent.startsWith('Up to ')) notice.textContent='';
+  }
+  function select() {
+    if (!row || sending || toggle.disabled) return;
+    notice.textContent='';
+    if (selected.get(row.vote)?.revision===row.revision) selected.delete(row.vote);
+    else selected.set(row.vote,row);
+    display(row);
+  }
+  function start() {
+    if (!active() || !selected.size || sending) return;
+    compose();
+    if (!draft.value && !last) draft.value=suggestion;
+    panel.hidden=false;
+    feedback.textContent='';
+    render();
+    back.focus({preventScroll:true});
+  }
+  function resume() {
+    if (sending) return;
+    panel.hidden=true;
+    browse();
+  }
+  function render() {
+    photos.replaceChildren();
+    for (const [i,item] of [...selected.values()].entries()) {
+      const line=el('div');
+      const inspect=button('',()=>preview([...selected.values()],i),'feedback-inspect');
+      inspect.setAttribute('aria-label','Preview photo '+(i+1));
+      inspect.append(el('b',String(i+1)),el('span',labels[item.answer]+' → '+labels[item.final]),
+        el('small',dates.format(item.at)));
+      const remove=button('×',()=>{
+        if (sending) return;
+        selected.delete(item.vote);
+        feedback.textContent='';
+        if (!selected.size) return resume();
+        render();
+      },'feedback-remove');
+      remove.setAttribute('aria-label','Remove photo '+(i+1));
+      line.append(inspect,remove);
+      photos.append(line);
+    }
+    send.textContent='Send '+plural(selected.size);
+    send.disabled=!draft.value.trim() || !selected.size;
+  }
+  draft.oninput=()=>{send.disabled=sending || !draft.value.trim() || !selected.size;};
+  async function deliver() {
+    if (!active() || sending || send.disabled || !selected.size || !draft.value.trim()) return;
+    const items=[...selected.values()].map(({vote,revision})=>({vote,revision}));
+    const body={action:'sendFeedback',project,peer:member,text:draft.value.trim(),feedback:{task,items}};
+    const fingerprint=JSON.stringify(body);
+    if (last?.fingerprint!==fingerprint) last={fingerprint,requestId:crypto.randomUUID()};
+    sending=true;
+    const inputs=panel.querySelectorAll('button,textarea');
+    inputs.forEach(input=>input.disabled=true);
+    feedback.textContent='Sending…';
+    try {
+      const token=await user.getIdToken();
+      if (!active() || !token) throw Error();
+      const result=await fetch(messagesEndpoint,{
+        method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+        credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
+        signal:AbortSignal.any([life.signal,AbortSignal.timeout(18000)]),
+        body:JSON.stringify({...body,requestId:last.requestId}),
+      });
+      if (!result.ok) throw Object.assign(Error(),{status:result.status});
+      const {entry}=await result.json();
+      if (!entry?.mine || entry.feedback?.count!==items.length) throw Error();
+      if (!active()) return;
+      notice.textContent='Sent '+plural(items.length)+' to '+name+'. Manage sharing in Messages.';
+      selected.clear();
+      last=null;
+      draft.value='';
+    } catch (error) {
+      if (!active()) return;
+      feedback.textContent=error.status===409?'A photo or conversation changed. Review your selection and try again.':
+        [401,403,404].includes(error.status)?'Access changed. Check membership and tutorial completion.':
+        error.status===429?'Please wait a minute before sending.':
+        error.status===400?'Check your note and selected photos.':
+        'Delivery unconfirmed. Retry the same message or check Messages.';
+    } finally {
+      sending=false;
+      if (active()) {
+        inputs.forEach(input=>input.disabled=false);
+        if (!selected.size) resume();
+      }
+    }
+  }
+  display(null);
+  life.signal.addEventListener('abort',()=>{selected.clear();draft.value='';last=null;},{once:true});
+  return {bar,notice,panel,display,canClose:()=>!sending &&
+    ((!selected.size && (!draft.value.trim() || draft.value===suggestion)) || window.confirm('Discard this message and selection?'))};
+}
+
 // Load one protected photo at a time. The browser never receives an archive
 // address. Changing viewers, hiding the tab or leaving the project clears it.
-export function openFeedback({user,project,task,member,name,signal,current,denied}) {
+export function openFeedback({user,project,task,member,name,signal,current,denied,message,preview,startAt=0}) {
   if (!current() || signal.aborted) return;
   const dialog=el('dialog','','feedback-dialog');
   dialog.setAttribute('aria-label','Review feedback');
   const head=el('div','','member-bar');
-  head.append(el('span',name || 'Your reviews','eyebrow'),button('Close',close));
+  head.append(el('span',name || 'Your reviews','eyebrow'),button('Close',dismiss));
   const toolbar=el('div','','feedback-toolbar');
   const filter=el('select');
   filter.setAttribute('aria-label','Filter feedback');
   for (const [value,label] of [['all','All overturns'],['sameTier','Same tier'],['higherTier','Higher tier']])
     filter.add(new Option(label,value));
-  toolbar.append(el('h2','Review feedback'),filter);
+  filter.hidden=!!(message || preview);
+  toolbar.append(el('h2',preview?'Selected photos':message?'Shared feedback':'Review feedback'),filter);
   const stage=el('div','','feedback-image');
   const status=el('div','','feedback-status');
   status.setAttribute('role','status');
@@ -118,11 +258,26 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
   const count=el('span');
   count.setAttribute('aria-live','polite');
   controls.append(prev,count,next);
-  dialog.append(head,toolbar,status,stage,body,controls);
+  const viewer=el('div');
+  viewer.append(toolbar,status,stage,body,controls);
+  dialog.append(head,viewer);
   const life=new AbortController();
   let rows=[],index=0,after,job,url,timer;
   const active=()=>!life.signal.aborted && current() && !signal.aborted && dialog.open;
   const admin=!!member;
+  const queue=admin && member!==user.uid && !message && !preview ?
+    messageQueue({user,project,task,member,name,life,active,
+      preview:(items,i)=>openFeedback({user,project,task,member,name,signal:life.signal,
+        current:active,denied:()=>{close();denied?.();},preview:items,startAt:i}),
+      compose:()=>{clear();viewer.hidden=true;dialog.scrollTop=0;},
+      browse:()=>{viewer.hidden=false;show(index);},
+    }) : null;
+  if (queue) {
+    dialog.classList.add('feedback-selectable');
+    viewer.append(queue.bar,queue.notice);
+    dialog.append(queue.panel);
+  }
+  function dismiss() { if (!queue || queue.canClose()) close(); }
   function clear() {
     job?.abort();
     clearTimeout(timer);
@@ -130,6 +285,7 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
     stage.hidden=true;
     body.replaceChildren();
     controls.hidden=true;
+    queue?.display(null);
     if (url) URL.revokeObjectURL(url);
     url=null;
   }
@@ -148,7 +304,7 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
       method:'POST',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
       signal:AbortSignal.any([cancel,AbortSignal.timeout(18000)]),
       headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-      body:JSON.stringify({action,admin,project,task,...(admin?{member}:{}),...data}),
+      body:JSON.stringify({action,admin,project,task,...(message?{message}:admin?{member}:{}),...data}),
     });
     if (!response.ok) throw Object.assign(Error(),{status:response.status});
     if (action!=='feedbackImage') return response.json();
@@ -165,24 +321,25 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
     }
     if (error.status===409) {
       rows=[];
-      status.replaceChildren('This decision changed. ',button('Refresh feedback',reset));
+      if (preview) status.textContent='This decision changed. Remove this photo from your message.';
+      else status.replaceChildren('This decision changed. ',button('Refresh feedback',reset));
     } else status.replaceChildren('Couldn’t load feedback. ',button('Try again',()=>show(target)));
   }
   function reset() {
-    rows=[];
+    rows=preview || [];
     after=undefined;
-    show(0);
+    show(startAt);
   }
   async function show(target) {
     if (!active() || target<0) return;
     clear();
-    if (document.hidden) return;
+    if (document.hidden || viewer.hidden) return;
     const cancel=(job=new AbortController()).signal;
     const valid=()=>active() && !cancel.aborted;
     status.textContent='Loading feedback…';
     try {
       while (target>=rows.length && (!rows.length || after)) {
-        const page=await request('feedback',{filter:filter.value,after},cancel);
+        const page=await request('feedback',message?{}:{filter:filter.value,after},cancel);
         if (!valid()) return;
         rows.push(...page.rows);
         if (page.next && page.next===after) throw Error();
@@ -190,7 +347,7 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
         if (!after) break;
       }
       if (!rows.length) {
-        status.textContent=filter.value==='all' ? 'No finalized overturns yet.' : 'No finalized overturns for this filter.';
+        status.textContent=message?'These photos are no longer available.':filter.value==='all' ? 'No finalized overturns yet.' : 'No finalized overturns for this filter.';
         return;
       }
       index=Math.min(target,rows.length-1);
@@ -216,6 +373,7 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
       prev.disabled=index===0;
       next.disabled=!after && index+1===rows.length;
       controls.hidden=false;
+      queue?.display(row);
       const check=async()=>{
         try {
           const result=await request('feedbackCheck',pick,cancel);
@@ -228,17 +386,17 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
   }
   filter.onchange=reset;
   dialog.onkeydown=event=>{
-    if (controls.hidden || event.target===filter || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (viewer.hidden || controls.hidden || event.target===filter || event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key==='ArrowRight' && !next.disabled) next.click();
     if (event.key==='ArrowLeft' && !prev.disabled) prev.click();
   };
-  dialog.oncancel=event=>{event.preventDefault();close()};
+  dialog.oncancel=event=>{event.preventDefault();dismiss()};
   dialog.onclose=close;
   signal.addEventListener('abort',close,{once:true,signal:life.signal});
   window.addEventListener('pagehide',close,{signal:life.signal});
   document.addEventListener('visibilitychange',()=>{
     if (document.hidden) clear();
-    else show(index);
+    else if (!viewer.hidden) show(index);
   },{signal:life.signal});
   document.body.append(dialog);
   dialog.showModal();

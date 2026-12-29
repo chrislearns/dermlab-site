@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { hash } from './policy.mjs';
+import { visibleOnline } from './activity.mjs';
 import { calendar, indexRef, validNonnegativePoints, validPenalty, validPoints } from './competitions.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
@@ -542,11 +543,13 @@ async function standings(ctx, board, p, admin, after) {
       const leaders = [];
       if (rows.length) {
         const profiles = rows.map(({doc}) => ctx.db.collection('profiles').doc(doc.id));
-        const [people, photos] = await Promise.all([
+        const [people, photos, online] = await Promise.all([
           tx.getAll(...profiles, { fieldMask: ['firstName', 'lastName'] }),
           tx.getAll(...profiles.map((doc) => doc.collection('media').doc('avatar')), {
             fieldMask: ['thumbnail'],
           }),
+          admin || p.showOnline === true
+            ? visibleOnline(tx,ctx.db,ctx.user.uid,profiles.map(doc=>doc.id),ctx.clock()) : new Set(),
         ]);
         for (const [i, {doc:row, rank}] of rows.entries()) {
           const person = people[i].data();
@@ -556,6 +559,7 @@ async function standings(ctx, board, p, admin, after) {
           const score = points(row, p);
           const entryData = {
             ...(admin ? { member: row.id } : {}),
+            ...(online.has(row.id) ? {online:true} : {}),
             ...(admin && p.ready ? { accuracy: {
               matches: row.get('matches') || 0, total: row.get('judged') || 0,
             } } : {}),

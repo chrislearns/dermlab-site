@@ -1,5 +1,9 @@
 import { FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
-import { completeAccount, requireThat } from './batches.mjs';
+import { completeAccount, requireThat, catalog, archive } from './batches.mjs';
+import { prepareAttachment } from './feedback.mjs';
+import { conversationRefs, visibleOnline } from './activity.mjs';
+import { calendar } from './competitions.mjs';
+import { isDeepStrictEqual } from 'node:util';
 import { hash } from './policy.mjs';
 import { projectNotice } from './project-notices.mjs';
 
@@ -28,6 +32,10 @@ const publicMessage = (doc, uid) => ({
   seq: doc.get('seq'),
   mine: doc.get('sender') === uid,
   text: doc.get('text'),
+  ...(doc.get('feedback') ? { feedback: {
+    task:doc.get('feedback.task'), count:doc.get('feedback.items').length,
+    stopped:!!doc.get('feedbackStoppedAt'),
+  } } : {}),
   sentAt: doc.get('sentAt').toMillis(),
   readAt: doc.get('readAt')?.toMillis() ?? null,
   ...(doc.get('sender') === uid && doc.get('nudgeId') ? { nudged: true } : {}),
@@ -36,6 +44,7 @@ const fields = {
   projects: ['after'],
   contacts: ['project', 'after', 'query'],
   inbox: ['after'],
+  online: ['targets'],
   previewAnnouncement: ['project', 'group', 'text', 'requestId'],
   sendAnnouncement: ['project', 'group', 'text', 'requestId', 'confirm'],
   announcement: ['project', 'id'],
@@ -43,6 +52,8 @@ const fields = {
   announcementReaders: ['project', 'id', 'after'],
   thread: ['project', 'peer', 'before'],
   send: ['project', 'peer', 'text', 'requestId'],
+  sendFeedback: ['project', 'peer', 'text', 'requestId', 'feedback'],
+  stopFeedback: ['project', 'peer', 'entry'],
   read: ['project', 'peer', 'ids'],
   block: ['project', 'peer', 'blocked'],
   nudge: ['project', 'peer', 'entry'],
@@ -54,7 +65,7 @@ function notify(tx, ref, delta) {
   tx.set(ref, { version: FieldValue.increment(1), unread: FieldValue.increment(delta) }, { merge: true });
 }
 
-export function messaging(db, clock = Date.now) {
+export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog,store=archive}={}) {
   const profiles = db.collection('profiles');
   const admins = db.collection('projectAdmins');
   const projects = db.collection('projects');
@@ -142,6 +153,43 @@ export function messaging(db, clock = Date.now) {
     return { people: page, next: people.length > start + page.length ? page.at(-1).id : null };
   }
 
+  // Only the open conversation and currently displayed contacts are queried.
+  // Old messages never confer access. Return booleans in request order only.
+  async function online(tx,uid,targets) {
+    invalid(Array.isArray(targets) && targets.length>0 && targets.length<=20 &&
+      targets.every(t=>t && Object.keys(t).length===2 && projectOK(t.project) && idOK(t.peer) && t.peer!==uid));
+    const now=clock();
+    const admin=(await tx.get(admins.doc(uid))).exists;
+    const grants=new Map();
+    for (const id of new Set(targets.map(t=>t.project))) {
+      const root=projects.doc(id);
+      const allowed=(async()=>{
+        const [study,member]=await tx.getAll(root,root.collection('applications').doc(uid),
+          {fieldMask:['status','decidedAt','revokedAt']});
+        if (study.get('status')!=='active') return false;
+        if (admin) return true;
+        if (!approved(member) || !Object.hasOwn(reviewProjects,id)) return false;
+        const schedules=await Promise.all(reviewProjects[id].map(task=>calendar(tx,root.collection('tasks').doc(task.id),[])));
+        return schedules.some(s=>s.periods.some(p=>p.project===id && p.from<=now && now<p.until && p.showOnline===true));
+      })();
+      grants.set(id,allowed);
+    }
+    const visible=await Promise.all(targets.map(t=>grants.get(t.project)));
+    const peers=targets.filter((_,i)=>visible[i]);
+    if (!peers.length) return {online:visible};
+    const access=new Map();
+    for (const t of peers) {
+      const root=projects.doc(t.project);
+      for (const doc of [admins.doc(t.peer),root.collection('applications').doc(t.peer)]) access.set(doc.path,doc);
+    }
+    const docs=await tx.getAll(...access.values(),{fieldMask:['status','revokedAt','decidedAt']});
+    const byPath=new Map(docs.map(doc=>[doc.ref.path,doc]));
+    const allowed=targets.map((t,i)=>visible[i] && (byPath.get(admins.doc(t.peer).path).exists ||
+      approved(byPath.get(projects.doc(t.project).collection('applications').doc(t.peer).path))));
+    const active=await visibleOnline(tx,db,uid,targets.filter((_,i)=>allowed[i]).map(t=>t.peer),now);
+    return {online:targets.map((t,i)=>allowed[i] && active.has(t.peer))};
+  }
+
   async function conversations(tx, uid, after) {
     invalid(after === undefined || keyOK(after));
     const list = inbox(uid);
@@ -178,11 +226,12 @@ export function messaging(db, clock = Date.now) {
         Object.hasOwn(fields, action) &&
         Object.keys(input).every((key) => key === 'action' || fields[action].includes(key)),
     );
-    const writes = ['send', 'read', 'block', 'nudge', 'sendAnnouncement', 'readAnnouncement'].includes(action);
+    const writes = ['send', 'sendFeedback', 'stopFeedback', 'read', 'block', 'nudge', 'sendAnnouncement', 'readAnnouncement'].includes(action);
     const run = () => db.runTransaction(
       async (tx) => {
         const profile = await tx.get(profiles.doc(uid));
         requireThat(completeAccount(profile.data()));
+        if (action === 'online') return online(tx,uid,input.targets);
         if (action === 'inbox') {
           const [admin, list] = await Promise.all([tx.get(admins.doc(uid)), conversations(tx, uid, after)]);
           if (admin.exists) list.canAnnounce = true;
@@ -195,13 +244,10 @@ export function messaging(db, clock = Date.now) {
         if (['previewAnnouncement', 'sendAnnouncement', 'announcement', 'readAnnouncement', 'announcementReaders'].includes(action))
           return projectNotice(tx, db, root, uid, input, notify);
         invalid(idOK(peer) && peer !== uid);
-        const pair = [uid, peer].sort();
-        const key = hash(JSON.stringify([project, ...pair]));
-        const ref = db.collection('directThreads').doc(key);
+        const {pair,key,ref,block}=conversationRefs(db,project,uid,peer);
         const messages = ref.collection('entries');
         const mine = inbox(uid).doc(key);
         const theirs = inbox(peer).doc(key);
-        const block = db.collection('directBlocks').doc(hash(JSON.stringify(pair)));
         const [current, blocked, self] = await tx.getAll(ref, block, mine);
         const deny = blocked.get('by') || [];
         const ownBlock = deny.includes(uid);
@@ -227,6 +273,17 @@ export function messaging(db, clock = Date.now) {
             notify(tx, signals.doc(peer), 0);
           }
           return { read: unseen.length };
+        }
+        if (action==='stopFeedback') {
+          invalid(keyOK(input.entry));
+          const entry=await tx.get(messages.doc(input.entry));
+          requireThat(current.exists && entry.get('sender')===uid && entry.get('feedback'));
+          if (!entry.get('feedbackStoppedAt')) {
+            tx.update(entry.ref,{feedbackStoppedAt:FieldValue.serverTimestamp()});
+            notify(tx,signals.doc(uid),0);
+            notify(tx,signals.doc(peer),0);
+          }
+          return {stopped:true};
         }
         if (action === 'block') {
           unavailable(current.exists);
@@ -312,7 +369,7 @@ export function messaging(db, clock = Date.now) {
         }
         const { text, requestId } = input;
         invalid(
-          action === 'send' &&
+          (action === 'send' || action === 'sendFeedback') &&
             typeof requestId === 'string' &&
             /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId) &&
             typeof text === 'string' &&
@@ -320,17 +377,23 @@ export function messaging(db, clock = Date.now) {
             text.length <= 1600 &&
             !/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text),
         );
+        const attached = action==='sendFeedback';
+        if (attached) invalid(!!input.feedback && text.length<=1200);
         const entry = messages.doc(hash(JSON.stringify([uid, requestId])));
         const rate = db.collection('messageLimits').doc(uid);
         const [prior, limit] = await tx.getAll(entry, rate);
         if (prior.exists) {
-          unavailable(prior.get('sender') === uid && prior.get('text') === text.trim());
+          const priorSelection=prior.get('feedback');
+          unavailable(prior.get('sender') === uid && prior.get('text') === text.trim() &&
+            (attached ? priorSelection && isDeepStrictEqual(input.feedback,
+              {task:priorSelection.task,items:priorSelection.items}) : !priorSelection));
           return { entry: publicMessage(prior, uid) };
         }
         unavailable(allowed);
         const now = clock();
         const recent = (limit.get('times') || []).filter((at) => at > now - 60000);
         requireThat(recent.length < 30, 429, 'Please wait a minute before sending more messages.');
+        const feedback=attached ? await prepareAttachment({db,user,root,projects:reviewProjects,store},tx,peer,input.feedback) : null;
         const seq = (current.get('seq') || 0) + 1;
         const sentAt = Timestamp.fromMillis(now);
         const body = text.trim();
@@ -343,7 +406,7 @@ export function messaging(db, clock = Date.now) {
         };
         tx.set(rate, { times: [...recent, now] });
         tx.set(ref, { members: pair, seq });
-        tx.create(entry, { seq, text: body, sender: uid, sentAt });
+        tx.create(entry, { seq, text: body, sender: uid, sentAt, ...(attached ? {feedback} : {}) });
         tx.set(mine, { ...summary, peer, person: name(other), mine: true, unread: self.get('unread') || 0 });
         tx.set(
           theirs,
@@ -352,7 +415,8 @@ export function messaging(db, clock = Date.now) {
         );
         notify(tx, signals.doc(uid), 0);
         notify(tx, signals.doc(peer), 1);
-        return { entry: { id: entry.id, seq, mine: true, text: body, sentAt: now, readAt: null } };
+        return { entry: { id: entry.id, seq, mine: true, text: body, sentAt: now, readAt: null,
+          ...(attached ? {feedback:{task:feedback.task,count:feedback.items.length,stopped:false}} : {}) } };
       },
       { readOnly: !writes },
     );
@@ -362,7 +426,7 @@ export function messaging(db, clock = Date.now) {
       // Firestore may report a closed transaction instead of ABORTED.
       // Only retry an idempotent send or receipt with its original key.
       if (error.code !== 3 || error.details !== 'Transaction is invalid or closed.' ||
-          !['send', 'read', 'sendAnnouncement', 'readAnnouncement'].includes(action)) throw error;
+          !['send', 'sendFeedback', 'stopFeedback', 'read', 'sendAnnouncement', 'readAnnouncement'].includes(action)) throw error;
       return run();
     }
   };

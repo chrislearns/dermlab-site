@@ -186,6 +186,11 @@ export function manageCompetitions(host, send, refresh, initialId) {
       ranks.append(label);
     }
     medals.append(ranks);
+    const visibility=el('label','','competition-presence');
+    const online=el('input');
+    online.type='checkbox';
+    online.checked=p?.showOnline===true;
+    visibility.append(online,el('span','Show online status to project members'));
     const status = el('p');
     status.setAttribute('role', 'alert');
     const actions = el('div', '', 'competition-actions');
@@ -207,6 +212,8 @@ export function manageCompetitions(host, send, refresh, initialId) {
       rule,
       ...(live ? [el('p', 'Scoring changes recalculate this entire competition.')] : []),
       reward,
+      visibility,
+      el('p','Applies to the leaderboard and project messages during this competition. Admins always see status.'),
       medals,
       el('p', 'Trophies recognize places independently of prizes. Review any ties before awarding gifts.'),
       status,
@@ -244,6 +251,7 @@ export function manageCompetitions(host, send, refresh, initialId) {
           winners: Number(count.value),
           pointsPerPhoto: Number(points.value),
           unsurePoints: Number(unsure.value),
+          showOnline: online.checked,
           sameTierPenalty: Number(penalty.value),
           prize: prize.value.trim(),
           trophyRanks: Array.from(ranks.querySelectorAll(':checked'), (n) => Number(n.value)),
@@ -255,7 +263,8 @@ export function manageCompetitions(host, send, refresh, initialId) {
       try {
         if (!cancel && calendar.periods.some((period) =>
           period.pointsPerPhoto === undefined || period.sameTierPenalty === undefined ||
-          (data.unsurePoints !== data.pointsPerPhoto && period.unsurePoints === undefined))) {
+          (data.unsurePoints !== data.pointsPerPhoto && period.unsurePoints === undefined) ||
+          (data.showOnline && period.showOnline === undefined))) {
           throw Object.assign(new Error(), {
             display: 'The scoring update is being published. Reopen the manager in a few minutes.',
           });

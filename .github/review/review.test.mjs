@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { provision } from './batches.mjs';
+import { messaging } from './messages.mjs';
 import { projectMembers } from './members.mjs';
 import { createService } from './review.mjs';
 import { hash, task, screeningQuestion } from './policy.mjs';
@@ -3447,4 +3448,187 @@ test('Unsure follows finalization to the next period and undo moves it back to p
   assert.deepEqual((await board()).personal,{score:0,pending:3,excluded:false});
   await first.update({active:false,undoneAt:new Date(now+2)});
   assert.deepEqual((await board()).personal,{score:0,pending:0,excluded:false});
+});
+
+async function feedbackThread() {
+  const f=await fixture([0,0],3);
+  await f.ref.parent.parent.update({name:'Feedback project'});
+  const {admin,page,status}=await feedbackControl(f);
+  await f.release();
+  const batch=f.ref.collection('batches').doc('00');
+  const {version,revision}=(await batch.get()).data();
+  const write=db.batch();
+  for (let i=0;i<3;i++) {
+    const photo=hash('00-'+i);
+    const votes=['a','b','c','d'].map((name,j)=>({id:hash(photo+name),uid:f.uid(name),
+      tier:1,answer:j===0?'no':'yes'}));
+    write.update(batch.collection('items').doc(photo),{votes,tier:0,state:{tier:0,final:'yes'}});
+    write.set(f.ref.collection('votes').doc(votes[0].id),{
+      ...votes[0],version,revision,photo,batch:'00',outcome:'overturned',final:'yes',sameTier:true,higherTier:false,
+      decisionActions:votes.map(v=>v.id),overturns:[{kind:'same-tier',decision:'yes'}],at:new Date(2000+i),
+      active:true,counted:true,
+    });
+  }
+  await write.commit();
+  const rows=(await page()).rows;
+  assert.equal(rows.length,3);
+  const items=rows.map(({vote,revision})=>({vote,revision}));
+  const task='relevance';
+  const feedback={task,items:items.slice(0,2)};
+  const run=messaging(db,f.clock,{projects:f.projects,store:f.store});
+  const chat=(from,to,action,fields={})=>run({uid:f.uid(from),email:'fixture@example.org',email_verified:true},
+    {project:f.project,peer:f.uid(to),action,...fields});
+  const requestId=randomUUID();
+  const text='Here are two decisions to compare.';
+  const send=fields=>chat('admin','a','sendFeedback',{feedback,text,requestId,...fields});
+  const message=entry=>({entry,peer:f.uid('admin')});
+  return {f,items,task,feedback,send,chat,text,message,admin,status,requestId};
+}
+
+test('selected feedback is one private message with explicit scope, idempotent delivery and revocable access',async()=>{
+  const {f,items,task,feedback,send,chat,text,message,admin,status,requestId}=await feedbackThread();
+  await admin.update({canBrowseSiteMembers:false});
+  await rejects(send());
+  await admin.update({canBrowseSiteMembers:true});
+  await rejects(chat('b','a','sendFeedback',{feedback,text,requestId}));
+  await rejects(chat('admin','b','sendFeedback',{feedback,text,requestId}),409);
+  await rejects(send({feedback:{task,items:[]}}),400);
+  await rejects(send({feedback:{task,items:[items[0],items[0]]}}),400);
+  await rejects(send({feedback:{task,items:Array(21).fill(items[0])}}),400);
+  await rejects(send({feedback:{task,items:[{...items[0],url:'private'}]}}),400);
+  await rejects(send({feedback:{task,items:[items[0],{...items[1],revision:hash('stale')}]}}),409);
+  await rejects(send({feedback:{task:'other',items}}),400);
+  await rejects(send({feedback:null}),400);
+  assert.equal((await chat('a','admin','thread')).entries.length,0);
+  const {entry}=await send();
+  assert.deepEqual((await send()).entry,entry);
+  await rejects(send({feedback:{task,items}}),409);
+  await rejects(chat('admin','a','send',{text,requestId}),409);
+  const thread=await chat('a','admin','thread');
+  assert.equal(thread.unread,1);
+  assert.equal(thread.entries.length,1);
+  assert.deepEqual(thread.entries[0].feedback,{task,count:2,stopped:false});
+  assert(!JSON.stringify(thread).includes(items[0].vote));
+  assert.equal((await status()).visible,false);
+  const options={message:message(entry.id)};
+  await rejects(f.call('a','feedback'));
+  const shared=await f.call('a','feedback',options);
+  assert.deepEqual(shared.rows.map(x=>x.vote),feedback.items.map(x=>x.vote));
+  assert(!JSON.stringify(shared).includes('path'));
+  assert.equal(shared.next,null);
+  assert.equal((await f.admin('feedback',{message:{entry:entry.id,peer:f.uid('a')}})).rows[0].path.length,4);
+  await rejects(f.call('a','feedback',{...options,filter:'all'}),400);
+  await rejects(f.call('a','feedback',{...options,member:f.uid('b')}),400);
+  await rejects(f.call('a','feedbackImage',{...options,...items[2]}));
+  await rejects(f.call('b','feedback',options));
+  await rejects(f.call('a','feedback',{message:message(hash('other'))}));
+  await rejects(f.call('a','feedback',{...options,admin:true}));
+  const photo=()=>f.call('a','feedbackImage',{...options,...items[1]});
+  assert.equal((await photo()).toString(),'fixture');
+  await rejects(chat('a','admin','stopFeedback',{entry:entry.id}));
+  await chat('a','admin','block',{blocked:true});
+  await rejects(photo());
+  await rejects(send({requestId:randomUUID()}),409);
+  await chat('a','admin','block',{blocked:false});
+  await admin.update({canBrowseSiteMembers:false});
+  await rejects(photo());
+  await admin.update({canBrowseSiteMembers:true});
+  const stop=()=>chat('admin','a','stopFeedback',{entry:entry.id});
+  f.store.preview=async()=>{await stop();return Buffer.from('never');};
+  await rejects(photo());
+  assert.deepEqual(await stop(),{stopped:true});
+  await rejects(f.call('a','feedbackCheck',{...options,...items[0]}));
+  await rejects(f.call('a','feedback',options));
+  assert((await chat('a','admin','thread')).entries[0].feedback.stopped);
+  assert.equal((await status()).visible,false);
+});
+
+test('shared feedback drops corrected and paused photos and expires on changed approval or unmet requirements',async()=>{
+  const {f,send,items,message}=await feedbackThread();
+  const {entry}=await send();
+  const opts={message:message(entry.id)};
+  const read=()=>f.call('a','feedback',opts);
+  assert.equal((await read()).rows.length,2);
+  await f.admin('pause',{batch:'00'});
+  assert.equal((await read()).rows.length,0);
+  await rejects(send({requestId:randomUUID()}),409);
+  await f.admin('resume',{batch:'00'});
+  await f.ref.collection('votes').doc(items[0].vote).update({active:false});
+  assert.deepEqual((await read()).rows.map(x=>x.vote),[items[1].vote]);
+  await rejects(f.call('a','feedbackImage',{...opts,...items[0]}),409);
+  await f.ref.update({reviewRequirements:{unknown:true}});
+  await rejects(read());
+  await f.ref.update({reviewRequirements:{}});
+  assert.equal((await read()).rows.length,1);
+  await f.application('a').update({revokedAt:new Date()});
+  await rejects(read());
+  await f.application('a').update({revokedAt:null,decidedAt:new Date(Date.now()+8000)});
+  await rejects(read());
+});
+
+test('online dots are scoped to approved members and active project competition settings, never guest previews',async()=>{
+  const f=await fixture();
+  await f.release();
+  await f.vote('a','yes');
+  await f.vote('b','yes');
+  await f.ref.parent.parent.update({name:'Online status'});
+  const state=db.collection('memberActivity').doc(f.uid('a'));
+  await state.set({lastAt:new Date(f.clock()-1000)});
+  const run=messaging(db,f.clock,{projects:f.projects,store:f.store});
+  const targets=[{project:f.project,peer:f.uid('a')},{project:f.project,peer:f.uid('e')},
+    {project:'other',peer:f.uid('a')}];
+  const call=(name,action,data)=>run({uid:f.uid(name),email:'test@example.org',email_verified:true},{action,...data});
+  const presence=name=>call(name,'online',{targets});
+  const board=async name=>(await f.call(name,'leaderboard')).leaderboard.leaders.find(x=>x.firstName==='Test' &&
+    (x.member===f.uid('a') || x.lastName==='A.'));
+  const settings=async showOnline=>{
+    const {revision,periods:[s]}=await f.admin('contestCalendar');
+    const {id,appearanceRevision,startDate,endDate,winners,prize,trophyRanks}=s;
+    return f.admin('saveCompetition',{revision,period:id,appearanceRevision,startDate,endDate,winners,prize,trophyRanks,showOnline});
+  };
+  const shown={online:[true,false,false]},hidden={online:[false,false,false]};
+  assert.deepEqual(await presence('admin'),shown);
+  assert.deepEqual(await presence('b'),hidden);
+  assert.equal((await board('admin')).online,true);
+  assert.equal((await board('b')).online,undefined);
+  await rejects(settings('true'),400);
+  await settings(true);
+  const row=await board('b');
+  assert.equal(row.online,true);
+  assert.equal(row.member,undefined);
+  assert.equal(row.lastActive,undefined);
+  const fields={project:f.project,task:'relevance'};
+  const guest=await leaderboardPreview(db,{...fields,schedule:f.schedule})(fields);
+  assert.doesNotMatch(JSON.stringify(guest),/online|lastActive|lastAt/);
+  assert.deepEqual(await presence('b'),shown);
+  await rejects(call('b','online',{targets:Array(21).fill(targets[0])}),400);
+  await rejects(call('b','online',{targets:[{project:'other',peer:'invalid/id'}]}),400);
+  await f.application('b').update({revokedAt:new Date()});
+  assert.deepEqual(await presence('b'),hidden);
+  await f.application('b').update({revokedAt:null});
+  await f.application('a').update({revokedAt:new Date()});
+  assert.deepEqual(await presence('b'),hidden);
+  assert.deepEqual(await presence('admin'),hidden);
+  await f.application('a').update({revokedAt:null});
+  const project=f.project,peer=f.uid('b');
+  await call('a','send',{project,peer,text:'Test',requestId:randomUUID()});
+  await call('a','block',{project,peer,blocked:true});
+  assert.deepEqual(await presence('b'),hidden);
+  assert.equal((await board('b')).online,undefined);
+  await call('a','block',{project,peer,blocked:false});
+  await state.update({signedOut:true});
+  assert.deepEqual(await presence('b'),hidden);
+  await state.update({signedOut:false});
+  await settings(false);
+  assert.deepEqual(await presence('b'),hidden);
+  assert.deepEqual(await presence('admin'),shown);
+  await settings(true);
+  f.advance(121000);
+  assert.deepEqual(await presence('b'),hidden);
+  assert.equal((await board('admin')).online,undefined);
+  const saved=(await f.ref.collection('leaderboardSettings').doc('calendar').get()).get('periods')[0];
+  f.advance(saved.until-f.clock());
+  await state.update({lastAt:new Date(f.clock()-10)});
+  assert.deepEqual(await presence('b'),hidden);
+  assert.deepEqual(await presence('admin'),shown);
 });

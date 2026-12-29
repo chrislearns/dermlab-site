@@ -81,6 +81,7 @@ export async function readCalendar(ctx, input) {
             status: phase(p, now),
             pointsPerPhoto: p.pointsPerPhoto,
             unsurePoints: p.unsurePoints ?? p.pointsPerPhoto,
+            showOnline: p.showOnline === true,
             sameTierPenalty: p.sameTierPenalty,
             prize: display.prize ?? p.prize,
             trophyRanks: display.trophyRanks ?? p.trophyRanks ?? [1, 2],
@@ -111,6 +112,7 @@ export function saveCompetition(ctx, input) {
       (input.pointsPerPhoto === undefined || validPoints(input.pointsPerPhoto)) &&
         (input.sameTierPenalty === undefined || validPenalty(input.sameTierPenalty)) &&
         (input.unsurePoints === undefined || validNonnegativePoints(input.unsurePoints)) &&
+        (input.showOnline === undefined || typeof input.showOnline === 'boolean') &&
         Number.isSafeInteger(winners) &&
         winners >= 1 &&
         winners <= 10 &&
@@ -183,6 +185,7 @@ export function saveCompetition(ctx, input) {
         prize,
         pointsPerPhoto: rate,
         ...(unsure !== rate ? {unsurePoints:unsure} : {}),
+        ...((input.showOnline ?? old?.showOnline) === true ? {showOnline:true} : {}),
         sameTierPenalty: input.sameTierPenalty ?? old?.sameTierPenalty ?? 0,
         winners,
         trophyRanks: [...trophyRanks].sort((a, b) => a - b),

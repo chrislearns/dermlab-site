@@ -2237,7 +2237,7 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
     profile,projects:[study],signedIn:true,initialSession:true,admin:true,
   }),{profile,study});
   const prize='Dermatology Surprise Gift Box';
-  const current={id:'winter',pointsPerPhoto:10,unsurePoints:10,sameTierPenalty:100,startDate:'2026-12-01',endDate:'2027-01-31',winners:1,trophyRanks:[1,2],prize,appearanceRevision:0,status:'current'};
+  const current={id:'winter',pointsPerPhoto:10,unsurePoints:10,sameTierPenalty:100,showOnline:false,startDate:'2026-12-01',endDate:'2027-01-31',winners:1,trophyRanks:[1,2],prize,appearanceRevision:0,status:'current'};
   const calendar={revision:0,today:'2027-01-05',periods:[current,{...current,id:'past',startDate:'2026-11-01',endDate:'2026-11-30',status:'past'}]};
   const member={id:'sam',name:'Sam Lee',excluded:false,revision:0};
   const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
@@ -2248,7 +2248,7 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
     const input=req.postDataJSON();
     expect(input.admin).toBe(true);
     if(input.action==='progress')return send({personal:{count:0},resolved:3,released:{size:10,count:1},all:{size:20,count:2},live:{alerts:[]}});
-    if(input.action==='leaderboard')return send({leaderboard:{...current,leaders:[{firstName:'Alex',lastName:'L.',rank:1,score:193}]}});
+    if(input.action==='leaderboard')return send({leaderboard:{...current,leaders:[{firstName:'Alex',lastName:'L.',rank:1,score:193,online:true}]}});
     if(input.action==='contestCalendar')return send(calendar);
     if(input.action==='competitionMembers')return send({members:[member],next:null});
     if(input.action==='setLeaderboardExclusion'){
@@ -2267,7 +2267,11 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
   const dialog=page.getByRole('dialog',{name:'Manage leaderboard'});
   const click=label=>dialog.getByRole('button',{name:label,exact:true}).click();
   await page.getByRole('button',{name:'Manage leaderboard'}).click();
+  await expect(page.locator('.ranking-online').first()).toHaveAttribute('aria-label','Online');
   await click('Edit settings');
+  const presence=dialog.getByLabel('Show online status to project members');
+  await expect(presence).not.toBeChecked();
+  await presence.check();
   await expect(dialog.getByLabel('Start date')).toBeDisabled();
   await dialog.getByLabel('End date').fill('2027-02-01');
   await dialog.getByLabel('Number of winners').fill('2');
@@ -2286,7 +2290,9 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
   await click('Save settings');
   await expect(dialog).toContainText('2 winners · 12 points per photo · −75 per same-tier overturn · 0 for Unsure');
   expect(current.unsurePoints).toBe(0);
+  expect(current.showOnline).toBe(true);
   await click('Edit settings');
+  await expect(presence).toBeChecked();
   await expect(unsure).toHaveValue('0');
   await click('Cancel');
   await click('New competition');
@@ -3245,5 +3251,78 @@ test('a zero Unsure rate appears in the earned points and pending explanations',
   await expect(help).toContainText('0 points per Unsure');
   await expect(help).toContainText('Late votes use the rate for their answer');
   await expect(help).not.toContainText('Unsure and late votes count too');
+  await checkLayout(page);
+});
+
+test('selected overturns stay queued across pages and filters with a single deliberate private send',async({page})=>{
+  const feedbackAccess={visible:false,revision:'original',tasks:[{id:'relevance',name:'Dermatology screening'}]};
+  const changes=await mockDirectory(page,()=>{throw Error('Unexpected permission change');},()=>({feedbackAccess}));
+  const requests=[],messages=[];
+  await mockFeedback(page,()=>true,requests);
+  await page.route('**/site-members',r=>r.fulfill({headers:privateHeaders,json:{online:[],next:null}}));
+  await page.route('**/messages',async r=>{
+    const req=r.request();
+    if(req.method()==='OPTIONS')return r.fulfill({status:204,headers:privateHeaders});
+    const input=req.postDataJSON();
+    expect(input.action).toBe('sendFeedback');
+    expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    messages.push(input);
+    if(messages.length===1)return r.abort('failed');
+    return r.fulfill({headers:privateHeaders,json:{entry:{id:'sent',mine:true,feedback:{count:2}}}});
+  });
+  const records=Object.fromEntries(['sam','mel'].map(id=>['projects/signed/applications/'+id,{...applicant,status:'accepted'}]));
+  await signIn(page,{profile,projects:[signedStudy],admin:true,canBrowseSiteMembers:true,records});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'View members',exact:true}).click();
+  const dialog=page.locator('#members-dialog');
+  await dialog.getByRole('button',{name:'View profile for Sam Patel'}).click();
+  await dialog.getByRole('button',{name:'View photos'}).click();
+  const view=page.locator('.feedback-selectable');
+  const click=name=>view.getByRole('button',{name,exact:true}).click();
+  await expect(view.getByRole('button',{name:'Message (0)'})).toBeDisabled();
+  await click('+ Add to message');
+  await click('Next →');
+  await click('+ Add to message');
+  await click('← Previous');
+  await expect(view.getByRole('button',{name:'✓ Selected'})).toBeVisible();
+  await view.getByLabel('Filter feedback').selectOption('higherTier');
+  await expect(view).toContainText('No finalized overturns for this filter.');
+  await click('Message (2)');
+  await expect(view).toContainText('Message Sam Patel');
+  const draft=view.getByLabel('Your message');
+  await expect(draft).toHaveValue(/selected photos/);
+  await draft.fill('');
+  await expect(view.getByRole('button',{name:'Send 2 photos'})).toBeDisabled();
+  const note='Can we compare these two examples?';
+  await draft.fill(note);
+  await click('Preview photo 2');
+  const peek=page.locator('.feedback-dialog').last();
+  await expect(peek).toContainText('2 of 2');
+  await expect(peek.locator('.feedback-compose')).toHaveCount(0);
+  await peek.getByRole('button',{name:'Close'}).click();
+  await click('Remove photo 2');
+  await expect(view.getByRole('button',{name:'Send 1 photo'})).toBeEnabled();
+  await click('Keep selecting');
+  await view.getByLabel('Filter feedback').selectOption('all');
+  await expect(view.getByRole('button',{name:'✓ Selected'})).toBeVisible();
+  await click('Next →');
+  await click('+ Add to message');
+  await click('Message (2)');
+  await expect(draft).toHaveValue(note);
+  expect(messages).toHaveLength(0);
+  expect(await view.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
+  await click('Send 2 photos');
+  await expect(view).toContainText('Delivery unconfirmed');
+  await click('Send 2 photos');
+  await expect(view).toContainText('Sent 2 photos to Sam Patel');
+  expect(messages).toHaveLength(2);
+  expect(messages[1]).toEqual(messages[0]);
+  expect(messages[0]).toEqual({action:'sendFeedback',project:'signed',peer:'sam',requestId:expect.any(String),
+    text:note,feedback:{task:'relevance',items:[{vote:'one',revision:'first'},{vote:'two',revision:'second'}]}});
+  await expect(view.getByRole('button',{name:'Message (0)'})).toBeDisabled();
+  await click('Close');
+  await expect(dialog.getByRole('switch',{name:'Share with this member'})).not.toBeChecked();
+  expect(changes.some(x=>x.action)).toBe(false);
   await checkLayout(page);
 });

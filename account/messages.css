@@ -179,3 +179,10 @@ body:has(#messages[open]) #stage{visibility:hidden}
 #messages .dm-readers time{font-size:12px;font-variant-numeric:tabular-nums;text-align:right;color:#c8c2bc;flex:none;max-width:55%}
 #messages .dm-receipt-status{font-size:14px;color:#c8c2bc}
 #messages .dm-receipt-status button{margin-left:10px}
+
+#messages .dm-online{position:absolute;right:-1px;bottom:-1px;box-sizing:content-box;width:11px;height:11px;background:#83e5b1;border:2px solid #191817;border-radius:50%}
+#messages .dm-stamp{flex-wrap:wrap}
+#messages .dm-photos{display:flex;width:fit-content;max-width:100%;background:#0d100dad;border:1px solid #a6e9cb6b;color:#b2f1d7;border-radius:23px;padding:7px 14px;margin:10px 0 2px;font-weight:550;line-height:1.35;min-height:39px;white-space:normal}
+#messages .dm-photos:enabled:hover{background:#163227;border-color:#b2f1d7}
+#messages .dm-photos:disabled{opacity:.5}
+#messages .dm-shared-stop{display:block;margin-top:8px;font-size:13px;color:#dbc5b8}

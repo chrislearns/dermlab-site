@@ -1,3 +1,4 @@
+import { openFeedback } from './feedback.mjs?v=2';
 import { composeAnnouncement } from './announcements.mjs?v=1';
 import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
@@ -139,6 +140,68 @@ export function messages(database, { publicPage = false } = {}) {
     return response.json();
   }
 
+  // Refresh only the visible people and the open thread. The server returns
+  // one boolean per target, never a project directory or last-active times.
+  const contacts=new WeakMap();
+  let dotTimer, dotVersion=0;
+  function clearDots() {
+    dialog.querySelectorAll('.dm-online').forEach(dot=>{
+      dot.parentElement.setAttribute('aria-hidden','true');
+      dot.parentElement.removeAttribute('role');
+      dot.parentElement.removeAttribute('aria-label');
+      dot.remove();
+    });
+  }
+  function updateDots(delay=160) {
+    clearTimeout(dotTimer);
+    const run=++dotVersion;
+    if (!session || !dialog.open || document.hidden) return clearDots();
+    dotTimer=setTimeout(async()=>{
+      const visible=()=>dotVersion===run && !!session && dialog.open && !document.hidden;
+      if (!visible()) return;
+      const targets=[],faces=[];
+      const add=(face,target)=>{
+        const {peer,project}=target||{};
+        if (!peer || !project) return;
+        let i=targets.findIndex(t=>t.peer===peer && t.project===project);
+        if (i<0) {
+          if (targets.length>=20) return;
+          i=targets.push({peer,project})-1;
+        }
+        faces.push({face,i});
+      };
+      if (chat?.allowed) add(byId('face'),chat.target);
+      const bounds=list.getBoundingClientRect();
+      if (bounds.height) for (const face of list.querySelectorAll('.dm-face')) {
+        const box=face.getBoundingClientRect();
+        if (box.bottom>bounds.top && box.top<bounds.bottom) add(face,contacts.get(face));
+      }
+      if (!targets.length) return clearDots();
+      try {
+        const {online}=await api('online',{targets});
+        if (!visible()) return;
+        clearDots();
+        for (const {face,i} of faces) if (online?.[i]===true) {
+          const dot=node('span','dm-online');
+          dot.title='Online · Active in the last 2 minutes';
+          dot.setAttribute('role','img');
+          dot.setAttribute('aria-label','Online');
+          face.removeAttribute('aria-hidden');
+          face.setAttribute('role','img');
+          face.setAttribute('aria-label','Online');
+          face.append(dot);
+        }
+      } catch {
+        if (visible()) clearDots();
+      } finally {
+        if (visible()) updateDots(30000);
+      }
+    },delay);
+  }
+  list.addEventListener('scroll',()=>updateDots(),{passive:true});
+  window.addEventListener('resize',()=>updateDots());
+  document.addEventListener('visibilitychange',()=>updateDots());
+
   // Keep the unread total visible in a background tab and while a page
   // dialog covers the main navigation. Preserve the current route's title.
   let prefix = '';
@@ -158,7 +221,10 @@ export function messages(database, { publicPage = false } = {}) {
 
   function clearChat() {
     clearTimeout(readTimer);
+    chat?.photos?.abort();
+    clearDots();
     chat = null;
+    updateDots();
     dialog.classList.remove('dm-active');
     byId('chat').hidden = true;
     byId('announcement').hidden = true;
@@ -242,6 +308,7 @@ export function messages(database, { publicPage = false } = {}) {
     const button = node('button', 'dm-row');
     const face = node('span', 'dm-face', initials(person));
     face.setAttribute('aria-hidden', 'true');
+    if (!person.announcement) contacts.set(face,item || {peer:person.id,project:select.value});
     const description = node('span', 'dm-description');
     const heading = node('span', 'dm-line');
     heading.append(node('strong', '', item ? label(person) : fullName(person)));
@@ -279,6 +346,7 @@ export function messages(database, { publicPage = false } = {}) {
     byId('announce').hidden = !session.canAnnounce;
     const sorted = [...threads.values()].sort((a, b) => b.at - a.at);
     list.replaceChildren(...sorted.map((item) => row(item, item)));
+    updateDots();
     if (next) list.append(action('More conversations', () => loadInbox(next)));
     if (!sorted.length)
       list.append(node('div', 'dm-empty', 'No conversations yet. Choose New message to get started.'));
@@ -319,6 +387,7 @@ export function messages(database, { publicPage = false } = {}) {
   function showPeople() {
     const { people, next, query } = directory;
     list.replaceChildren(...people.map((p) => row(p)));
+    updateDots();
     if (next) list.append(action('More members', () => loadPeople(directory, next)));
     if (!people.length)
       list.append(node('div', 'dm-empty', query ? 'No matching members.' : 'No other members yet.'));
@@ -529,6 +598,52 @@ export function messages(database, { publicPage = false } = {}) {
     return panel;
   }
 
+  function messagePhotos(current,entry,stamp) {
+    const {task,count,stopped}=entry.feedback;
+    if (stopped) return node('span','dm-shared-stop','Photo sharing stopped');
+    const open=action(count===1?'View 1 photo':'View '+count+' photos',()=>{
+      if (chat!==current || !current.allowed || current.rows.get(entry.id)?.feedback?.stopped) return;
+      current.photos?.abort();
+      const {project,peer}=current.target;
+      const life=current.photos=new AbortController();
+      current.photoEntry=entry.id;
+      const active=()=>chat===current && !life.signal.aborted && dialog.open && current.allowed;
+      openFeedback({user:account,project,task,member:entry.mine?peer:undefined,name:entry.mine?byId('name').textContent:'Your reviews',
+        message:{peer,entry:entry.id},signal:life.signal,current:active,
+        denied:()=>{if(active()) notice(status,'These photos are no longer available.');},
+      });
+    });
+    open.disabled=!current.allowed;
+    open.classList.add('dm-photos');
+    open.setAttribute('aria-haspopup','dialog');
+    if (entry.mine) {
+      if (current.stopEntry===entry.id) stamp.append(node('span','','Stopping…'));
+      else if (current.confirmStop===entry.id) {
+        stamp.append(action('Cancel',()=>{current.confirmStop=null;render(current,'update');}),
+          action('Confirm stop',async()=>{
+            if (current.stopEntry || chat!==current) return;
+            current.stopEntry=entry.id;
+            current.confirmStop=null;
+            render(current,'update');
+            try {
+              await api('stopFeedback',{...current.target,entry:entry.id});
+              if (chat!==current) return;
+              const row=current.rows.get(entry.id);
+              if (row) row.feedback.stopped=true;
+              if (current.photoEntry===entry.id) current.photos?.abort();
+              notice(status,'Photo sharing stopped. The message stays in the conversation.');
+            } catch {
+              if (chat===current) notice(status,'Couldn’t confirm the change. Try again.');
+            } finally {
+              current.stopEntry=null;
+              if (chat===current) render(current,'update');
+            }
+          }));
+      } else stamp.append(action('Stop sharing',()=>{current.confirmStop=entry.id;render(current,'update');}));
+    }
+    return open;
+  }
+
   function render(current, mode) {
     const previousHeight = history.scrollHeight;
     const scroll = history.scrollTop;
@@ -556,6 +671,7 @@ export function messages(database, { publicPage = false } = {}) {
         }
         stamp.append(receipt);
       } else if (!entry.readAt && !entry.acknowledged) bubble.dataset.unread = entry.id;
+      if (entry.feedback && !current.announcement) bubble.append(messagePhotos(current,entry,stamp));
       line.append(bubble, stamp);
       if (entry === latest && current.allowed && current.canNudge && entry.mine && !entry.readAt) {
         if (entry.nudged || current.sendingNudge) {
@@ -602,6 +718,8 @@ export function messages(database, { publicPage = false } = {}) {
   }
 
   function controls(current) {
+    if (!current.allowed || current.rows.get(current.photoEntry)?.feedback?.stopped) current.photos?.abort();
+    updateDots();
     block.hidden = !current.exists;
     block.disabled = !!current.pending;
     block.textContent = current.blocked ? 'Unblock' : 'Block';
@@ -651,12 +769,14 @@ export function messages(database, { publicPage = false } = {}) {
       if (first || before || !current.extended) current.before = result.before;
       if (before) current.extended = true;
       byId('name').textContent = result.fullName ? fullName(result) : label(result);
+      clearDots();
       byId('face').textContent = initials(result);
       byId('study').textContent = result.projectName;
       for (const entry of result.entries) {
         const old = current.rows.get(entry.id);
         current.rows.set(entry.id, {
           ...entry,
+          ...(old?.feedback?.stopped ? {feedback:old.feedback} : {}),
           acknowledged: old?.acknowledged,
           nudged: entry.nudged || old?.nudged,
           readAt: entry.readAt || old?.readAt,

@@ -209,7 +209,9 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       }
       const input = await parse(req, members || directory || record || messages);
       if (messages) {
-        res.end(JSON.stringify(await extras.messaging(user, input)));
+        const result=await extras.messaging(user,input);
+        if (['sendFeedback','stopFeedback'].includes(input.action)) await log(input.action,input.project);
+        res.end(JSON.stringify(result));
         return;
       }
       if (directory) {
