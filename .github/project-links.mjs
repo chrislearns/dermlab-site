@@ -21,6 +21,9 @@ function save(path, contents) {
   writeFileSync(file, contents);
 }
 
+// Keep the applicant-facing copy and validation identical in the preview and the worker.
+save('account/rejection-copy.mjs', readFileSync('.github/review/rejection-copy.mjs', 'utf8'));
+
 // Keep physician options identical at the profile, API and database boundaries.
 // The rules themselves are never copied into the static site.
 save('account/specialties.mjs', readFileSync('.github/review/specialties.mjs', 'utf8'));

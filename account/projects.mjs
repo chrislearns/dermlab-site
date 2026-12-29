@@ -105,10 +105,11 @@ export function projects(db, sdk, record = () => {}) {
     applications: (id, status = 'pending', after) =>
       page(collection(project(id), 'applications'), [where('status', '==', status)], after),
     // Include the attempt shown to the reviewer. Rules forbid changing it on a decision.
-    decide(id, uid, reviewer, status, attempt, independentReview = false) {
+    decide(id, uid, reviewer, status, attempt, independentReview = false, rejectionEmail) {
       return updateDoc(application(id, uid), {
         status, attempt, decidedBy: reviewer.uid, decidedAt: serverTimestamp(),
         ...(independentReview ? { independentReview: true } : {}),
+        ...(status === 'rejected' && rejectionEmail ? { rejectionEmail } : {}),
       }).then(() => record(status === 'accepted' ? 'applicationAccepted' : 'applicationRejected', id));
     },
   };

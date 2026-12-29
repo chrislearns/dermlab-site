@@ -95,8 +95,16 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
           state.watched = true;
         }
         return json({ complete: state.watched, watchedMs: state.saved });
+      case 'tierRemaining': {
+        const tier=state.tiers?.[state.votes.length];
+        const remaining=state.remaining?.[state.votes.length];
+        if(state.countGate && !state.votes.length) await state.countGate;
+        if (!remaining) return route.abort('failed');
+        return json({tier,remaining});
+      }
       case 'info':
         return json({
+          personalTierCounts: hash === '#tier-counts',
           ...task,
           ...defaults,
           ...(guidance && {onboarding: {
@@ -1011,6 +1019,51 @@ test('admin reviewers can change tiers, choose fresh or confirmation work and le
     expect(state.votes).toHaveLength(0);
   }
   await checkLayout(page);
+});
+
+test('personal tier totals decrement across releases and refresh on tier change and undo', async ({page})=>{
+  const state=await visit(page,'','open','#tier-counts');
+  state.tiers=[2,2,1];
+  state.remaining=[2,1,10032];
+  state.switchBatch=true;
+  const position=page.locator('#position');
+  await page.locator('#begin').click();
+  await expect(position).toHaveText('Tier 2 · 2 left');
+  await expect(position).toHaveAttribute('title',/including this one/);
+  await page.locator('#yes').click();
+  await expect(position).toHaveText('Tier 2 · 1 left');
+  expect(state.events.filter(e=>e.action==='tierRemaining')).toHaveLength(1);
+  await page.locator('#yes').click();
+  await expect(position).toHaveText('Tier 1 · 10,032 left');
+  await expect(page.locator('#workspace')).not.toContainText(/batch/i);
+  await checkLayout(page);
+  await page.locator('#undo').click();
+  await expect(position).toHaveText('Tier 2 · 1 left');
+  await page.locator('#undo').click();
+  await expect(position).toHaveText('Tier 2 · 2 left');
+  await page.locator('#pause').click();
+  await page.locator('#resume').click();
+  await expect(position).toHaveText('Tier 2 · 2 left');
+  await expect(page.locator('#photo')).toBeVisible();
+});
+
+test('personal tier totals never delay a photo or overwrite a different tier with a late count', async ({page})=>{
+  const state=await visit(page,'','open','#tier-counts');
+  state.tiers=[3,2,1];
+  state.remaining=[10,4,0];
+  let release;
+  state.countGate=new Promise(resolve=>{release=resolve;});
+  const position=page.locator('#position');
+  await page.locator('#begin').click();
+  await expect(position).toHaveText('Tier 3');
+  await expect(page.locator('#yes')).toBeEnabled();
+  await page.locator('#yes').click();
+  await expect(position).toHaveText('Tier 2 · 4 left');
+  release();
+  await page.locator('#yes').click();
+  await expect(position).toHaveText('Tier 1');
+  await expect(page.locator('#photo')).toBeVisible();
+  await expect(page.locator('#yes')).toBeEnabled();
 });
 
 test('multi-tier review shows the assigned tier while advancing, undoing and resuming',async({page,isMobile})=>{

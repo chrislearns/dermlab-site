@@ -44,7 +44,7 @@ header{min-height:clamp(76px,11svh,108px);border-bottom:1px solid var(--line);ga
 [data-drag=no] #cue{left:15px}
 [data-drag=yes] #cue{right:15px}
 .panel{min-width:0;max-width:475px;width:100%;align-self:center}
-.progress-label{gap:15px;margin-bottom:13px;color:#bcb6b2;font-size:14px;font-variant-numeric:tabular-nums}
+.progress-label{flex-wrap:wrap;gap:4px 15px;margin-bottom:13px;color:#bcb6b2;font-size:14px;font-variant-numeric:tabular-nums}
 .counter{display:flex;align-items:center;gap:11px;color:#e6e0db;font:500 11px/1.45 'SFMono-Regular',Consolas,monospace;letter-spacing:.105em;text-transform:uppercase}
 .counter:before{content:'';width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 14px #ff795150}
 h1,h2{font-size:clamp(48px,min(5cqw,7.7svh),76px);font-weight:430;line-height:1.01;letter-spacing:-.055em}
@@ -130,7 +130,8 @@ header{min-height:68px;padding-top:env(safe-area-inset-top)}
 #workspace{display:flex;flex-direction:column;justify-content:center;gap:0;align-items:stretch;max-width:520px;padding:16px 0 5px}
 .panel{display:contents}
 .progress{order:-1;margin:0 0 16px}
-.progress-label{font-size:13px;margin-bottom:10px}
+.progress-label{font-size:13px;margin-bottom:10px;column-gap:8px}
+#position{gap:6px;letter-spacing:.05em;font-variant-numeric:tabular-nums}
 .stage{height:clamp(185px,min(94cqw,calc(100svh - 416px)),510px);border-radius:20px;flex:auto;max-height:510px}
 h1{font-size:clamp(29px,8.45cqw,41px);line-height:1.09;text-align:center;margin:23px 0 18px;letter-spacing:-.048em}
 h1 em{display:inline;margin:0}

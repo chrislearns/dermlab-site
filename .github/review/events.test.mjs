@@ -95,14 +95,15 @@ test('signed delivery events are private, idempotent, order independent and link
   assert.doesNotMatch(JSON.stringify((await doc.get()).data()), /do not save/);
 });
 
-test('early delivery notifications attach to a batch receipt before the provider response arrives', async t => {
+for (const kind of ['batch-announcement', 'rejection'])
+test('early delivery notifications attach to the ' + kind + ' receipt before the provider response arrives', async t => {
   const {send}=await serve(t);
   const id=randomBytes(32).toString('hex');
   const email_id=randomUUID();
   const doc=db.doc('emailLog/'+id);
   const recipient='one@example.test';
-  const subject='New photos for Derm1M Review';
-  await doc.create({kind:'batch-announcement',recipient,subject});
+  const subject=kind==='rejection'?'An update on your DermLab application':'New photos for Derm1M Review';
+  await doc.create({kind,recipient,subject});
   const event={type:'email.delivered',created_at:new Date().toISOString(),data:{
     from:'DermLab <notifications@dermlab.ai>',to:[recipient],subject,email_id,tags:{dermlab_id:id},
   }};

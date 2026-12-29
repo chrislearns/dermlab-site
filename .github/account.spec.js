@@ -676,6 +676,47 @@ test('admins can confirm an exact attempt, inspect history and finish closed int
   await expect(dialog).toBeEmpty();
 });
 
+test('the rejection preview is private, editable and saved only with a confirmed decision', async ({page}) => {
+  const path='projects/signed/applications/sam';
+  await adminQueue(page,{[path]:applicant});
+  const dialog = reviewDialog(page);
+  await dialog.locator('summary').click();
+  await choose(page,'Reject');
+  const field=dialog.getByRole('textbox',{name:'Reason for the applicant'});
+  const preview=dialog.getByRole('region',{name:'Email preview'});
+  const submit=dialog.getByRole('button',{name:'Reject & email'});
+  await expect(field).toBeFocused();
+  await expect(preview).toContainText('sam@example.test');
+  await expect(preview).toContainText('unable to accept');
+  await field.fill('Please visit https://example.test');
+  await expect(submit).toBeDisabled();
+  await expect(dialog).toContainText('Use plain text');
+  await expect(preview).toBeHidden();
+  await choose(page,'Cancel');
+  await expect(field).toHaveCount(0);
+  await choose(page,'Reject');
+  await expect(field).toHaveValue('');
+  const reason='Please update your role & training dates.\nWe can review a new application after that.';
+  await field.fill(reason);
+  await expect(preview.locator('.reason-note p')).toHaveText(reason);
+  await expect(preview).toContainText('Your application to Members study');
+  await expect(preview).not.toContainText('Why this project?');
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  expect((await readState(page)).writes).toEqual([]);
+  await submit.click();
+  await expect(dialog).toContainText('Email requested.');
+  expect((await readState(page)).writes).toEqual([{path,data:{
+    status:'rejected',attempt:1,decidedBy:'sample',decidedAt:'server-time',
+    rejectionEmail:{templateId:3,projectName:'Members study',reason},
+  }}]);
+  await choose(page,'Rejected');
+  await dialog.locator('summary').click();
+  await expect(dialog).toContainText('Reason for the applicant');
+  await expect(dialog.locator('.review-copy')).toContainText('Please update your role');
+  await expect(field).toHaveCount(0);
+  await expect(submit).toHaveCount(0);
+});
+
 test('assigned reviewers see only their queue and lose the open view on removal', async ({ page }) => {
   const path = 'projects/restricted/applications/sam';
   await signIn(page, { profile, projects: [privateStudy, webStudy], records: {
@@ -692,7 +733,7 @@ test('assigned reviewers see only their queue and lose the open view on removal'
   await dialog.locator('summary').click();
   await expect(dialog).not.toContainText('Hidden');
   await choose(page, 'Reject');
-  await choose(page, 'Confirm rejection');
+  await choose(page, 'Reject & email');
   await expect(dialog).toContainText('Sam Patel was rejected.');
   expect((await readState(page)).writes[0]).toMatchObject({ path, data: { status: 'rejected', attempt: 1 } });
   await choose(page, 'Rejected');
@@ -1970,7 +2011,7 @@ test('approval badges carry a private count from the project switch through ever
   await project.getByRole('button',{name:'Review applications'}).click();
   await reviewDialog(page).locator('summary').click();
   await choose(page,'Reject');
-  await choose(page,'Confirm rejection');
+  await choose(page,'Reject & email');
   await expect(queue).toHaveCount(0);
   await choose(page,'Close');
   await expect(project.locator('.approval-badge')).toHaveCount(0);

@@ -1,3 +1,5 @@
+import { rejectionCopy } from './rejection-copy.mjs';
+
 // Only server-owned layouts and link destinations can be sent. The web
 // preview uses these same literal fields, rendered as text in the DOM.
 const sender = 'DermLab <notifications@dermlab.ai>';
@@ -23,11 +25,15 @@ function plainText(value, length, fallback) {
   return value.trim();
 }
 
-function render({ subject, title, intro, instructions, url, action, footer }) {
+function render({ subject, title, intro, reason, instructions, url, action, footer }) {
+  const note = reason
+    ? '<p style="margin:0 0 18px;padding:12px 16px;border-left:3px solid #ff855d;background:#faf8f4;overflow-wrap:anywhere">' +
+      '<strong>Reason</strong><br>' + htmlText(reason).replaceAll('\n', '<br>') + '</p>\n'
+    : '';
   return {
     from: sender,
     subject,
-    text: [title, intro, instructions, action + '\n' + url, 'The DermLab team', footer].join('\n\n'),
+    text: [title, intro, ...(reason ? ['Reason\n' + reason] : []), instructions, action + '\n' + url, 'The DermLab team', footer].join('\n\n'),
     html: `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${htmlText(subject)}</title></head>
@@ -38,7 +44,7 @@ function render({ subject, title, intro, instructions, url, action, footer }) {
 <tr><td style="padding:32px 6%;line-height:1.55">
 <h1 style="margin:0 0 16px;letter-spacing:-.7px;font-size:28px;line-height:1.15">${htmlText(title).replace('Derm1M Review', 'Derm1M&nbsp;Review').replace(' 🎉', '&nbsp;🎉')}</h1>
 <p style="margin:0 0 14px">${htmlText(intro)}</p>
-<p style="margin:0 0 24px">${htmlText(instructions)}</p>
+${note}<p style="margin:0 0 24px">${htmlText(instructions)}</p>
 <table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="background:#ff855d;border-radius:30px;mso-padding-alt:14px 24px">
 <a href="${htmlText(url)}" style="display:inline-block;padding:14px 24px;color:#1a1411;text-decoration:none;font-size:16px;line-height:20px;font-weight:bold">${htmlText(action)} &nbsp;→</a></td></tr></table>
 <p style="margin:25px 0 0">The DermLab team</p></td></tr>
@@ -78,6 +84,12 @@ export function approvalMessage(project, study = {}) {
   const instructions = 'Sign in with the account you used to apply.' + (next ? ' ' + next : '');
   const footer = 'You received this notice because you applied to a DermLab project.';
   return render({ subject, title, intro, instructions, url, action, footer });
+}
+
+export function rejectionMessage(project, notice) {
+  if (typeof project !== 'string' || !validProject.test(project)) throw Error('Invalid project');
+  const url = project === 'derm1m-review' ? dashboard + 'derm1m-review/' : dashboard + '?project=' + project;
+  return render({ ...rejectionCopy(notice), url });
 }
 
 export function batchNotice(project, study, size) {

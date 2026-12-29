@@ -9,7 +9,7 @@ import {
   getFirestore,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import { review } from './review.mjs?v=14';
+import { review } from './review.mjs?v=15';
 import { management } from './admin.mjs?v=11';
 import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=3';
 
@@ -84,7 +84,7 @@ function start() {
         method: 'POST',
         credentials: 'omit',
         cache: 'no-store',
-        priority: action === 'vote' ? 'high' : action === 'preview' || action === 'prefetch' ? 'low' : 'auto',
+        priority: action === 'vote' ? 'high' : ['preview','prefetch','tierRemaining'].includes(action) ? 'low' : 'auto',
         redirect: 'error',
         signal: AbortSignal.any([
           controller.signal,
@@ -109,6 +109,8 @@ function start() {
           status: response.status,
         });
       }
+      if (action === 'tierRemaining' && response.status === 204)
+        throw Object.assign(Error('Assignment changed'), { status: 409 });
       if (action === 'prefetch' && response.status === 204) return { previews: [] };
       if (action === 'tutorial') {
         if (response.headers.get('content-type') !== 'video/mp4') throw Error('Video unavailable.');

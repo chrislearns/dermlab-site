@@ -1,5 +1,6 @@
 import { describe, eligibleType } from './qualification.mjs?v=19';
-import { portrait } from './members.mjs?v=9';
+import { portrait } from './members.mjs?v=10';
+import { reasonLimit, rejectionCopy, validReason } from './rejection-copy.mjs?v=1';
 const states = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected', revoked: 'Revoked' };
 
 function node(tag, text = '', style = '') {
@@ -38,7 +39,54 @@ function submission(data) {
   data.questions.forEach((question, i) => {
     copy.append(node('strong', question), node('p', data.answers[i] || 'No answer provided.'));
   });
+  if (data.status === 'rejected' && data.rejectionEmail?.reason)
+    copy.append(node('strong', 'Reason for the applicant'), node('p', data.rejectionEmail.reason));
   return copy;
+}
+
+function rejectionEditor(project, data) {
+  const panel = node('div', '', 'rejection-editor');
+  const label = node('label', 'Reason for the applicant');
+  const field = node('textarea');
+  field.rows = 3;
+  field.maxLength = reasonLimit;
+  field.placeholder = 'Explain the decision or leave blank for the standard email.';
+  label.append(field);
+  const hint = node('small', 'The applicant will see what you write.');
+  const counter = node('span');
+  hint.append(counter);
+  const problem = node('p', '', 'reason-problem');
+  problem.setAttribute('role', 'alert');
+  const preview = node('section', '', 'decision-preview');
+  preview.setAttribute('aria-label', 'Email preview');
+  const header = node('div', 'Email preview');
+  header.append(node('span', data.email));
+  const body = node('div');
+  preview.append(header, body);
+  panel.append(label, hint, problem, preview);
+  let notice;
+  function render() {
+    const reason = field.value.trim();
+    counter.textContent = field.value.length + ' / ' + reasonLimit;
+    notice = undefined;
+    preview.hidden = !validReason(reason);
+    field.setAttribute('aria-invalid', String(preview.hidden));
+    problem.textContent = preview.hidden ? 'Use plain text without links, email addresses or special control characters.' : '';
+    body.replaceChildren();
+    if (preview.hidden) return;
+    notice = { templateId: 3, projectName: project.name, reason };
+    const copy = rejectionCopy(notice);
+    body.append(node('small', copy.subject), node('strong', copy.title), node('p', copy.intro));
+    if (reason) {
+      const note = node('div', '', 'reason-note');
+      note.append(node('strong', 'Reason'), node('p', copy.reason));
+      body.append(note);
+    }
+    body.append(node('p', copy.instructions), node('span', copy.action + ' →'),
+      node('p', 'The DermLab team'), node('small', copy.footer));
+  }
+  render();
+  return { panel, field, render, get notice() { return notice; } };
 }
 
 export function applicationReview(api, canApproveOwn = () => false, members, badges) {
@@ -160,8 +208,7 @@ export function applicationReview(api, canApproveOwn = () => false, members, bad
         const question = node('strong', own ? 'Approve your own application for ' + project.name + '?' :
           (accept ? 'Accept ' : 'Reject ') + person + ' for ' + project.name + '?');
         const independent = accept && data.institution === 'Independent';
-        const consequence = node('small', accept ? 'Check the applicant’s role and eligibility before granting project access.' :
-          'They may apply again if eligible.');
+        const editor = accept ? null : rejectionEditor(project, data);
         const prompt = node('div');
         prompt.append(question);
         const check = document.createElement('input');
@@ -170,20 +217,28 @@ export function applicationReview(api, canApproveOwn = () => false, members, bad
           check.type = 'checkbox';
           confirmation.append(check, 'I checked this independent contributor’s experience and eligibility for this project.');
           prompt.append(confirmation);
-        } else prompt.append(consequence);
+        } else if (editor) {
+          prompt.className = 'rejection-prompt';
+          prompt.append(editor.panel);
+        } else prompt.append(node('small', 'Check the applicant’s role and eligibility before granting project access.'));
         const cancel = action('Cancel', () => { options(); controls.firstChild.focus(); });
-        const commit = action(accept ? 'Confirm acceptance' : 'Confirm rejection', async () => {
+        const commit = action(accept ? 'Confirm acceptance' : 'Reject & email', async () => {
           if (saving || loading || !current() || !row.isConnected || (independent && !check.checked)) return;
+          if (editor) {
+            editor.render();
+            if (!editor.notice) return editor.field.focus();
+            editor.field.disabled = true;
+          }
           saving = true;
           const buttons = dialog.querySelectorAll('button:enabled:not(.review-close)');
           for (const button of buttons) button.disabled = true;
           warning.textContent = 'Saving…';
           try {
-            await api.decide(project.id, doc.id, user, outcome, data.attempt, independent && check.checked);
+            await api.decide(project.id, doc.id, user, outcome, data.attempt, independent && check.checked, editor?.notice);
             if (!current()) return;
             badges.refresh(project.id);
             row.remove();
-            notice.textContent = person + ' was ' + outcome + '.' +
+            notice.textContent = person + ' was ' + outcome + '.' + (editor ? ' Email requested.' : '') +
               (!list.childElementCount && more.hidden ? ' No pending applications.' : '');
             notice.tabIndex = -1;
             notice.focus();
@@ -200,8 +255,12 @@ export function applicationReview(api, canApproveOwn = () => false, members, bad
           commit.disabled = true;
           check.onchange = () => { commit.disabled = saving || !check.checked; };
         }
+        if (editor) editor.field.oninput = () => {
+          editor.render();
+          commit.disabled = saving || !editor.notice;
+        };
         controls.replaceChildren(prompt, commit, cancel);
-        cancel.focus();
+        (editor?.field || cancel).focus();
       }
       options();
       return row;

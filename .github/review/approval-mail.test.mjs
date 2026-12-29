@@ -337,3 +337,93 @@ test('historical approvals require an operator receipt, a current approval and v
     assert.equal(f.sent.length, Number(change === 'valid'));
   }
 });
+
+async function rejected(reason = 'Update your role & dates.\nUse <current> training details.') {
+  const f = await fixture();
+  const rejectionEmail = { templateId: 3, projectName: 'Study & Research', reason };
+  await f.settings.update({ rejectionSince: new Date(f.services.now() - 1500) });
+  await f.entry.update({ status: 'rejected', rejectionEmail });
+  const job = { ...f.job, decision: 'rejected' };
+  const id = approvalId(job);
+  return { ...f, job, id, rejectionEmail, deliver: () => deliverApproval(db, job, f.services) };
+}
+
+test('only confirmed new rejections queue a single template 3 message for the verified applicant', async () => {
+  const f = await rejected();
+  assert.notEqual(f.key, f.id);
+  await Promise.all([f.queue(), f.queue()]);
+  assert.deepEqual([...f.jobs], [[f.id, f.job]]);
+  const task = taskDefinition(f.id, { ...f.job, reason: 'never sent', to: 'other@example.test' });
+  assert.deepEqual(JSON.parse(Buffer.from(task.httpRequest.body, 'base64')), f.job);
+  assert.throws(() => taskDefinition(f.key, f.job));
+  assert.throws(() => approvalId({ ...f.job, decision: 'pending' }));
+  assert.equal(await f.run(), 'ignored');
+  await Promise.all([f.deliver(), f.deliver()]);
+  assert.equal(f.sent.length, 1);
+  const [id, to, project, msg] = f.sent[0];
+  assert.deepEqual([id, to, project], [f.id, f.account.email, f.job.project]);
+  assert.equal(msg.subject, 'An update on your DermLab application');
+  assert.match(msg.html, /Study &amp; Research/);
+  assert.match(msg.html, /role &amp; dates\.<br>Use &lt;current&gt;/);
+  assert.ok(msg.text.includes(f.rejectionEmail.reason));
+  assert.doesNotMatch(msg.html, /never sent|<current>|approved for|Welcome to/);
+  assert.equal(await f.queue(), 'duplicate');
+  const audit = (await db.doc('emailLog/' + id).get()).data();
+  assert.equal(audit.kind, 'rejection');
+  assert.equal(audit.templateId, 3);
+  assert.equal(audit.attempt, 2);
+  assert.equal(audit.html, msg.html);
+  assert.equal(audit.status, 'submitted');
+  assert.equal((await f.quota.get()).get('reservations').length, 1);
+});
+
+test('a blank reason omits the note and quota delays use the normal retry path', async () => {
+  const f = await rejected('');
+  await f.queue();
+  await f.quota.set({ reservations: Array(100).fill(f.services.now()) });
+  assert.equal(await f.deliver(), 'limited');
+  assert.equal(f.sent.length, 0);
+  f.advance(86400001);
+  assert.equal(await f.deliver(), 'submitted');
+  const msg = f.sent[0][3];
+  assert.match(msg.text, /unable to accept/);
+  assert.doesNotMatch(msg.html + msg.text, /Reason|undefined|🎉/);
+});
+
+test('no historical, disabled, unsigned, or unsafe rejection is enqueued', async () => {
+  const f = await rejected();
+  await f.settings.set({ enabled: true, since: new Date(1) });
+  assert.equal(await f.queue(), 'ignored');
+  await f.settings.update({ rejectionSince: new Date(f.services.now()) });
+  assert.equal(await f.queue(), 'ignored');
+  await f.settings.update({ rejectionSince: new Date(1), enabled: false });
+  assert.equal(await f.queue(), 'ignored');
+  await f.settings.update({ enabled: true });
+  for (const reason of ['https://example.test', 'me@example.test', 'x'.repeat(601), '\u202e', false]) {
+    await f.entry.update({ 'rejectionEmail.reason': reason });
+    assert.equal(await f.queue(), 'ignored');
+  }
+  await f.entry.update({ rejectionEmail: null });
+  assert.equal(await f.queue(), 'ignored');
+  assert.equal(f.jobs.size, 0);
+});
+
+test('a reapplication or changed decision, account, address or project suppresses delayed rejection mail', async () => {
+  for (const change of [
+    f => f.entry.update({ attempt: 3, status: 'pending' }),
+    f => f.entry.update({ attempt: 3, status: 'rejected' }),
+    f => f.entry.update({ status: 'accepted' }),
+    f => f.entry.update({ decidedAt: new Date() }),
+    f => f.settings.update({ rejectionSince: new Date() }),
+    f => f.root.update({ status: 'archived' }),
+    f => (f.account.disabled = true),
+    f => (f.account.emailVerified = false),
+    f => (f.account.email = 'different@example.test'),
+  ]) {
+    const f = await rejected();
+    assert.equal(await f.queue(), 'queued');
+    await change(f);
+    assert.equal(await f.deliver(), 'suppressed');
+    assert.equal(f.sent.length, 0);
+  }
+});

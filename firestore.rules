@@ -352,16 +352,30 @@ service cloud.firestore {
           return adminGrant() && request.resource.data.status == 'accepted' &&
             get(/databases/$(database)/documents/projectAdmins/$(uid)).data.get('canApproveOwnApplications', false) == true;
         }
+        function rejection(a) {
+          let config = get(/databases/$(database)/documents/approvalMail/settings).data;
+          let email = a.rejectionEmail;
+          // A saved rejection and its applicant-facing reason are one immutable decision.
+          // Do not accept a promise of email before the private worker is ready.
+          return config.enabled == true && config.rejectionSince is timestamp &&
+            config.rejectionSince < request.time &&
+            a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy', 'rejectionEmail']) &&
+            email is map && email.keys().hasOnly(['templateId', 'projectName', 'reason']) &&
+            email.templateId == 3 && email.projectName == get(root()).data.name &&
+            email.reason is string && email.reason.size() <= 600 &&
+            !email.reason.matches('(?is).*(https?:|www\\.|@|[\\x00-\\x09\\x0b-\\x1f\\x7f\\x{202a}-\\x{202e}\\x{2066}-\\x{2069}]|\\b[\\w-]+\\.[a-z]{2,}\\b).*');
+        }
         function decision() {
           let a = request.resource.data;
           return resource.data.status == 'pending' && get(root()).data.status == 'active' &&
-            (a.status == 'rejected' || (a.status == 'accepted' &&
-              !canReplace(resource.data) && a.qualification.type in get(root()).data.eligibleUserTypes)) && a.decidedBy == request.auth.uid &&
-            a.decidedAt == request.time &&
-            (a.status == 'accepted' && resource.data.institution == 'Independent'
-              ? a.independentReview == true &&
-                a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy', 'independentReview'])
-              : a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy']));
+            a.decidedBy == request.auth.uid && a.decidedAt == request.time &&
+            (a.status == 'rejected' ? rejection(a) :
+              a.status == 'accepted' && !canReplace(resource.data) &&
+              a.qualification.type in get(root()).data.eligibleUserTypes &&
+              (resource.data.institution == 'Independent'
+                ? a.independentReview == true &&
+                  a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy', 'independentReview'])
+                : a.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy'])));
         }
         // Project removal is restricted to the audited membership service.
         allow create: if verified() && request.auth.uid == uid &&

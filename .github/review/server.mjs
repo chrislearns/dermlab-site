@@ -30,6 +30,7 @@ const actions = new Set([
   'tutorialProgress',
   'acknowledge',
   'next',
+  'tierRemaining',
   'image',
   'prefetch',
   'preview',
@@ -215,7 +216,7 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
         res.end(JSON.stringify(result));
         return;
       }
-      background = input.action === 'prefetch' || input.action === 'preview';
+      background = ['prefetch', 'preview', 'tierRemaining'].includes(input.action);
       const result = await perform(user, input);
       await log(input.action, input.project);
       if (input.action === 'tutorial') {

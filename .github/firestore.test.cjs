@@ -28,6 +28,7 @@ before(async () => {
   service = db => projects(db, sdk);
   await env.withSecurityRulesDisabled(async context => {
     const seed = context.firestore();
+    await setDoc(doc(seed, 'approvalMail', 'settings'), { enabled:true, rejectionSince:new Date(1000) });
     await setDoc(doc(seed, 'projectAdmins', 'admin'), { createdAt: serverTimestamp() });
     for (const uid of ['admin','lead','reviewer','reader']) await setDoc(ref(seed,uid),profile());
   });
@@ -273,12 +274,13 @@ test('reapplication requires continued eligibility, an exact archive and a fresh
   await assertFails(api.apply(id, who));
   await admin.invite(id, who.uid);
   await api.apply(id, who);
-  await admin.decide(id, who.uid, identity('admin'), 'rejected', 1);
+  await admin.decide(id, who.uid, identity('admin'), 'rejected', 1, false,
+    {templateId:3,projectName:'Research',reason:'Please confirm your training.'});
   const db = user(who.uid);
   const target = entry(db, id, who.uid);
   const prior = (await getDoc(target)).data();
   const archived = doc(target, 'history', '1');
-  const { decidedBy, decidedAt, ...submitted } = prior;
+  const { decidedBy, decidedAt, rejectionEmail, ...submitted } = prior;
   const next = { ...submitted, status: 'pending', attempt: 2, submittedAt: serverTimestamp() };
   await assertFails(setDoc(target, next));
   await assertFails(setDoc(archived, prior));
@@ -294,11 +296,43 @@ test('reapplication requires continued eligibility, an exact archive and a fresh
   await assertFails(deleteDoc(archived));
   await assertFails(service(user('unrelated')).history(id, who.uid));
   await assertFails(admin.decide(id, who.uid, identity('admin'), 'accepted', 1));
-  await admin.decide(id, who.uid, identity('admin'), 'rejected', 2);
+  await admin.decide(id, who.uid, identity('admin'), 'rejected', 2, false,
+    {templateId:3,projectName:'Research',reason:''});
   await api.apply(id, who);
   assert.equal((await admin.history(id, who.uid)).size, 2);
   await admin.decide(id, who.uid, identity('admin'), 'accepted', 3);
   await assertFails(api.apply(id, who));
+});
+
+test('only the assigned reviewer or admin can attach an immutable applicant-facing reason to a rejection', async () => {
+  const id = 'rejection-mail';
+  const {api,who} = await applicant('rejection-person');
+  await admin.create(projectData(id));
+  await admin.update(id, open);
+  await api.apply(id, who);
+  const db = user('reviewer');
+  const target = entry(db, id, who.uid);
+  const notice = {templateId:3, projectName:'Research', reason:'Thank you.\nPlease update your role & reapply.'};
+  const decision = {status:'rejected',decidedBy:'reviewer',decidedAt:serverTimestamp(),rejectionEmail:notice};
+  await assertFails(updateDoc(target,decision));
+  await admin.assignReviewer(id,'reviewer');
+  for (const extra of [{reason:'x'.repeat(601)}, {reason:'\u202echo'}, {reason:'one\rheader'},
+    {reason:'https://example.test'}, {reason:'name@example.test'}, {reason:1}, {projectName:'Other'},
+    {templateId:1}, {to:'elsewhere@example.test'}, {actionUrl:'https://example.test'}])
+    await assertFails(updateDoc(target,{...decision,rejectionEmail:{...notice,...extra}}));
+  await assertFails(updateDoc(target,{...decision,status:'accepted'}));
+  await assertFails(updateDoc(target,{...decision,email:'someone@example.test'}));
+  await assertFails(updateDoc(target,{...decision,decidedBy:'admin'}));
+  await assertFails(updateDoc(target,{...decision,attempt:2}));
+  await assertFails(service(db).decide(id,who.uid,identity('reviewer'),'rejected',1));
+  await assertFails(updateDoc(entry(user(who.uid),id,who.uid),{...decision,decidedBy:who.uid}));
+  await assertSucceeds(updateDoc(target,decision));
+  assert.deepEqual((await api.getApplication(id,who.uid)).get('rejectionEmail'),notice);
+  await assertFails(getDoc(entry(user('reader'),id,who.uid)));
+  await assertFails(updateDoc(target,{'rejectionEmail.reason':'Edit'}));
+  await api.apply(id,who);
+  assert.equal((await getDoc(target)).get('rejectionEmail'),undefined);
+  assert.deepEqual((await getDoc(doc(target,'history','1'))).get('rejectionEmail'),notice);
 });
 
 test('project schedules are calendar days and require a start date', async () => {

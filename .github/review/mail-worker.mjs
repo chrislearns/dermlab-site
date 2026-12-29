@@ -32,7 +32,9 @@ export function taskDefinition(id, job, time) {
   const batchJob = Object.hasOwn(job, 'batch');
   if (id !== (batchJob ? batchMailId(job) : approvalId(job))) throw Error('Task mismatch');
   const { project, uid, attempt, task, batch, page } = job;
-  const body = batchJob ? { project, uid, task, batch, page } : { project, uid, attempt };
+  const body = batchJob ? { project, uid, task, batch, page } : {
+    project, uid, attempt, ...(job.decision === 'rejected' ? { decision: 'rejected' } : {}),
+  };
   return {
     ...(batchJob && time ? { scheduleTime: new Date(time).toISOString() } : {}),
     name: queuePath + '/' + id,

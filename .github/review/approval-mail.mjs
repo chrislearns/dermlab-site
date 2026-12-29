@@ -1,40 +1,46 @@
 import { createHash } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 
-import { approvalMessage, day, mailCapacity } from './mail-template.mjs';
+import { validRejection } from './rejection-copy.mjs';
+import { approvalMessage, rejectionMessage, day, mailCapacity } from './mail-template.mjs';
 export { approvalMessage };
 
 const retryWindow = 23 * 3_600_000;
 const validProject = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const validAccount = /^[A-Za-z0-9_-]{1,128}$/;
-export function approvalId({ project, uid, attempt }) {
+// Older approval jobs have no decision field. Keep their identifiers stable.
+export function approvalId({ project, uid, attempt, decision = 'accepted' }) {
   if (
     typeof project !== 'string' ||
     !validProject.test(project) ||
     typeof uid !== 'string' ||
     !validAccount.test(uid) ||
+    !['accepted', 'rejected'].includes(decision) ||
     !Number.isSafeInteger(attempt) ||
     attempt < 1
   )
     throw Error('Invalid approval');
   return createHash('sha256')
-    .update(JSON.stringify([project, uid, attempt, 'accepted']))
+    .update(JSON.stringify([project, uid, attempt, decision]))
     .digest('hex');
 }
 
-function isCurrent(data, config, attempt, catchUp = false) {
+function isCurrent(data, config, { attempt, decision = 'accepted' }, catchUp = false) {
+  const rejecting = decision === 'rejected';
+  const since = rejecting ? config?.rejectionSince : config?.since;
   return (
     config?.enabled === true &&
-    config.since?.toMillis() > 0 &&
-    data?.status === 'accepted' &&
+    since?.toMillis?.() > 0 &&
+    data?.status === decision &&
+    (!rejecting || (!catchUp && validRejection(data.rejectionEmail))) &&
     !data.revokedAt &&
     data.attempt === attempt &&
     Number.isSafeInteger(attempt) &&
     attempt > 0 &&
     !!data.decidedBy &&
     (catchUp
-      ? data.decidedAt?.toMillis() <= config.since.toMillis()
-      : data.decidedAt?.toMillis() > config.since.toMillis()) &&
+      ? data.decidedAt?.toMillis() <= since.toMillis()
+      : data.decidedAt?.toMillis() > since.toMillis()) &&
     data.decidedAt.toMillis() >= data.submittedAt?.toMillis()
   );
 }
@@ -54,8 +60,11 @@ export async function queueApproval(db, path, enqueue) {
   const [, project, , uid] = parts;
   const [entry, settings] = await db.getAll(db.doc(path), db.doc('approvalMail/settings'));
   const application = entry.data();
-  if (!isCurrent(application, settings.data(), application?.attempt)) return 'ignored';
-  const job = { project, uid, attempt: application.attempt };
+  const job = {
+    project, uid, attempt: application?.attempt,
+    ...(application?.status === 'rejected' ? { decision: 'rejected' } : {}),
+  };
+  if (!isCurrent(application, settings.data(), job)) return 'ignored';
   const id = approvalId(job);
   const log = db.doc('approvalMail/' + id);
   try {
@@ -111,11 +120,17 @@ export function deliverApproval(db, job, services) {
     prepare({ data, config, previous, address, root }) {
       // Only a provisioned receipt can cover an older approval.
       if (
-        !isCurrent(data, config, job.attempt, previous.catchUp === true) ||
+        !isCurrent(data, config, job, previous.catchUp === true) ||
         !data.decidedAt.isEqual(previous.decidedAt) ||
         data.email?.toLowerCase() !== address.toLowerCase()
       )
         return null;
+      if (job.decision === 'rejected') {
+        return {
+          message: rejectionMessage(job.project, data.rejectionEmail),
+          metadata: { kind: 'rejection', templateId: 3, attempt: job.attempt, decidedAt: data.decidedAt },
+        };
+      }
       return {
         message: approvalMessage(job.project, root),
         metadata: {

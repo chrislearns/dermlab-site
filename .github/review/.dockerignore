@@ -22,6 +22,7 @@
 !approval-mail.mjs
 !mail-worker.mjs
 !mail-template.mjs
+!rejection-copy.mjs
 !batch-mail.mjs
 !announcements.mjs
 !mail-events.mjs
