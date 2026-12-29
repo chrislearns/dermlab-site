@@ -10,6 +10,7 @@ import {
   guardInput,
   requireThat,
   timestamp,
+  versionRef,
 } from './batches.mjs';
 import { hash } from './policy.mjs';
 
@@ -47,14 +48,50 @@ export function lowerComments(item, tier) {
 
 const releasedBatches = (ctx, tx) => tx.get(ctx.ref.collection('batches')
   .where('status', 'in', ['open', 'paused', 'complete'])
-  .select('size', 'status', 'initialStep'));
+  .select('size', 'status', 'initialStep', 'version'));
+
+// Each nonterminal state of the pinned first-tier policy is reached after
+// a fixed number of votes. Group states by that depth and count via indexes.
+// No vote choices, photo identifiers or per-photo records leave the server.
+function firstTierSteps(first) {
+  const depths = new Map([[first.initial, 0]]);
+  const levels = [];
+  for (const [key, depth] of depths) {
+    (levels[depth] ??= []).push(key);
+    const state = first.states[key];
+    for (const next of [state.yes, state.no, state.unsure]) {
+      if (!Object.hasOwn(first.states, next)) continue;
+      conflict(!depths.has(next) || depths.get(next) === depth+1);
+      depths.set(next, depth+1);
+    }
+  }
+  return levels;
+}
+
+async function firstTierCounts(ctx, tx, docs) {
+  const active = docs.filter(doc => doc.get('status') !== 'complete');
+  const versions = [...new Set(active.map(doc => doc.get('version')))];
+  const definitions = versions.length ? await tx.getAll(...versions.map(v => versionRef(ctx.ref, v))) : [];
+  const steps = new Map(definitions.map(d => [d.get('version'), firstTierSteps(d.get('first'))]));
+  const byVotes = [0];
+  await eachBatch(active, async doc => {
+    const levels = steps.get(doc.get('version'));
+    await Promise.all(levels.map(async (keys, depth) => {
+      const query = doc.ref.collection('items').where('state.step', 'in', keys);
+      const n = (await tx.get(query.count())).data().count;
+      byVotes[depth] = (byVotes[depth] || 0) + n;
+    }));
+  });
+  return { stage:1, counts:{ byVotes, anyVotes:byVotes.slice(1).reduce((a, b) => a+b, 0) } };
+}
 
 // Cache only aggregates for a completed batch at its exact Firestore version.
 // Undo atomically reopens the batch, so a correction invalidates this entry.
 const completedCounts = new WeakMap();
 async function stageCounts(ctx, tx, stage) {
-  requireThat([0, 2, 3, 4].includes(stage), 400, 'Choose a stage with results.');
+  requireThat([0, 1, 2, 3, 4].includes(stage), 400, 'Choose a stage with results.');
   const releases = await releasedBatches(ctx, tx);
+  if (stage === 1) return firstTierCounts(ctx, tx, releases.docs);
   const counts = { yes: 0, no: 0, unsure: 0, excluded: 0 };
   if (!completedCounts.has(ctx.db)) completedCounts.set(ctx.db, new Map());
   const cache = completedCounts.get(ctx.db);

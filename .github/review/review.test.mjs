@@ -50,6 +50,8 @@ async function fixture(samplePercent = [0, 0], size = 1, bucket) {
   for (const name of ['a', 'b', 'c', 'd', 'e', 'resident', 'attending', 'admin']) {
     await profile(name).set({
       firstName: 'Test',
+      qualification: name.length === 1 ? { type: 'medical' } :
+        { type: name === 'resident' ? 'resident' : 'attending', specialty: 'Dermatology' },
       country: 'US', state: 'MD', phone: '+12025550123',
       lastName: name,
       agreement: { version: 2, acceptedAt: new Date() },
@@ -669,6 +671,7 @@ test('overlap is admin-only, pinned at release and cannot promote a role or over
   assert.deepEqual(updated.batches[0].extraTiers, extraTiers);
   assert.deepEqual(updated.extraTiers, []);
   await f.application('b').update({ 'qualification.type': 'resident' });
+  await f.profile('b').update({ qualification:{type:'resident',specialty:'Dermatology'} });
   const vote = await f.vote('resident', 'yes');
   const correction = await f.undo('resident', vote.vote);
   await f.submit('resident', 'image', correction);
@@ -715,6 +718,7 @@ test('a resident who saw an expired Tier 1 assignment never gets it in Tier 2', 
   await f.vote('a', 'unsure');
   await f.vote('b', 'unsure');
   await f.application('c').update({ 'qualification.type': 'resident' });
+  await f.profile('c').update({ qualification:{type:'resident',specialty:'Dermatology'} });
   const next = await f.submit('resident', 'next', { tier: 2 });
   assert.deepEqual(next, { cursor: null });
   await rejects(f.submit('resident', 'image', prior), 409);
@@ -734,6 +738,7 @@ test('late credit at a lower tier cannot unlock the same photo for the next tier
   assert.equal((await f.call('resident', 'info')).totals.creditOnly, 1);
   assert.deepEqual(await f.submit('resident', 'next'), { cursor: null });
   await f.application('c').update({ 'qualification.type': 'resident' });
+  await f.profile('c').update({ qualification:{type:'resident',specialty:'Dermatology'} });
   await f.vote('c', 'yes');
 });
 
@@ -748,6 +753,7 @@ test('an attending cannot repeat at Tier 3 or as an admin after viewing Tier 2 o
   await f.vote('resident', 'unsure');
   assert.deepEqual(await f.submit('attending', 'next'), { cursor: null });
   await f.application('c').update({ 'qualification.type': 'attending' });
+  await f.profile('c').update({ qualification:{type:'attending',specialty:'Dermatology'} });
   await f.vote('c', 'unsure');
   await db.collection('projectAdmins').doc(f.uid('attending')).set({ createdAt: new Date() });
   await f.submit('attending', 'acknowledge', { admin: true, revision: 1 });
@@ -2130,6 +2136,28 @@ test('the project breakdown counts each photo once through all tiers, admin revi
   await check(0);
 });
 
+test('Tier 1 groups active vote counts across releases without exposing decisions or counting an undo',async()=>{
+  const f=await fixture();
+  const options={allReleased:true,stage:1};
+  const check=async (byVotes,anyVotes)=>assert.deepEqual(await f.admin('progress',options),
+    {stage:1,counts:{byVotes,anyVotes}});
+  await rejects(f.call('a','progress',options));
+  await f.release();
+  await check([1,0,0,0],0);
+  await f.vote('a','yes');
+  await check([0,1,0,0],1);
+  await f.vote('b','no');
+  await check([0,0,1,0],1);
+  const lead=await f.vote('c','yes');
+  await check([0,0,0,1],1);
+  await f.admin('release',{batch:'01',confirm:'01',alongside:'00'});
+  await check([1,0,0,1],1);
+  await f.undo('c',lead.vote);
+  await check([1,0,1,0],1);
+  await f.vote('c','unsure');
+  await check([1,0,0,0],0);
+});
+
 test('stage details count prior-tier decisions once, including ties, conflicts, escalation and undo', async () => {
   const f = await fixture([100, 100]);
   const input = { allReleased:true, stage:2 };
@@ -2139,7 +2167,7 @@ test('stage details count prior-tier decisions once, including ties, conflicts, 
   };
   await rejects(f.call('a','progress', { ...input, admin:true }));
   await rejects(f.call('a','progress', input));
-  for (const stage of [1, 5, '2', null]) await rejects(f.admin('progress', { ...input, stage }), 400);
+  for (const stage of [-1, 5, '2', null]) await rejects(f.admin('progress', { ...input, stage }), 400);
   await rejects(f.admin('progress', { ...input, focus:'00' }), 400);
   await rejects(f.admin('progress', { stage:2 }), 400);
   await check(2);

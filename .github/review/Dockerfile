@@ -10,7 +10,7 @@ USER node
 CMD ["node", "mail-worker.mjs"]
 
 FROM dependencies AS review
-COPY server.mjs mail-events.mjs activity.mjs members.mjs invites.mjs leaderboards.mjs competitions.mjs profile-photos.mjs requirements.mjs batches.mjs review.mjs policy.mjs reports.mjs inspection.mjs images.mjs manifest.json captions.mjs captions.json ./
+COPY server.mjs mail-events.mjs activity.mjs members.mjs invites.mjs leaderboards.mjs competitions.mjs profile-photos.mjs requirements.mjs batches.mjs specialties.mjs review.mjs policy.mjs reports.mjs inspection.mjs images.mjs manifest.json captions.mjs captions.json ./
 RUN node --input-type=module -e "await import('./server.mjs')"
 USER node
 CMD ["node", "server.mjs"]

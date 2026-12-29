@@ -1,5 +1,6 @@
 import { FieldPath } from 'firebase-admin/firestore';
 import { activityPage } from './activity.mjs';
+import { specialtyName } from './specialties.mjs';
 import { memberContests } from './leaderboards.mjs';
 import { catalog, completeAccount, requireThat } from './batches.mjs';
 import { evaluateRequirements } from './requirements.mjs';
@@ -12,6 +13,13 @@ const thumbnail = doc => {
   const image = doc.data()?.thumbnail;
   return Buffer.isBuffer(image) ? image.toString('base64') : null;
 };
+
+function recency(profile, activity) {
+  const updated = profile?.updatedAt?.toMillis?.() || null;
+  const seen = activity?.get('lastAt')?.toMillis?.() || null;
+  return { lastActive: Math.max(seen || 0, updated || 0) || null,
+    profileUpdate: !!updated && (!seen || updated > seen) };
+}
 
 function summary(id, profile, application) {
   return {
@@ -29,11 +37,13 @@ export function projectMembers(db, projects = catalog) {
   return async (user, input) => {
     requireThat(user?.email_verified === true && user.email && validId(user.uid));
     const { project, member, after, portraits } = input;
+    const history = Object.hasOwn(input, 'activity');
+    const keys = history ? ['project','member','activity','after','from','until'] : ['project','member','after','portraits'];
     requireThat(typeof project === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(project) &&
-      Object.keys(input).every(key => ['project', 'member', 'after', 'portraits'].includes(key)) &&
+      Object.keys(input).every(key => keys.includes(key)) &&
       (portraits === undefined || (member === undefined && after === undefined && Array.isArray(portraits) &&
         portraits.length > 0 && portraits.length <= 50 && portraits.every(validId) && new Set(portraits).size === portraits.length)) &&
-      (member === undefined || (validId(member) && after === undefined)) &&
+      (history ? validId(member) : member === undefined || (validId(member) && after === undefined)) &&
       (after === undefined || validId(after)), 400, 'Invalid member request');
     const root = db.collection('projects').doc(project);
     const profiles = db.collection('profiles');
@@ -43,6 +53,8 @@ export function projectMembers(db, projects = catalog) {
         db.collection('projectAdmins').doc(user.uid), profiles.doc(user.uid), root,
       );
       requireThat(admin.exists && completeAccount(account.data()) && study.exists);
+      const canSeeActivity = admin.get('canBrowseSiteMembers') === true;
+      if (history) requireThat(canSeeActivity);
       const avatar = id => profiles.doc(id).collection('media').doc('avatar');
       async function pictures(ids) {
         if (!ids.length) return [];
@@ -56,18 +68,23 @@ export function projectMembers(db, projects = catalog) {
       if (member !== undefined) {
         const application = (await tx.get(applications.doc(member))).data();
         requireThat(active(application), 404, 'Member unavailable');
+        if (history) return activityPage(tx, db.collection('activityLog'), input);
         const ref = profiles.doc(member);
         const [profile, picture] = await tx.getAll(ref, avatar(member));
+        const [activity] = canSeeActivity ? await tx.getAll(db.collection('memberActivity').doc(member),
+          { fieldMask:['lastAt'] }) : [];
         const data = profile.data();
         const role = data?.qualification;
         return {
           ...summary(member, data, application),
+          ...(canSeeActivity ? recency(data, activity) : {}),
           contests: await memberContests(tx,root,member),
           applicationEmail: text(application.email),
           phone: text(data?.phone),
           country: text(data?.country),
           state: text(data?.state),
           city: text(data?.city),
+          specialty: specialtyName(role),
           institutionalEmail: text(role?.email),
           graduationMonth: Number.isInteger(role?.month) ? role.month : null,
           graduationYear: Number.isInteger(role?.year) ? role.year : null,
@@ -91,16 +108,19 @@ export function projectMembers(db, projects = catalog) {
       const tracking = !!task && !!evaluateRequirements({ root, ref }, task).results.watchTutorial;
       const pageFields = (collection, fieldMask) => page.length ?
         tx.getAll(...page.map(doc => collection.doc(doc.id)), { fieldMask }) : [];
-      const [current, avatars, receipts, totals] = await Promise.all([
-        pageFields(profiles, ['firstName', 'lastName', 'institution', 'qualification.type', 'qualification.other']),
+      const [current, avatars, receipts, totals, recent] = await Promise.all([
+        pageFields(profiles, ['firstName', 'lastName', 'institution', 'qualification.type', 'qualification.other',
+          ...(canSeeActivity ? ['updatedAt'] : [])]),
         pictures(page.map(doc => doc.id)),
         tracking && pageFields(ref.collection('acknowledgements'), ['requirements']),
         tracking && pageFields(ref.collection('totals'), ['count']),
+        canSeeActivity && pageFields(db.collection('memberActivity'), ['lastAt']),
       ]);
       return {
         ...(tracking ? { tracking: true } : {}),
         members: page.map((doc, i) => {
           const person = { ...summary(doc.id, current[i].data(), doc.data()), ...avatars[i] };
+          if (canSeeActivity) Object.assign(person, recency(current[i].data(), recent[i]));
           if (tracking) {
             // Use the same valid and grandfathered completions as the review gate.
             // Older reviewers can have votes without a current completion.
@@ -140,7 +160,7 @@ export function siteMembers(db) {
       }
       let docs;
       if (member) {
-        docs=await tx.getAll(profiles.doc(member),{fieldMask:[...select,'qualification.month','qualification.year']});
+        docs=await tx.getAll(profiles.doc(member),{fieldMask:[...select,'qualification.month','qualification.year','qualification.specialty','qualification.specialtyOther']});
         requireThat(docs[0].exists,404,'Member unavailable');
       } else {
         let page=profiles.orderBy(FieldPath.documentId()).select(...select);
@@ -155,15 +175,12 @@ export function siteMembers(db) {
       ]);
       const entries=page.map((doc,i)=>{
         const profile=doc.data();
-        const updated=profile.updatedAt?.toMillis?.()||null;
-        const seen=recent[i].get('lastAt')?.toMillis?.()||null;
         return {...summary(doc.id,profile,{}),country:text(profile.country),state:text(profile.state),
-          city:text(profile.city),thumbnail:thumbnail(photos[i]),lastActive:Math.max(seen||0,updated||0)||null,
-          profileUpdate:!!updated&&(!seen||updated>seen)};
+          city:text(profile.city),thumbnail:thumbnail(photos[i]),...recency(profile,recent[i])};
       });
       if(member){
         const q=docs[0].data().qualification;
-        return {...entries[0],graduationMonth:Number.isInteger(q?.month)?q.month:null,
+        return {...entries[0],specialty:specialtyName(q),graduationMonth:Number.isInteger(q?.month)?q.month:null,
           graduationYear:Number.isInteger(q?.year)?q.year:null};
       }
       return {members:entries,next:docs.length>size?page.at(-1).id:null};

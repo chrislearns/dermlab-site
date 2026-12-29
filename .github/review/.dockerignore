@@ -3,6 +3,7 @@
 !package-lock.json
 !server.mjs
 !batches.mjs
+!specialties.mjs
 !review.mjs
 !policy.mjs
 !reports.mjs
