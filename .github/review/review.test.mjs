@@ -1458,6 +1458,7 @@ test('leaderboard periods include the entire final Eastern day and switch withou
   assert.equal(winter.until,Date.parse('2027-02-01T05:00Z'));
   assert.equal(winter.endDate,'2027-01-31');
   assert.equal(winter.pointsPerPhoto,10);
+  assert.throws(()=>periods([{...winter,unsurePoints:-1}]));
   assert.throws(()=>periods([{...winter,sameTierPenalty:-1}]));
   assert.throws(()=>periods([{...winter,pointsPerPhoto:0}]));
   assert.throws(()=>periods([winter,winter]));
@@ -1652,6 +1653,9 @@ test('admin calendar manages dates, winners, upcoming eligibility and history wh
     await rejects(save({...edit,...values}),400);
   for (const pointsPerPhoto of [0,-1,1.2,'10',null,true,1000001])
     await rejects(save({...edit,pointsPerPhoto}),400);
+  for(const unsurePoints of [-1,1.5,'100',true,null,1000001])
+    await rejects(save({...edit,unsurePoints}),400);
+  await rejects(call('a','leaderboard',{unsurePoints:0}),400);
   for(const sameTierPenalty of [-1,1.5,'100',true,null,1000001])
     await rejects(save({...edit,sameTierPenalty}),400);
   await rejects(call('a','leaderboard',{sameTierPenalty:0}),400);
@@ -3323,4 +3327,124 @@ test('feedback pages break timestamp ties and skip non-decisions and paused work
   assert.equal((await f.admin('feedbackImage',{member:f.uid('a'),vote,revision:rev})).toString(),'fixture');
   assert.equal((await batch.collection('participants').doc(f.uid('a')).get()).exists,false);
   assert.equal((await f.ref.collection('totals').doc(f.uid('a')).get()).exists,false);
+});
+
+test('Unsure can be zero, restored or priced independently for a whole contest without changing votes',async()=>{
+  const f=await fixture();
+  const p=f.schedule[0];
+  Object.assign(p,{pointsPerPhoto:10,sameTierPenalty:100});
+  await f.ref.parent.parent.update({privacy:'unlisted'});
+  const votes=f.ref.collection('votes');
+  const write=db.batch();
+  const add=(id,uid,answer='yes',fields={})=>write.set(votes.doc(id),{
+    uid:f.uid(uid),batch:'00',photo:id,at:new Date(),active:true,answer,final:'yes',decisionActions:[id],...fields});
+  add('regular','a');
+  add('abstain','a','unsure');
+  add('late','a','unsure',{counted:false,photo:'closing',decisionActions:[],final:null});
+  add('closing','b');
+  add('pending','a','unsure',{final:null});
+  add('normalPending','a','yes',{final:null});
+  add('removed','a','unsure',{active:false});
+  add('only','c','unsure');
+  add('penalty','d','no',{sameTier:true});
+  add('other','d','unsure');
+  await write.commit();
+  const board=async name=>(await f.call(name,'leaderboard')).leaderboard;
+  const edit=async value=>{
+    const {revision,periods:[s]}=await f.admin('contestCalendar');
+    const {id,appearanceRevision,startDate,endDate,winners,prize,trophyRanks}=s;
+    return f.admin('saveCompetition',{revision,period:id,appearanceRevision,startDate,endDate,winners,prize,trophyRanks,
+      ...(value===undefined?{}:{unsurePoints:value})});
+  };
+  assert.deepEqual((await board('a')).personal,{score:30,pending:20,excluded:false});
+  const before=(await votes.get()).docs.map(doc=>doc.data());
+  await edit(0);
+  const result=await board('a');
+  assert.equal(result.unsurePoints,0);
+  assert.deepEqual(result.breakdown,{earned:10,lost:0,regular:1,unsure:2});
+  assert.deepEqual(result.personal,{score:10,pending:10,excluded:false});
+  assert.deepEqual(result.leaders.map(x=>[x.rank,x.score]),[[1,10],[1,10]]);
+  assert.equal((await board('c')).personal.score,0);
+  assert.equal((await board('d')).personal.score,-100);
+  const fields={project:f.project,task:'relevance'};
+  const guest=await leaderboardPreview(db,{...fields,schedule:f.schedule})(fields);
+  assert.deepEqual(guest.leaderboard.leaders.map(x=>[x.rank,x.score]),[[1,10],[1,10]]);
+  assert.doesNotMatch(JSON.stringify(guest),/unsure|member|firstName/);
+  assert.deepEqual((await board('admin')).leaders.find(r=>r.member===f.uid('a')).accuracy,{total:1,matches:1});
+  await edit();
+  assert.equal((await board('a')).unsurePoints,0);
+  await edit(5);
+  assert.deepEqual((await board('a')).personal,{score:20,pending:15,excluded:false});
+  await edit(10);
+  assert.deepEqual((await board('a')).personal,{score:30,pending:20,excluded:false});
+  await edit(25);
+  assert.deepEqual((await board('a')).personal,{score:60,pending:35,excluded:false});
+  assert.deepEqual((await votes.get()).docs.map(doc=>doc.data()),before);
+  const changes=await f.ref.collection('leaderboards').doc(p.id).collection('changes').get();
+  assert(changes.docs.some(doc=>doc.get('after.unsurePoints')===0));
+});
+
+test('old Unsure credits index once across pages, including pending, late and previously indexed photos',async()=>{
+  const f=await fixture();
+  const p=f.schedule[0];
+  Object.assign(p,{pointsPerPhoto:10});
+  const uid=f.uid('a');
+  const index=f.ref.collection('leaderboardIndex').doc('finalized-v1');
+  const score=f.ref.collection('leaderboards').doc(p.id).collection('participants').doc(uid);
+  const pending=index.collection('pending').doc(uid);
+  const write=db.batch();
+  write.set(index,{created:{id:'prior',time:new Date(2000)},metricsReady:true});
+  write.set(score,{score:155,unsure:1,penalties:1});
+  write.set(pending,{score:1});
+  for(let i=0;i<156;i++){
+    const photo='p'+i;
+    write.set(f.ref.collection('votes').doc(photo),{uid,active:true,answer:'unsure',at:new Date(1000),batch:'00',photo,counted:i!==1});
+    write.set(index.collection('photos').doc('00-'+photo),{credits:[uid],bucket:i===0?'pending':p.id,
+      ...(i===2?{unsure:[uid]}:{})});
+  }
+  write.set(f.ref.collection('votes').doc('withdrawn'),{uid,active:false,answer:'unsure',at:new Date(1000),batch:'00',photo:'p7'});
+  await write.commit();
+  const board=async()=>(await f.call('a','leaderboard')).leaderboard;
+  assert.equal((await board()).personal.score,1550);
+  assert.equal((await index.get()).get('unsureReady'),false);
+  const edit={period:p.id,revision:0,appearanceRevision:0,startDate:'2000-01-01',endDate:p.endDate,
+    winners:1,trophyRanks:[1],prize:'Gift',unsurePoints:0};
+  await rejects(f.admin('saveCompetition',edit),409);
+  const settings=await f.admin('contestCalendar');
+  assert.equal(settings.periods[0].unsurePoints,10);
+  assert.equal((await index.get()).get('unsureReady'),true);
+  assert.deepEqual((await score.get()).data(),{score:155,unsure:155,penalties:1});
+  assert.deepEqual((await pending.get()).data(),{score:1,unsure:1});
+  await f.admin('saveCompetition',edit);
+  const zero=await board();
+  assert.equal(zero.personal.pending,0);
+  assert.equal(zero.personal.score,0);
+  assert.equal(zero.leaders.length,0);
+  assert.equal((await score.get()).get('unsure'),155);
+});
+
+test('Unsure follows finalization to the next period and undo moves it back to pending at that period’s rate',async()=>{
+  const f=await fixture();
+  const schedule=periods([{...contests[0],project:f.project,unsurePoints:0},
+    {...contests[0],project:f.project,startsAt:contests[0].endsBefore,endsBefore:'2027-03-01T00:00:00-05:00',unsurePoints:3}]);
+  const boundary=contests[0].until;
+  let now=boundary-1;
+  const run=createService({db,projects:f.projects,store:f.store,schedule,clock:()=>now});
+  const board=async()=>(await run({uid:f.uid('a'),email:'user@example.test',email_verified:true},
+    {project:f.project,task:'relevance',action:'leaderboard'})).leaderboard;
+  const votes=f.ref.collection('votes');
+  const first=votes.doc('unsure'),last=votes.doc('final');
+  await first.set({uid:f.uid('a'),batch:'00',photo:'one',answer:'unsure',at:new Date(now),active:true});
+  assert.equal((await board()).personal.pending,0);
+  now+=100;
+  assert.equal((await board()).personal.pending,3);
+  const final={decisionActions:['unsure','final'],final:'no'};
+  await first.update(final);
+  await last.set({uid:f.uid('b'),batch:'00',photo:'one',answer:'no',at:new Date(now),active:true,...final});
+  assert.deepEqual((await board()).personal,{score:3,pending:0,excluded:false});
+  await first.update({final:null,decisionActions:[]});
+  await last.update({active:false,undoneAt:new Date(now+1)});
+  assert.deepEqual((await board()).personal,{score:0,pending:3,excluded:false});
+  await first.update({active:false,undoneAt:new Date(now+2)});
+  assert.deepEqual((await board()).personal,{score:0,pending:0,excluded:false});
 });

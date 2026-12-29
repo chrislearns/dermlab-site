@@ -7,6 +7,7 @@ const summary = (p) =>
     winners(p.winners),
     (p.pointsPerPhoto ?? 1).toLocaleString() + (p.pointsPerPhoto === 1 ? ' point' : ' points') + ' per photo',
     p.sameTierPenalty ? '−' + p.sameTierPenalty.toLocaleString() + ' per same-tier overturn' : 'No deduction',
+    (p.unsurePoints ?? p.pointsPerPhoto ?? 1).toLocaleString() + ' for Unsure',
     p.prize,
   ].join(' · ');
 const after = (day) => new Date(Date.parse(day + 'T00:00Z') + 86400000).toISOString().slice(0, 10);
@@ -80,6 +81,11 @@ export function manageCompetitions(host, send, refresh, initialId) {
     try {
       calendar = await send({ action: 'contestCalendar' });
       if (!active(run)) return;
+      if (calendar.preparingUnsure) {
+        notice.textContent='Preparing historical Unsure credits…';
+        setTimeout(()=>{ if (active(run)) show(id,confirmation); },700);
+        return;
+      }
       const chosen = calendar.periods.find((p) => p.id === id);
       if (chosen && chosen.status !== 'past') return edit(chosen);
       notice.textContent = confirmation;
@@ -148,15 +154,23 @@ export function manageCompetitions(host, send, refresh, initialId) {
     points.min = '1';
     points.max = '1000000';
     points.step = '1';
+    const [uncertain, unsure] = field('Points for Unsure','number',p?.unsurePoints ?? points.value);
+    unsure.min='0';
+    unsure.max='1000000';
+    unsure.step='1';
+    let linked = unsure.value === points.value;
+    points.oninput=()=>{ if (linked) unsure.value=points.value; };
+    unsure.oninput=()=>{ linked=false; };
+    unsure.setAttribute('aria-describedby','deduction-rule');
     const scoring = el('div', '', 'competition-dates scoring-fields');
     const [deduction, penalty] = field('Same-tier deduction', 'number', p?.sameTierPenalty ?? 0);
     penalty.min = '0';
     penalty.max = '1000000';
     penalty.step = '1';
     penalty.setAttribute('aria-describedby', 'deduction-rule');
-    const rule = el('p', 'Enter the points to subtract for each finalized same-tier overturn. Use 0 to turn off deductions.');
+    const rule = el('p', 'Use 0 to give Unsure no points. The deduction applies only to finalized same-tier overturns.');
     rule.id = 'deduction-rule';
-    scoring.append(unit, deduction);
+    scoring.append(unit, uncertain, deduction, number);
     const [reward, prize] = field('Prize per winner', 'text', p?.prize || 'Dermatology Surprise Gift Box');
     prize.maxLength = 68;
     const medals = el('fieldset');
@@ -192,7 +206,6 @@ export function manageCompetitions(host, send, refresh, initialId) {
       scoring,
       rule,
       ...(live ? [el('p', 'Scoring changes recalculate this entire competition.')] : []),
-      number,
       reward,
       medals,
       el('p', 'Trophies recognize places independently of prizes. Review any ties before awarding gifts.'),
@@ -230,6 +243,7 @@ export function manageCompetitions(host, send, refresh, initialId) {
           endDate: endField.value,
           winners: Number(count.value),
           pointsPerPhoto: Number(points.value),
+          unsurePoints: Number(unsure.value),
           sameTierPenalty: Number(penalty.value),
           prize: prize.value.trim(),
           trophyRanks: Array.from(ranks.querySelectorAll(':checked'), (n) => Number(n.value)),
@@ -240,7 +254,8 @@ export function manageCompetitions(host, send, refresh, initialId) {
       status.textContent = 'Saving…';
       try {
         if (!cancel && calendar.periods.some((period) =>
-          period.pointsPerPhoto === undefined || period.sameTierPenalty === undefined)) {
+          period.pointsPerPhoto === undefined || period.sameTierPenalty === undefined ||
+          (data.unsurePoints !== data.pointsPerPhoto && period.unsurePoints === undefined))) {
           throw Object.assign(new Error(), {
             display: 'The scoring update is being published. Reopen the manager in a few minutes.',
           });

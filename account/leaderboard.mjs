@@ -1,5 +1,5 @@
-import { manageCompetitions } from './competitions.mjs?v=2';
-import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=4';
+import { manageCompetitions } from './competitions.mjs?v=3';
+import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=5';
 import { portrait } from './members.mjs?v=4';
 
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';
@@ -212,8 +212,13 @@ function scoreDetails(board) {
   const chip = (style, label, explanation) =>
     details.append(infoChip('point-change ' + style, label, explanation));
   const credits = earned / rate, deductions = penalty ? lost / penalty : 0;
-  chip('earned', '+' + format(earned), format(credits) + (credits === 1 ? ' finalized credit' : ' finalized credits') +
-    ' × ' + format(rate) + (rate === 1 ? ' point.' : ' points.') + ' Unsure and late votes count.');
+  const split = board.unsurePoints != null && board.unsurePoints !== rate;
+  const explanation = split
+    ? format(board.breakdown.regular) + ' regular × ' + format(rate) + ' + ' +
+      format(board.breakdown.unsure) + ' Unsure × ' + format(board.unsurePoints) + ' points. Includes late votes.'
+    : format(credits) + (credits === 1 ? ' finalized credit' : ' finalized credits') +
+      ' × ' + format(rate) + (rate === 1 ? ' point.' : ' points.') + ' Unsure and late votes count.';
+  chip('earned', '+' + format(earned), explanation);
   chip('deducted', '−' + format(lost), penalty
     ? format(deductions) + (deductions === 1 ? ' same-tier overturn' : ' same-tier overturns') +
       ' × ' + format(penalty) + ' points deducted. Only finalized photos count. Higher-tier changes carry no penalty.'
@@ -466,7 +471,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
     const same = shown && board.endsAt === shown.endsAt && board.id === shown.id;
     const previous = same ? shown.leaders.length : 0;
     shown = board;
-    const help = (n) => pendingHelp(host, n, invite, board.pointsPerPhoto ?? 1, board.sameTierPenalty);
+    const help = (n) => pendingHelp(host, n, invite, board.pointsPerPhoto ?? 1, board.sameTierPenalty, board.unsurePoints);
     const more = board.leaders.length > 0 || !!board.comparison;
     const paged = board.next || board.leaders.length > 25;
     modal.setAttribute('aria-label', paged ? 'Leaderboard' : 'Top 25 reviewers');

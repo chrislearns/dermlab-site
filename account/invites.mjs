@@ -119,16 +119,18 @@ export function inviteFriend(host, send, target) {
   load();
 }
 
-export function pendingHelp(host, points, invite, rate, penalty) {
+export function pendingHelp(host, points, invite, rate, penalty, unsureRate = rate) {
+  const special = unsureRate !== rate;
+  const units = n => n.toLocaleString() + (n === 1 ? ' point' : ' points');
+  const credit = special ? 'Late votes use the rate for their answer. ' : 'Unsure and late votes count too. ';
   const dialog = modal(host, 'How do I get these points?', 'point-help');
   dialog.append(
     el('strong', '+' + points.toLocaleString() + ' pending', 'pending-total'),
     el(
       'p',
-      'This competition awards ' +
-        rate.toLocaleString() +
-        (rate === 1 ? ' point' : ' points') +
-        ' per eligible photo. Your pending total is an estimate at this rate.',
+      special
+        ? 'This estimate uses ' + units(rate) + ' per eligible Yes or No and ' + units(unsureRate) + ' per Unsure.'
+        : 'This competition awards ' + units(rate) + ' per eligible photo. Your pending total is an estimate at this rate.',
     ),
     el(
       'p',
@@ -137,9 +139,9 @@ export function pendingHelp(host, points, invite, rate, penalty) {
     el(
       'p',
       penalty
-        ? 'Unsure and late votes count too. A finalized same-tier overturn earns no credit and deducts ' +
+        ? credit + 'A finalized same-tier overturn earns no credit and deducts ' +
           penalty.toLocaleString() + ' points. A higher-tier change alone carries no penalty.'
-        : 'Unsure and late votes count too. You lose the points for a photo if you undo your vote or reviewers at the same stage overturn it.',
+        : credit + 'You lose the points for a photo if you undo your vote or reviewers at the same stage overturn it.',
     ),
     button(
       'Invite a friend',
