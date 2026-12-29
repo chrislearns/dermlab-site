@@ -3,13 +3,14 @@ import { directoryPath, inAppPath, projectId, routeKey, routePath } from './proj
 import { dermLabApp } from './firebase-app.mjs?v=1';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
+import { messages } from './messages.mjs?v=2';
 import { approvalBadges } from './approval-badges.mjs?v=3';
-import { projects } from './projects.mjs?v=22';
+import { projects } from './projects.mjs?v=23';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=2';
 import { discovery } from './discovery.mjs?v=32';
 import { overview } from './overview.mjs?v=21';
-import { applicationReview } from './reviews.mjs?v=22';
+import { applicationReview } from './reviews.mjs?v=23';
 import { memberDirectory } from './members.mjs?v=10';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
@@ -44,6 +45,7 @@ async function initialize() {
     () => canBrowseSiteMembers, () => canModerateMembers);
   get('site-members').onclick = () => members.open(null);
   const badges = approvalBadges(api);
+  const inbox = messages(database);
   const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications, members, badges);
   const showProjects = overview(api, project => {
     if (isAdmin && adminView && auth.currentUser) reviews.open(project, auth.currentUser);
@@ -168,7 +170,8 @@ async function initialize() {
     get('personal-view').setAttribute('aria-pressed', String(!adminView));
     get('my-projects').textContent = isAdmin ? 'Home' : 'My projects';
     get('profile-label').textContent = isAdmin ? 'Profile' : 'Edit profile';
-    for (const link of get('tabs').children) {
+    inbox.bind(savedProfile && !loading ? user : null, id);
+    for (const link of get('tabs').querySelectorAll('a')) {
       const tab = link.id === 'my-projects' ? '#home' : link.hash;
       link.hidden = ['#home', '#edit'].includes(tab) !== !!savedProfile;
       if (!id && !directory && !proposing && tab === current) link.setAttribute('aria-current', 'page');
@@ -364,6 +367,7 @@ async function initialize() {
   };
 
   onAuthStateChanged(auth, async user => {
+    inbox.bind(null);
     if (user) void track(user, 'session');
     const active = ++revision;
     const initial = active === 1;

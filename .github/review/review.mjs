@@ -60,7 +60,7 @@ function availability(item, leases, now) {
   return readyKey(item.tier, when, item.id);
 }
 function setReady(tx, s, slot, ready) {
-  tx.update(queueRef(s.ref, slot), { [queueField(slot)]: ready });
+  tx.update(queueRef(s.ref, slot), { [queueField(slot)]: ready, changedAt: timestamp() });
 }
 
 function answered(s, person, slot, value) {
@@ -308,6 +308,7 @@ async function info(ctx, input) {
       tasks: ctx.tasks,
       ...await queueOptions(tx, ctx, s, input),
       bufferSize,
+      personalTierCounts: true,
       commentsEnabled: true,
       tutorialAvailable: !!tutorialKey(ctx, s.task),
       firstTutorial: input.action === 'info' && !input.admin && await firstTutorial(ctx, tx, s),
@@ -421,6 +422,7 @@ async function* candidates(ctx, s, person, preferred) {
       conflict(hint.exists);
       const base = Number(hint.id) * queueWidth;
       for (const [key, ready] of Object.entries(hint.data())) {
+        if (!key.startsWith('p')) continue;
         const slot = base + Number(key.slice(1));
         if (!ready || excluded(slot)) continue;
         const [level, , photo] = ready.split('/');
@@ -647,6 +649,101 @@ async function loadLease(tx, ctx, s, input) {
       leased(item, current, ctx.user.uid, ctx.clock()),
   );
   return { item, session, person };
+}
+
+// A directory page covers 64 slots. Cache only tiers and availability times,
+// never assignments, accounts or personal counts. First use reads all pages,
+// including older releases without change markers. Subsequent reads request
+// only pages changed since the last database snapshot.
+async function tierPages(tx, ref, size, cache) {
+  const directory = ref.collection('queue');
+  const cached = cache.get(ref.path);
+  const previous = cached?.expires > Date.now() && cached.size === size ? cached : null;
+  const snapshot = await tx.get(previous
+    ? directory.where('changedAt', '>=', previous.readTime)
+    : directory);
+  const pages = new Map(previous?.pages);
+  for (const doc of snapshot.docs) {
+    const base = Number(doc.id) * queueWidth;
+    const data = doc.data();
+    const levels = new Uint8Array(Math.min(queueWidth, size - base));
+    const times = new Float64Array(levels.length);
+    for (let index = 0; index < levels.length; index++) {
+      const ready = data[queueField(index)];
+      if (!ready) continue;
+      levels[index] = Number(ready[0]);
+      times[index] = Number(ready.split('/', 3)[1]);
+    }
+    pages.set(base, { levels, times });
+  }
+  conflict(pages.size === Math.ceil(size / queueWidth));
+  const latest = cache.get(ref.path);
+  if (!latest || latest.readTime < snapshot.readTime) {
+    cache.delete(ref.path);
+    cache.set(ref.path, { pages, size, readTime: snapshot.readTime, expires: previous?.expires ?? Date.now() + 300000 });
+    if (cache.size > 512) cache.delete(cache.keys().next().value);
+  }
+  return pages;
+}
+
+// One read-only snapshot, separate from the vote and image path. A client can
+// only count the tier of its own displayed photo. Include it and any valid
+// suspended assignments that will resume after corrections, exactly once.
+async function tierRemaining(ctx, input, cache) {
+  requireThat(!input.admin);
+  return ctx.db.runTransaction(async tx => {
+    const s = await scope(ctx, tx, false, false, input.batch);
+    validate(s, input);
+    requireThat(s.tiers.length > 1);
+    const { item, session, person } = await loadLease(tx, ctx, s, input);
+    conflict(session.current.served);
+    const tier = item.tier;
+    const others = openBatches(s.task).filter(id => id !== input.batch).map(id => batchRef(ctx, id));
+    const docs = others.length ? await tx.getAll(...others) : [];
+    const eligible = docs.filter(doc => {
+      const batch = doc.data();
+      return batch?.status === 'open' && batch.version === input.version &&
+        eligibleTiers(s.definition, batch, s.role).includes(tier);
+    });
+    const people = eligible.length ? await tx.getAll(...eligible.map(doc =>
+      doc.ref.collection('participants').doc(ctx.user.uid))) : [];
+    const groups = [{ref:s.ref, size:s.batch.size, member:person, current:item.slot},
+      ...eligible.map((doc, i) => ({ref:doc.ref, size:doc.get('size'), member:people[i].data() || {}}))];
+    const now = ctx.clock();
+    let remaining = 0;
+    // Bound outstanding reads even when a project has many simultaneous releases.
+    for (let start = 0; start < groups.length; start += 8) {
+      const counts = await Promise.all(groups.slice(start,start+8).map(async ({ref,size,member,current}) => {
+        const held = new Set();
+        if (current !== undefined) held.add(current);
+        const review = member.review || {};
+        const pending = [...parked(review), ...(current === undefined && review.current ? [review.current] : [])]
+          .filter(lease => lease.tier === tier && lease.until > now);
+        if (pending.length) {
+          const paused = await tx.getAll(...pending.map(lease => ref.collection('items').doc(lease.photo)));
+          paused.forEach((doc,i) => {
+            const photo = doc.data();
+            if (photo?.tier === tier && photo.epoch === pending[i].epoch &&
+                leased(photo, pending[i], ctx.user.uid, now)) held.add(photo.slot);
+          });
+        }
+        const pages = await tierPages(tx, ref, size, cache);
+        let count = 0;
+        for (const [base, {levels, times}] of pages) {
+          for (let i = 0; i < levels.length; i++) {
+            const slot = base + i;
+            if (levels[i] !== tier || (times[i] > now && !held.has(slot))) continue;
+            if ((member.answered?.[slot >> 3] & (1 << (slot % 8))) || !independent(member, slot, tier)) continue;
+            count++;
+          }
+        }
+        return count;
+      }));
+      remaining += counts.reduce((sum,count) => sum + count, 0);
+    }
+    conflict(remaining > 0);
+    return { tier, remaining };
+  }, {readOnly:true});
 }
 
 async function image(ctx, input) {
@@ -1077,6 +1174,7 @@ export function createService({ db, bucket, store = archive, projects = catalog,
   // response. Each request still rechecks access and the database transaction
   // remains authoritative across workers.
   const pending = new Map();
+  const tierCache = new Map();
   async function requestLease(ctx, input) {
     const uid = ctx.user.uid;
     const run = () => retryClosed(() => next(ctx, input));
@@ -1135,6 +1233,8 @@ export function createService({ db, bucket, store = archive, projects = catalog,
         return info(ctx, input);
       case 'next':
         return withCaption(ctx, input, await requestLease(ctx, input));
+      case 'tierRemaining':
+        return tierRemaining(ctx, input, tierCache);
       case 'image':
         return image(ctx, input);
       case 'prefetch':

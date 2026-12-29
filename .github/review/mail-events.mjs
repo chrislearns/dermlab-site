@@ -93,7 +93,7 @@ export function mailEvents(db, verifier) {
           record &&
           (record.providerId === providerId ||
             (!record.providerId &&
-              ['approval','batch-announcement'].includes(record.kind) &&
+              ['approval', 'rejection', 'batch-announcement'].includes(record.kind) &&
               recipients.length === 1 &&
               record.recipient.toLowerCase() === recipients[0].toLowerCase() &&
               record.subject === data.subject))

@@ -15,6 +15,7 @@
 !requirements.mjs
 !profile-photos.mjs
 !members.mjs
+!messages.mjs
 !moderation.mjs
 !leaderboards.mjs
 !competitions.mjs
@@ -22,6 +23,7 @@
 !approval-mail.mjs
 !mail-worker.mjs
 !mail-template.mjs
+!rejection-copy.mjs
 !batch-mail.mjs
 !announcements.mjs
 !mail-events.mjs

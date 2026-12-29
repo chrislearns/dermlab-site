@@ -568,6 +568,71 @@ async function overlap(f, extraTiers) {
   await f.admin('release', { batch: '00', confirm: '00', extraTiers });
 }
 
+test('personal tier totals include the displayed photo, honor release coverage, pause, undo and previous answers', async () => {
+  const f=await fixture([0,0],66);
+  const extraTiers=['resident/1'];
+  await overlap(f,extraTiers);
+  await f.admin('release',{batch:'01',confirm:'01',alongside:'00',extraTiers});
+  const total=(token,name='resident',other={})=>f.submit(name,'tierRemaining',{token,...other});
+  const first=await f.lease('resident');
+  const single=await f.lease('a');
+  await rejects(total(single.token,'a'));
+  await rejects(total(first.token,'admin'));
+  await f.ack('attending');
+  await rejects(total(first.token,'attending'));
+  await rejects(total('incorrect'),409);
+  assert.deepEqual(await total(first.token),{tier:1,remaining:67});
+  await f.admin('pause',{batch:'01'});
+  assert.deepEqual(await total(first.token),{tier:1,remaining:66});
+  await f.admin('resume',{batch:'01'});
+  const receipt=await f.vote('resident','yes',first);
+  await rejects(total(first.token),409);
+  const next=await f.lease('resident');
+  assert.deepEqual(await total(next.token),{tier:1,remaining:66});
+  const back=await f.undo('resident',receipt.vote);
+  await f.submit('resident','image',back);
+  assert.deepEqual(await total(back.token),{tier:1,remaining:67});
+  await f.application('resident').update({status:'revoked'});
+  await rejects(total(back.token));
+});
+
+test('personal tier totals exclude another reader’s full slot and refresh changed pages and expired leases',async()=>{
+  const f=await fixture([100,0],4);
+  await overlap(f,['resident/1','attending/1','attending/2']);
+  for (const member of ['a','b']) for (let i=0;i<4;i++) await f.vote(member,'yes');
+  const held=await f.lease('attending');
+  assert.equal(held.reviewTier,2);
+  f.advance(30000);
+  const current=await f.lease('resident');
+  const count=() => f.submit('resident','tierRemaining',{token:current.token});
+  assert.deepEqual(await count(),{tier:2,remaining:3});
+  await f.vote('attending','yes',held);
+  await f.lease('attending');
+  assert.deepEqual(await count(),{tier:2,remaining:2});
+  f.advance(901000);
+  await rejects(count(),409);
+  const resumed=await f.lease('resident');
+  assert.deepEqual(await f.submit('resident','tierRemaining',resumed),{tier:2,remaining:3});
+});
+
+test('personal tier totals honor a previous served tier even when the photo received no vote from this reviewer', async()=>{
+  const f=await fixture([100,0],3);
+  await overlap(f,['resident/1']);
+  const viewed=await f.lease('resident');
+  assert.equal(viewed.reviewTier,1);
+  f.advance(901000);
+  for (const member of ['a','b']) for (let i=0;i<3;i++) await f.vote(member,'yes');
+  const next=await f.lease('resident');
+  assert.equal(next.reviewTier,2);
+  assert.deepEqual(await f.submit('resident','tierRemaining',next),{tier:2,remaining:2});
+  const vote=await f.vote('resident','yes',next);
+  const last=await f.lease('resident');
+  assert.deepEqual(await f.submit('resident','tierRemaining',last),{tier:2,remaining:1});
+  const correction=await f.undo('resident',vote.vote);
+  await f.submit('resident','image',correction);
+  assert.deepEqual(await f.submit('resident','tierRemaining',correction),{tier:2,remaining:2});
+});
+
 test('admin queue selection releases skipped leases, hides decisions and respects eligibility and revocation', async () => {
   const f = await fixture([0,0], 4);
   await overlap(f, ['resident/1']);

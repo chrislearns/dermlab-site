@@ -31,7 +31,8 @@
   <link rel="stylesheet" href="/account/discovery.css?v=18">
   <link rel="stylesheet" href="/account/contributions.css?v=1">
   <link rel="stylesheet" href="/account/markdown.css?v=12">
-  <link rel="stylesheet" href="/account/reviews.css?v=12">
+  <link rel="stylesheet" href="/account/reviews.css?v=13">
+  <link rel="stylesheet" href="/account/messages.css?v=2">
   <link rel="stylesheet" href="/account/collaboration.css?v=1">
   <link rel="stylesheet" href="/account/profile-photo.css?v=2">
   <link rel="stylesheet" href="/account/leaderboard.css?v=8">
@@ -39,7 +40,7 @@
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="/account/account.js?v=39"></script>
+  <script type="module" src="/account/account.js?v=42"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -52,7 +53,9 @@
 <a class="logo" href="/"><img src="/assets/mark.svg" alt="">DermLab</a>
 <nav id="tabs" aria-label="Account" hidden>
   <a href="/account/#signin">Sign in</a><a href="/account/#signup">Sign up</a>
-  <a id="my-projects" href="/projects/">My projects</a><a href="/account/#edit"><span class="avatar" id="account-face" aria-hidden="true"><img id="account-thumbnail" alt="" hidden></span><span id="profile-label">Edit profile</span></a>
+  <a id="my-projects" href="/projects/">My projects</a>
+  <span data-inbox hidden></span>
+  <a href="/account/#edit"><span class="avatar" id="account-face" aria-hidden="true"><img id="account-thumbnail" alt="" hidden></span><span id="profile-label">Edit profile</span></a>
 </nav>
 <a class="back" aria-label="Back to the main site" href="/">Main site <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
 </header>

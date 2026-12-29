@@ -1,0 +1,353 @@
+const { firebasePage } = require('./firebase-page');
+const { test, expect, checkLayout } = require('./browser');
+test.beforeEach(firebasePage);
+
+const profile = {
+  country: 'US',
+  state: 'MD',
+  phone: '+12025550123',
+  firstName: 'Alex',
+  lastName: 'Lee',
+  institution: 'Sample Hospital',
+  agreement: { version: 2, acceptedAt: 'server-time' },
+  qualification: { type: 'attending', email: 'alex@clinic.edu', specialty: 'Dermatology' },
+};
+async function open(page) {
+  const sentAt = Date.now() - 360000;
+  const target = {
+    id: 'pair',
+    project: 'derm',
+    projectName: 'Derm1M Review',
+    peer: 'sam',
+    firstName: 'Sam',
+    lastName: 'L',
+  };
+  const member = { id: 'sam', firstName: 'Sam', lastName: 'L', admin: true };
+  const rows = [
+    {
+      id: '1',
+      seq: 1,
+      text: 'Hi Alex! How is the image review going?',
+      mine: false,
+      sentAt,
+      readAt: sentAt + 30000,
+    },
+    {
+      id: '2',
+      seq: 2,
+      text: 'Going well! I just finished my first 50 photos.',
+      mine: true,
+      sentAt: sentAt + 60000,
+      readAt: sentAt + 65000,
+    },
+    {
+      id: '3',
+      seq: 3,
+      text: 'Great work. Can you join the project meeting on Thursday?',
+      mine: false,
+      sentAt: sentAt + 120000,
+      readAt: null,
+    },
+  ];
+  const state = { rows, reads: [], sends: [], blocked: false, version: 1 };
+  const unread = () => rows.filter((m) => !m.mine && !m.readAt).length;
+  state.refresh = () =>
+    page.evaluate(
+      (signal) => {
+        window.fakeFirebase.signal = signal;
+        window.refreshMessages();
+      },
+      { unread: unread(), version: ++state.version },
+    );
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/messages', async (route) => {
+    const request = route.request();
+    const headers = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'authorization,content-type',
+    };
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    expect(request.method()).toBe('POST');
+    expect(request.headers().authorization).toBe('Bearer synthetic-test-only');
+    const data = request.postDataJSON();
+    const ok = (json) => route.fulfill({ headers, json });
+    switch (data.action) {
+      case 'inbox':
+        return ok({
+          threads: state.empty
+            ? []
+            : [
+                {
+                  ...target,
+                  mine: rows.at(-1).mine,
+                  preview: rows.at(-1).text,
+                  at: rows.at(-1).sentAt,
+                  unread: unread(),
+                },
+              ],
+          next: null,
+        });
+      case 'projects':
+        return ok({ projects: [{ id: 'derm', name: target.projectName }], next: null });
+      case 'contacts':
+        return ok({
+          people: data.after ? [member] : [{ id: 'riley', firstName: 'Riley', lastName: 'K' }],
+          next: data.after ? null : 'riley',
+        });
+    }
+    expect(data.project).toBe('derm');
+    expect(data.peer).toBe('sam');
+    switch (data.action) {
+      case 'thread':
+        return ok({
+          ...target,
+          allowed: !state.blocked,
+          blocked: state.blocked,
+          exists: !!rows.length,
+          unread: unread(),
+          entries: data.before ? rows.slice(0, -40) : rows.slice(-40),
+          before: rows.length > 40 && !data.before ? rows.at(-40).seq : null,
+        });
+      case 'read':
+        for (const id of data.ids) {
+          const row = rows.find((m) => m.id === id);
+          expect(row.mine).toBeFalsy();
+          row.readAt = Date.now();
+          state.reads.push(id);
+        }
+        return ok({ read: data.ids.length });
+      case 'send': {
+        state.sends.push(data);
+        let entry = rows.find((m) => m.id === data.requestId);
+        if (!entry) {
+          entry = {
+            id: data.requestId,
+            text: data.text,
+            mine: true,
+            seq: rows.length + 1,
+            sentAt: Date.now(),
+            readAt: null,
+          };
+          rows.push(entry);
+        }
+        if (state.disconnect) {
+          state.disconnect = false;
+          return route.abort('failed');
+        }
+        if (state.hold) await new Promise((resolve) => (state.finish = resolve));
+        state.empty = false;
+        return ok({ entry });
+      }
+      case 'block':
+        state.blocked = data.blocked;
+        return ok({ blocked: state.blocked });
+      default:
+        throw Error('Unexpected message action');
+    }
+  });
+  await page.goto('/account/');
+  await expect(page.locator('#open-messages')).toBeHidden();
+  await page.evaluate(
+    (profile) => Object.assign(window.fakeFirebase, { profile, signal: { unread: 1, version: 1 } }),
+    profile,
+  );
+  await page.locator('#sign-in').click();
+  await expect(page.locator('#open-messages')).toHaveAccessibleName('Messages, 1 unread');
+  await checkLayout(page);
+  return state;
+}
+
+test('direct messages show sent and read, preserve a draft during updates and clear on sign-out', async ({
+  page,
+  isMobile,
+}) => {
+  const state = await open(page);
+  const dialog = page.locator('#messages');
+  await page.locator('#open-messages').click();
+  const sam = dialog.getByRole('button', { name: /Sam L/ });
+  await expect(sam).toBeVisible();
+  await page.waitForTimeout(400);
+  expect(state.reads).toEqual([]);
+  await sam.click();
+  await expect.poll(() => state.reads).toEqual(['3']);
+  await state.refresh();
+  await expect(page.locator('#inbox-count')).toBeHidden();
+  const field = page.locator('#dm-text');
+  await field.fill('Yes, I’ll be there!');
+  state.hold = true;
+  await page.locator('#dm-send').click();
+  await expect(page.locator('#dm-status')).toHaveText('Sending…');
+  await expect(page.locator('#dm-send')).toBeDisabled();
+  await expect.poll(() => !!state.finish).toBe(true);
+  state.finish();
+  const stamps = page.locator('#dm-entries .dm-mine .dm-stamp');
+  await expect(stamps.last()).toContainText('Sent');
+  await expect(stamps).toHaveCount(2);
+  await expect(field).toHaveValue('');
+  await field.fill('A private draft');
+  state.rows.at(-1).readAt = Date.now();
+  await state.refresh();
+  await expect(stamps.last()).toContainText('Read');
+  await expect(field).toHaveValue('A private draft');
+  await expect(dialog).toBeVisible();
+  expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
+  await page.locator('#dm-block').click();
+  await expect(field).toBeHidden();
+  await expect(page.locator('#dm-status')).toContainText('blocked');
+  await page.locator('#dm-block').click();
+  await expect(field).toBeVisible();
+  if (isMobile) {
+    await page.locator('#dm-back').click();
+    await expect(sam).toBeVisible();
+  }
+  await page.locator('#dm-close').click();
+  await expect(page.locator('#dm-entries')).toBeEmpty();
+  await page.locator('#sign-out').click();
+  await expect(page.locator('#open-messages')).toBeHidden();
+  await expect(page.locator('#dm-list')).toBeEmpty();
+  expect(await page.evaluate(() => !!window.refreshMessages)).toBe(false);
+});
+
+test('direct messaging starts from project contacts and retries lost acknowledgments once with the original key', async ({
+  page,
+}) => {
+  const state = await open(page);
+  state.empty = true;
+  state.rows.length = 0;
+  state.disconnect = true;
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-new').click();
+  await page.getByRole('button', { name: 'More members' }).click();
+  await page.locator('#dm-search').fill('sam');
+  await page.getByRole('button', { name: /Sam L/ }).click();
+  const text = page.locator('#dm-text');
+  await expect(page.locator('#dm-send')).toBeDisabled();
+  const body = '<img src=x onerror=alert(1)>\nSecond line';
+  await text.fill(body);
+  await text.press('Enter');
+  await expect(page.locator('#dm-status')).toContainText('Couldn’t confirm');
+  await page.locator('#dm-status').getByRole('button', { name: 'Retry' }).click();
+  await expect(page.locator('#dm-entries .dm-bubble')).toHaveText(body);
+  await expect(page.locator('#dm-entries img')).toHaveCount(0);
+  expect(state.sends).toHaveLength(2);
+  expect(state.sends[0].requestId).toMatch(/^[a-f0-9-]{36}$/);
+  expect(state.sends[0]).toEqual(state.sends[1]);
+  expect(state.rows).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#messages')).toBeHidden();
+});
+
+test('direct message receipts require a focused visible conversation and only cover in-view messages', async ({
+  page,
+}) => {
+  const state = await open(page);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false });
+  });
+  for (let i = 4; i <= 45; i++)
+    state.rows.push({
+      id: String(i),
+      seq: i,
+      mine: false,
+      text: 'Another incoming message ' + i,
+      sentAt: Date.now(),
+      readAt: null,
+    });
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-list .dm-row').click();
+  await expect(page.locator('#dm-earlier')).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(state.reads).toEqual([]);
+  await page.evaluate(() => {
+    delete document.hasFocus;
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect.poll(() => state.reads.includes('45')).toBe(true);
+  expect(state.reads).not.toContain('6');
+  expect(state.reads).not.toContain('3');
+  await page.locator('#dm-earlier').click();
+  await expect(page.locator('#dm-entries .dm-bubble')).toHaveCount(45);
+  await page.locator('#dm-history').evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect.poll(() => state.reads.includes('3')).toBe(true);
+  expect(state.reads.length).toEqual(new Set(state.reads).size);
+  await page.locator('#dm-close').click();
+  state.rows.push({ seq: 46, id: '46', text: 'Arrived later', mine: false, sentAt: Date.now() });
+  await state.refresh();
+  await expect(page.locator('#inbox-count')).toBeVisible();
+  expect(state.reads).not.toContain('46');
+});
+
+test('message badge follows every signed-in page and leaves signed-out pages private', async ({ page }) => {
+  const pages = [
+    '/',
+    '/account/',
+    '/account/#edit',
+    '/projects/',
+    '/projects/derm1m-review/',
+    '/account/agreement-v1.html',
+    '/account/agreement-v2.html',
+  ];
+  const launcher = page.locator('#open-messages');
+  for (const path of ['/', '/account/agreement-v2.html']) {
+    await page.goto(path);
+    await expect(launcher).toBeHidden();
+    expect(await page.evaluate(() => !!window.refreshMessages)).toBe(false);
+  }
+  await page.addInitScript(
+    (profile) =>
+      Object.assign(window.fakeFirebase, {
+        initialSession: true,
+        signedIn: true,
+        profile,
+        signal: { unread: 4, version: 1 },
+        projects: [
+          {
+            id: 'derm1m-review',
+            name: 'Derm1M Review',
+            status: 'active',
+            privacy: 'unlisted',
+            type: 'general',
+            eligibleUserTypes: ['attending'],
+            questions: [],
+            description: 'Sample project',
+          },
+        ],
+      }),
+    profile,
+  );
+  let requests = 0;
+  await page.route('**/messages', (route) => {
+    const headers = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'authorization,content-type',
+    };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    expect(route.request().postDataJSON()).toEqual({ action: 'inbox' });
+    requests++;
+    return route.fulfill({ headers, json: { threads: [], next: null } });
+  });
+  for (const path of pages) {
+    const before = requests;
+    await page.goto(path);
+    await expect(launcher).toHaveCount(1);
+    await expect(launcher).toHaveAccessibleName('Messages, 4 unread');
+    await expect(page.locator('#inbox-count')).toBeInViewport();
+    await expect(page).toHaveTitle(/^\(4\) /);
+    expect(requests).toBe(before);
+    if (path === '/' || path.includes('agreement')) {
+      expect(await page.evaluate(() => window.fakeFirebase.reads)).toEqual([]);
+    }
+    await checkLayout(page);
+    await launcher.click();
+    await expect(page.locator('#dm-list')).toContainText('No conversations yet');
+    await page.locator('#dm-close').click();
+    await page.evaluate(() => {
+      window.fakeFirebase.signal = { unread: 0, version: 2 };
+      window.refreshMessages();
+    });
+    await expect(page.locator('#inbox-count')).toBeHidden();
+    await expect(page).not.toHaveTitle(/^\(4\) /);
+    await expect(launcher).toBeVisible();
+  }
+});

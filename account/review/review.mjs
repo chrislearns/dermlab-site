@@ -98,7 +98,7 @@ export function review(call, adjudicate, openTutorial = false) {
   }
   function playLesson() {
     // Keep native play controls available if the browser requires a fresh tap.
-    if (!document.hidden && intro.open) video.play().catch(() => {});
+    if (!document.hidden && intro.open && !get('messages')?.open) video.play().catch(() => {});
   }
   get('watchLesson').onclick = () => {
     introPage(false);
@@ -226,7 +226,67 @@ export function review(call, adjudicate, openTutorial = false) {
     if (objectURL) URL.revokeObjectURL(objectURL);
     objectURL = null;
   }
-  function clear() {
+  const position = get('position');
+  let tally;
+  function stopTally() {
+    clearTimeout(tally?.timer);
+    tally?.request?.abort();
+    tally = undefined;
+    position.removeAttribute('title');
+  }
+  function drawTally() {
+    const { tier, left } = tally;
+    const label = 'Tier ' + tier + (left ? ' · ' + left.toLocaleString('en-US') + ' left' : '');
+    if (position.textContent !== label) position.textContent = label;
+  }
+  // Never wait on the count to show a photo or record an answer. If a new
+  // photo arrives during a request, account for votes after that snapshot.
+  async function refreshTally() {
+    const snapshot = tally;
+    if (!snapshot || !assignment || paused || !photo.isConnected || snapshot.request) return;
+    const atStart = snapshot.advances;
+    const controller = new AbortController();
+    snapshot.request = controller;
+    let delay = 20000;
+    try {
+      const result = await request('tierRemaining', { token: assignment.token }, controller.signal);
+      if (tally !== snapshot || result.tier !== snapshot.tier ||
+          !Number.isSafeInteger(result.remaining) || result.remaining < 1) return;
+      const left = result.remaining - (snapshot.advances - atStart);
+      snapshot.left = left > 0 ? left : null;
+      if (!snapshot.left) delay = 500;
+      drawTally();
+    } catch (error) {
+      // A vote can replace the assignment before the count request arrives.
+      delay = error.status === 409 && snapshot.advances !== atStart ? 500 : 5000;
+    } finally {
+      snapshot.request = null;
+      if (tally === snapshot) snapshot.timer = setTimeout(refreshTally, delay);
+    }
+  }
+  function showPosition(tier, undoing) {
+    if (!tier || adjudicate || !task.personalTierCounts) {
+      stopTally();
+      position.textContent = adjudicate ? 'Batch ' + task.batch.toUpperCase() + ' · Adjudication'
+        : tier ? 'Tier ' + tier : 'Your reviews';
+      return;
+    }
+    if (tally?.tier !== tier || undoing) {
+      stopTally();
+      tally = { tier, advances: 0, left: null };
+      position.title = 'Photos available to you in this tier, including this one. The count can change as others review.';
+    } else {
+      tally.advances++;
+      if (tally.left) tally.left--;
+    }
+    drawTally();
+    if (!tally.left && !tally.request) {
+      clearTimeout(tally.timer);
+      void refreshTally();
+    }
+  }
+  function clear(advancing = false) {
+    if (!advancing) stopTally();
     clearTimeout(expiry);
     clearTimeout(loading);
     hidePhoto();
@@ -386,12 +446,9 @@ export function review(call, adjudicate, openTutorial = false) {
     // The previous photo may already be gone if the server or decoder was slow.
     const url = stagedURL;
     stagedURL = null;
-    clear();
+    clear(true);
     objectURL = url;
     photo.src = url;
-    // Update this with the decoded photo, never during the previous transition.
-    get('position').textContent = adjudicate ? 'Batch ' + task.batch.toUpperCase() + ' · Adjudication'
-      : lease.reviewTier ? 'Tier ' + lease.reviewTier : 'Your reviews';
     showNotes(lease.comments);
     if (Object.hasOwn(lease, 'caption')) {
       captionText.textContent = lease.caption === null
@@ -400,6 +457,8 @@ export function review(call, adjudicate, openTutorial = false) {
       captionText.scrollTop = 0;
     }
     assignment = { token: lease.token, until: lease.until, blob };
+    // Change the label only when its own photo has finished decoding.
+    showPosition(lease.reviewTier, undoVote);
     photo.hidden = false;
     get('photoMessage').hidden = true;
     progress.textContent = '';

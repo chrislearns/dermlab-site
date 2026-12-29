@@ -95,8 +95,16 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
           state.watched = true;
         }
         return json({ complete: state.watched, watchedMs: state.saved });
+      case 'tierRemaining': {
+        const tier=state.tiers?.[state.votes.length];
+        const remaining=state.remaining?.[state.votes.length];
+        if(state.countGate && !state.votes.length) await state.countGate;
+        if (!remaining) return route.abort('failed');
+        return json({tier,remaining});
+      }
       case 'info':
         return json({
+          personalTierCounts: hash === '#tier-counts',
           ...task,
           ...defaults,
           ...(guidance && {onboarding: {
@@ -1013,6 +1021,51 @@ test('admin reviewers can change tiers, choose fresh or confirmation work and le
   await checkLayout(page);
 });
 
+test('personal tier totals decrement across releases and refresh on tier change and undo', async ({page})=>{
+  const state=await visit(page,'','open','#tier-counts');
+  state.tiers=[2,2,1];
+  state.remaining=[2,1,10032];
+  state.switchBatch=true;
+  const position=page.locator('#position');
+  await page.locator('#begin').click();
+  await expect(position).toHaveText('Tier 2 · 2 left');
+  await expect(position).toHaveAttribute('title',/including this one/);
+  await page.locator('#yes').click();
+  await expect(position).toHaveText('Tier 2 · 1 left');
+  expect(state.events.filter(e=>e.action==='tierRemaining')).toHaveLength(1);
+  await page.locator('#yes').click();
+  await expect(position).toHaveText('Tier 1 · 10,032 left');
+  await expect(page.locator('#workspace')).not.toContainText(/batch/i);
+  await checkLayout(page);
+  await page.locator('#undo').click();
+  await expect(position).toHaveText('Tier 2 · 1 left');
+  await page.locator('#undo').click();
+  await expect(position).toHaveText('Tier 2 · 2 left');
+  await page.locator('#pause').click();
+  await page.locator('#resume').click();
+  await expect(position).toHaveText('Tier 2 · 2 left');
+  await expect(page.locator('#photo')).toBeVisible();
+});
+
+test('personal tier totals never delay a photo or overwrite a different tier with a late count', async ({page})=>{
+  const state=await visit(page,'','open','#tier-counts');
+  state.tiers=[3,2,1];
+  state.remaining=[10,4,0];
+  let release;
+  state.countGate=new Promise(resolve=>{release=resolve;});
+  const position=page.locator('#position');
+  await page.locator('#begin').click();
+  await expect(position).toHaveText('Tier 3');
+  await expect(page.locator('#yes')).toBeEnabled();
+  await page.locator('#yes').click();
+  await expect(position).toHaveText('Tier 2 · 4 left');
+  release();
+  await page.locator('#yes').click();
+  await expect(position).toHaveText('Tier 1');
+  await expect(page.locator('#photo')).toBeVisible();
+  await expect(page.locator('#yes')).toBeEnabled();
+});
+
 test('multi-tier review shows the assigned tier while advancing, undoing and resuming',async({page,isMobile})=>{
   const state=await visit(page);
   state.tiers=[3,2,1];
@@ -1155,4 +1208,59 @@ test('batch announcement checks an interrupted send, never silently sends twice 
   await page.locator('#batchMailRetry').click();
   await expect(page.locator('#batchMailTitle')).toHaveText('Announcement queued');
   expect(state.events.filter(e=>e.action==='sendBatchEmail')).toHaveLength(1);
+});
+
+test('message badge stays available through tutorial, review, pause and controls without changing the photo', async ({page}) => {
+  const state=await visit(page);
+  await expect(page.locator('#begin')).toBeVisible();
+  await page.route('**/messages', route => {
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if (route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+    return route.fulfill({headers,json:{threads:[],next:null}});
+  });
+  await page.evaluate(()=>{
+    window.fakeFirebase.signal={unread:107,version:1};
+    window.refreshMessages();
+  });
+  const check = async selector => {
+    const button = page.locator(selector+' #open-messages');
+    await expect(button).toHaveAccessibleName('Messages, 107 unread');
+    await expect(button.locator('#inbox-count')).toHaveText('99+');
+    await expect(button).toBeInViewport();
+    await checkLayout(page);
+    await button.click();
+    await expect(page.locator('#dm-list')).toContainText('No conversations');
+    await page.keyboard.press('y');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#messages')).toBeHidden();
+  };
+  await check('#onboard');
+  await page.locator('#begin').click();
+  await expect(page.locator('#yes')).toBeEnabled();
+  await page.locator('#reviewComment').fill('Keep this draft');
+  const src=await page.locator('#photo').getAttribute('src');
+  await check('header');
+  await expect(page.locator('#photo')).toHaveAttribute('src',src);
+  await expect(page.locator('#reviewComment')).toHaveValue('Keep this draft');
+  await page.locator('#help').click();
+  await check('#guide');
+  await page.locator('#close').click();
+  await page.locator('#pause').click();
+  await check('#paused');
+  await page.locator('#resume').click();
+  await expect(page.locator('header #inbox-count')).toBeVisible();
+  expect(state.votes).toEqual([]);
+});
+
+test('message badge is live on the admin and photo management page',async({page})=>{
+  await visit(page,'admin');
+  await expect(page.locator('#admin')).toBeVisible();
+  await page.evaluate(()=>{
+    window.fakeFirebase.signal={unread:8,version:1};
+    window.refreshMessages();
+  });
+  await expect(page.locator('header #inbox-count')).toBeInViewport();
+  await expect(page.locator('header #inbox-count')).toHaveText('8');
+  await checkLayout(page);
 });

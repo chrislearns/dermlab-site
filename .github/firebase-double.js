@@ -95,6 +95,13 @@ export const getCountFromServer = async input => {
   return {data:()=>({count:Math.min(count,input.count)})};
 };
 export function onSnapshot(path, options, change, fail) {
+  if (path === 'messageSignals/sample') {
+    const refresh = () => change({metadata:{fromCache:false,hasPendingWrites:false},
+      data:()=>state.signal});
+    window.refreshMessages=refresh;
+    queueMicrotask(refresh);
+    return () => { delete window.refreshMessages; };
+  }
   if (typeof path !== 'string') {
     if (!state.admin || path.count!==1) throw Error('Unauthorized listener');
     const refresh=()=>change({metadata:{fromCache:false,hasPendingWrites:false}});

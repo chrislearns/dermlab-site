@@ -16,6 +16,16 @@ Use the projects(db, sdk) factory in account/projects.mjs with the account's mod
 
 Create an admin only through a trusted operator after matching a verified Firebase Auth UID. Remove the admin document to end that role. Reviewer and invitation records are independent of membership. Remove each applicable grant when offboarding someone. Never put applicant data, reviewer lists, secrets or private research material in the project description. Keep specialized study data in separately secured collections. The photo service checks current membership, the approved tier, the agreement and a single live assignment before serving a preview.
 
+## Direct messages
+
+Open **Messages** from any signed-in page. The unread count appears in the header and browser tab, including within the review tutorial and pause screen. Public pages wait for an authorized Firestore signal before displaying the control. Opening Messages pauses the tutorial video and hides the photo while preserving the current review draft. Select **New message** to choose a project and another current member or admin. Contacts show a first name and last initial. Conversations are per project and pair. Each person can block contact from the other across all projects. Previous conversations remain readable by their participants when a project closes or a membership ends. Sending requires current access for both people.
+
+The review API verifies the presenting account for every POST to `/messages` and resolves membership in Firestore. There is no administrative inbox access. Text and receipts are stored server-side. Operators with database access can read them. Keep patient data out of messages. No message text goes into activity events, URLs, browser storage or emails.
+
+The client watches its own `messageSignals/{uid}` for unread totals and a refresh version. Only the service accesses its inbox subcollection, `directThreads` and entries, `directBlocks` and `messageLimits`. Each send commits the entry, both inbox rows and notifications together. Retrying an unconfirmed send reuses the same request ID. The service caps text at 1,600 UTF-16 code units and 30 sends per minute per sender.
+
+**Sent** confirms storage. **Read** records the first time the recipient's client acknowledged that specific incoming message in a focused, visible conversation. Inbox previews do not trigger receipts. The server verifies message ownership and prevents duplicate acknowledgements from changing counts. A receipt confirms that the recipient had the message on screen.
+
 ## Shared details
 
 Under Account → Admin → Home, use New project or expand a project and select Edit project.
@@ -122,7 +132,7 @@ Search matches terms across accessible project names, descriptions and types. Fi
 2. Assign reviewers with assignReviewer(id, uid). Use invite(id, uid) for private or restricted recruitment. Give the invitee the project ID separately. There is no automated email.
 3. Use update(id, changes) to activate the project. The public value means discoverable to verified accounts. Only anyone allows anonymous discovery. Private projects require an invitation to apply even when the method is apply. The invite_only method requires an invitation even on a public project. Closed intake blocks submissions while letting reviewers finish pending decisions on active projects. Draft or archived projects block decisions and ordinary discovery.
 4. Use discover() for signed-in discovery, discover(undefined, false) for anonymous discovery and get(id) for a direct lookup. Call apply(id, user, displayedQuestions, answers) after profile completion. Firestore verifies the profile, email and exact displayed prompts against current records. Reviewers see the snapshot only. Profile edits do not rewrite past submissions.
-5. Call applications(id, 'pending') for the review queue. Use decide(id, uid, reviewer, 'accepted', attempt) or 'rejected'. Self-review is denied by default. Completed decisions cannot be overwritten. Use applications(id, 'accepted') for the roster. An authorized operator can end membership from the member’s profile. See the project membership controls below.
+5. Call applications(id, 'pending') for the review queue. Use decide(id, uid, reviewer, 'accepted', attempt) for approval. Include the displayed email details when rejecting an application. Self-review is denied by default. Completed decisions cannot be overwritten. Use applications(id, 'accepted') for the roster. An authorized operator can end membership from the member’s profile. See the project membership controls below.
 6. Rejected applicants can immediately apply again while eligible. The same batch must save an exact immutable copy under applications/{uid}/history/{attempt} and increment the attempt number. Read history(id, uid) for earlier decisions. Pass the displayed attempt number when deciding to avoid reviewing a superseded submission. A pending legacy record without a qualification or required graduation month can also be updated once using this same history transaction. The new attempt stays pending. Accepted, revoked and current pending records cannot be resubmitted.
 7. Use getApplication(id, uid) to read an individual outcome. List queries return up to 50 documents. Pass the last document snapshot as the final cursor argument to request another page. Each applicant writes a separate document, so submissions never contend on a shared counter or roster.
 
@@ -135,7 +145,7 @@ Run the emulator tests described in TESTING.md. The main-branch pipeline require
 Admins can open Account → Admin → Home, expand any project and choose **Review applications**.
 Assigned reviewers can open their active project in **My projects** and choose the same action.
 The queue opens on Pending. Expand an applicant to read their submitted profile, answers and any earlier attempts.
-Choose Accept or Reject, verify the applicant and project, then confirm. Refresh after a conflict before making a new decision.
+Choose **Accept** and confirm, or choose **Reject** to open the email editor. Enter up to 600 characters of plain text for the applicant. Leave the reason blank to send the standard decision without a reason. Review the recipient, message and project before choosing **Reject & email**. Cancel discards the draft. A saved rejection records the request for delivery. Refresh after a conflict before making a new decision.
 Accepted, Rejected and Revoked show current outcomes. Earlier attempts stay attached to the current application.
 Closing intake leaves decisions available on active projects. Approval grants project membership only.
 
@@ -191,6 +201,12 @@ The release workflow builds the separate `mail` container on every pull request.
 
 Private receipts use a digest of project, account, attempt and decision. A submitted receipt means the provider accepted the request. Use its provider ID in the sender dashboard to check delivery or bounce. Check the dashboard before any manual intervention on a `check-receipt` outcome. After an ambiguous network failure the worker stops automatic retries before the provider's 24-hour deduplication window ends. Throttled messages wait for capacity within the configured task retention period.
 
+## Rejection emails
+
+A project admin or assigned application reviewer can reject a pending attempt on an active project. Firestore saves the decision and its `rejectionEmail` together. Template 3 accepts the current project name and a plain-text reason. The applicant and authorized application reviewers can read the reason on that attempt. Reapplication archives it and starts a clean attempt. Only the applicant’s verified sign-in address matching the application receives the notice. The shared template copy lives in `.github/review/rejection-copy.mjs`. Use `node .github/project-links.mjs` to refresh the browser copy.
+
+The existing application update trigger, private sender and queue handle both decisions. After the worker, rules and release are verified, set `approvalMail/settings.rejectionSince` to the server activation time, preserving all other fields. An email rejection requires an enabled sender and an active timestamp. Earlier decisions never trigger catch-up mail. Queued jobs identify the project, account, decision and attempt. Each dispatch checks the account, current application and decision time again, so a new application suppresses an outdated rejection. Template 3 shares the normal quota and delivery log. The reason stays out of job payloads, activity events and email subjects.
+
 ## Batch announcement emails
 
 Admins who can release a batch can choose **Preview batch email** on the batch release page. Select an open release, review the message and recipient count, then confirm **Send** or cancel. Releasing photos and opening the preview never send mail. If the roster or message changes before confirmation, refresh the preview. Each batch allows one announcement. Reopen **Batch email status** to check how many messages are waiting, submitted to the provider, skipped, failed or need verification.
@@ -202,6 +218,8 @@ Use the Eventarc trigger `dermlab-batch-announcements` in nam5 with event type `
 ## Review controls
 
 The review page labels each assignment with its actual tier when the reviewer has multiple eligible tiers. An approved reviewer who is also an administrator can narrow automatic routing to an eligible tier or to fresh or confirmation work in Tier 1. Fresh means zero active votes. Confirmation includes all other open Tier 1 photos. A switch releases unmatched ordinary assignments without submitting an answer. A served image remains restricted to the original tier. Admin adjudication is separate.
+
+The number beside the tier includes the current photo and counts only that reviewer’s remaining work in the whole tier across open releases. Admin Fresh and Confirmation controls narrow the next assignment only. The count excludes answered photos, photos already served to this person in a different tier and photos with no free slot for them. The server checks a live displayed assignment and calculates the total using private routing pages plus that reviewer’s history. It caches only tier and availability data and reads changed pages on subsequent counts. The browser updates the count after each vote and refreshes it every 20 seconds, on a tier change or on undo. A failed count cannot block photo review.
 
 Undo checks the last ten reviews in the current task and mode in reverse order across releases. A later action permanently locks the earlier answer, including after a later undo. Each correction gets a new assignment and links the new answer to the reversed vote. Task totals contain private, bounded pointers for this purpose. The browser keeps the existing five-photo in-memory history. The reviewer can undo from any queue, which returns routing to Auto.
 

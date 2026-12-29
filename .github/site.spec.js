@@ -1,4 +1,7 @@
 const { test, expect, checkLayout } = require('./browser');
+const { firebasePage } = require('./firebase-page');
+
+test.beforeEach(firebasePage);
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
