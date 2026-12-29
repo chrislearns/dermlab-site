@@ -1916,6 +1916,75 @@ test('standings show the first 25 and at most two eligible people either side of
   assert.doesNotMatch(JSON.stringify(visible),/firstName|lastName|Name1|pending|member|you/);
 });
 
+test('leaderboard pages keep ties, private comparisons, vacancies and authorized profiles consistent', async()=>{
+  const f=await fixture();
+  const board=f.ref.collection('leaderboards').doc(f.schedule[0].id);
+  const participant=name=>board.collection('participants').doc(f.uid(name));
+  const setup=db.batch();
+  for(let n=1;n<=53;n++){
+    const name='r'+n;
+    setup.set(f.application(name),{status:'accepted',decidedAt:new Date()});
+    setup.set(f.profile(name),{firstName:'Row'+n,lastName:'Family'});
+    setup.set(participant(name),{score:n===26?975:1000-n});
+  }
+  setup.set(participant('a'),{score:960,excluded:true});
+  setup.set(participant('b'),{score:966,excluded:true});
+  setup.set(participant('c'),{score:962});
+  setup.update(f.application('c'),{revokedAt:new Date()});
+  await setup.commit();
+  const read=async(name,after)=>(await f.call(name,'leaderboard',after?{after}:{})).leaderboard;
+  const first=await read('a');
+  assert(first.next && first.comparison);
+  assert.equal(first.leaders.length,25);
+  assert.equal(first.leaders.at(-1).rank,25);
+  assert(!first.next.includes(f.uid('r25')));
+  const second=await read('a',first.next);
+  assert.equal(second.leaders.length,25);
+  assert.equal(second.leaders[0].rank,25);
+  assert.equal(second.leaders[1].rank,27);
+  assert.equal(second.leaders[24].rank,50);
+  assert.equal(second.nearby,undefined);
+  assert(second.comparison.you && !('rank' in second.comparison));
+  assert(second.comparison.offset>=14 && second.comparison.offset<=15);
+  const last=await read('a',second.next);
+  assert.deepEqual(last.leaders.map(p=>p.rank),[51,52,53]);
+  assert.equal(last.next,undefined);
+  assert.equal(last.comparison,undefined);
+  const rows=[...first.leaders,...second.leaders,...last.leaders];
+  assert.equal(new Set(rows.map(p=>p.firstName)).size,53);
+  assert.doesNotMatch(JSON.stringify(rows),/Family|member|email|pending|Test/);
+  const admin=await read('admin');
+  const adminNext=await read('admin',admin.next);
+  assert(adminNext.leaders.every(p=>p.member === f.uid('r'+p.firstName.slice(3))));
+  assert(!adminNext.comparison);
+  await rejects(read('a',admin.next),409);
+  await rejects(read('a',first.next.replace(/^25[.]/,'9999975.')),409);
+  await participant('r33').update({score:966});
+  await rejects(read('a',second.next),409);
+  await participant('r33').update({score:967});
+  await rejects(read('d',first.next),409);
+  await rejects(read('stranger',first.next));
+  for(const after of ['x',{},-1,'0.'+'1'.repeat(64),'26.'+'1'.repeat(64)])
+    await rejects(read('a',after),400);
+  await f.application('r2').update({revokedAt:new Date()});
+  await rejects(read('a',first.next),409);
+  const updated=await read('a');
+  const updatedMore=await read('a',updated.next);
+  assert.equal(updatedMore.leaders[0].rank,26);
+  await f.application('a').update({revokedAt:new Date()});
+  await rejects(read('a',updated.next));
+  await Promise.all([participant('r50').update({excluded:true}),participant('r51').update({excluded:true})]);
+  const exactly=await read('d');
+  const final=await read('d',exactly.next);
+  assert.equal(final.leaders.length,25);
+  assert.equal(final.next,undefined);
+  await f.ref.parent.parent.update({privacy:'unlisted'});
+  const preview=leaderboardPreview(db,{project:f.project,schedule:f.schedule});
+  const input={project:f.project,task:'relevance'};
+  assert.equal((await preview(input)).leaderboard.next,undefined);
+  await rejects(preview({...input,after:exactly.next}),400);
+});
+
 test('a second release preserves the legacy open queue, retries, active assignments, and independent controls', async()=>{
   const f=await fixture([0,0],2);
   await f.release();

@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { hash } from './policy.mjs';
 import { calendar, validPoints } from './competitions.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
@@ -285,50 +286,74 @@ async function advance(ctx, admin) {
 const topCount = 25;
 const radius = 2;
 
-// Page through eligible scores in Firestore's stable score/document order.
-// Keep only the leaders and the viewer's neighbors. Ties are ranked before
-// trimming, including ties that began on a previous page or inside a gap.
-async function topRows(ctx, tx, board, viewer) {
+// Position counts eligible people, not distinct scores. Verify the previous
+// order before appending a page. A rank alone cannot disambiguate ties.
+// Only the requested window and the viewer's neighbors need profile reads.
+async function topRows(ctx, tx, board, viewer, request) {
   const rows = [], nearby = [];
   const pageSize = 40;
-  const candidates = board.collection('participants').where('score', '>', 0).orderBy('score', 'desc');
-  let last, previousScore, rank, ownSection, position = 0, remaining = radius;
+  const candidates = board.collection('participants').where('score', '>', 0).orderBy('score', 'desc')
+    .select('score', 'excluded');
+  const after = request?.after;
+  const [offset, checkpoint, prefix] = after?.split('.') || [];
+  const start = Number(offset || 0);
+  const end = start + topCount;
+  let order = request && hash(JSON.stringify([board.path, ctx.user.uid, request.admin, ctx.calendarRevision]));
+  let last, previousScore, rank, ownSection, first, position = 0, remaining = radius, next;
+  const unchanged = matches => requireThat(matches, 409, 'Standings changed. Refresh the leaderboard.');
+  const result = () => {
+    unchanged(position >= start);
+    return { rows: ownSection === nearby ? rows.concat(nearby) : rows, next };
+  };
   do {
     const page = await tx.get((last ? candidates.startAfter(last) : candidates).limit(pageSize));
-    // Only the authenticated viewer may see their excluded row. It uses the
-    // same stable sort order but never advances a rank or fills a prize slot.
     const ranked = page.docs.filter(doc => !doc.get('excluded') || doc.id === viewer);
     if (ranked.length) {
       const memberships = await tx.getAll(
-        ...ranked.map((doc) => ctx.root.collection('applications').doc(doc.id)),
+        ...ranked.map(doc => ctx.root.collection('applications').doc(doc.id)),
         { fieldMask: ['status', 'revokedAt', 'decidedAt'] },
       );
       for (const [i, doc] of ranked.entries()) {
         if (!accepted(memberships[i].data())) continue;
-        const section = position < topCount ? rows : nearby;
-        if (doc.get('excluded')) {
-          section.push({ doc });
+        const excluded = doc.get('excluded');
+        const score = doc.get('score');
+        // A private comparison never uses an official slot or breaks a tie.
+        const section = position < start ? null : position < end ? rows : nearby;
+        if (!excluded && position === end) {
+          if (!request) return result();
+          next = [end, hash(first + '/' + end), hash(order)].join('.');
+          if (!viewer || ownSection === rows) return result();
+        }
+        if (request && position < end) order = hash(JSON.stringify([order, doc.id, score, !!excluded]));
+        if (excluded) {
+          section?.push({ doc });
         } else {
           position++;
-          const score = doc.get('score');
           if (score !== previousScore) rank = position;
           previousScore = score;
-          section.push({ doc, rank });
+          // Reject stale pages and invented offsets as soon as we have the
+          // first 25. Recheck the full prefix before reading the next profiles.
+          if (request && position === topCount) {
+            first = order;
+            if (start) unchanged(checkpoint === hash(first + '/' + start));
+          }
+          if (position === start) unchanged(prefix === hash(order));
+          section?.push({ doc, rank });
         }
-        if (doc.id === viewer) ownSection = section;
+        if (doc.id === viewer) ownSection = section || rows;
         else if (section === nearby) {
           if (!ownSection && nearby.length > radius) nearby.shift();
-          if (ownSection && --remaining === 0) return rows.concat(nearby);
+          if (ownSection === nearby && --remaining === 0) return result();
         }
-        if (position === topCount && (!viewer || ownSection === rows)) return rows;
+        if (!request && position === end) return result();
       }
     }
     last = page.size === pageSize && page.docs.at(-1);
   } while (last);
-  return ownSection === nearby ? rows.concat(nearby) : rows;
+  return result();
 }
 
-async function standings(ctx, board, p, admin) {
+async function standings(ctx, board, p, admin, after) {
   return ctx.db.runTransaction(
     async (tx) => {
       await authorize(ctx, tx, admin);
@@ -342,7 +367,7 @@ async function standings(ctx, board, p, admin) {
       // An edit therefore affects the entire period without rewriting votes, ranks or undo events.
       const { pointsPerPhoto } = p;
       const [own, waiting] = await tx.getAll(entry(board, ctx.user.uid), ...(!admin ? [pending(ctx, ctx.user.uid)] : []));
-      const rows = await topRows(ctx, tx, board, own.get('score') > 0 ? ctx.user.uid : undefined);
+      const {rows, next} = await topRows(ctx, tx, board, own.get('score') > 0 ? ctx.user.uid : undefined, {admin, after});
       let comparison;
       const leaders = [];
       if (rows.length) {
@@ -388,6 +413,7 @@ async function standings(ctx, board, p, admin) {
         prize,
         trophyRanks,
         leaders: leaders.slice(0, topCount),
+        ...(next ? { next } : {}),
         ...(comparison ? { comparison } : {}),
         ...(leaders.length > topCount ? { nearby:leaders.slice(topCount) } : {}),
         endsAt: p.until,
@@ -403,8 +429,9 @@ export async function leaderboard(ctx, input) {
   const admin = input.admin === true;
   requireThat(
     Object.keys(input).every(
-      (k) => ['project', 'task', 'action', 'admin'].includes(k) || (admin && k === 'period'),
-    ),
+      (k) => ['project', 'task', 'action', 'admin', 'after'].includes(k) || (admin && k === 'period'),
+    ) && (input.after === undefined || (typeof input.after === 'string' &&
+      /^[1-9][0-9]{1,6}([.][a-f0-9]{64}){2}$/.test(input.after) && Number(input.after.split('.')[0]) % topCount === 0)),
     400,
     'Invalid leaderboard request',
   );
@@ -430,8 +457,10 @@ export async function leaderboard(ctx, input) {
   const ref = boardRef(ctx.ref, p);
   // Bound the work of a single request. Never announce a partial ranking.
   for (let page = 0; page < 12; page++) {
-    if (!(await advance(ctx, admin))) {
-      const result = await standings(ctx, ref, p, admin);
+    // Opening or refreshing the board updates scores. Fetching the next
+    // page only reads the current standings and always rechecks access.
+    if (input.after || !(await advance(ctx, admin))) {
+      const result = await standings(ctx, ref, p, admin, input.after);
       if (admin) result.periods = available.map(({ id, endDate }) => ({ id, endDate }));
       return { leaderboard: admin || currentPeriod(ctx) === p ? result : null };
     }
@@ -492,7 +521,7 @@ export function leaderboardPreview(
         if (!p) return null;
         const board = boardRef(ref, p);
         const { prize, winners, trophyRanks } = config(p, (await tx.get(board)).data());
-        const rows = await topRows(ctx, tx, board);
+        const {rows} = await topRows(ctx, tx, board);
         // Do not fetch a name, profile, avatar version or profile photo URL.
         const images = rows.length
           ? await tx.getAll(...rows.map(({doc:row}) => db.doc('profiles/' + row.id + '/media/avatar')), {
