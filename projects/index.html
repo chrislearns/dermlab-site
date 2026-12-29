@@ -12,9 +12,9 @@
   <meta property="og:description" content="Explore current projects and apply to contribute to dermatology research.">
   <meta name="theme-color" content="#080808">
   <link rel="icon" href="/assets/mark.svg">
-  <link rel="stylesheet" href="/account/account.css?v=18">
+  <link rel="stylesheet" href="/account/account.css?v=19">
   <link rel="stylesheet" href="/account/members.css?v=4">
-  <link rel="stylesheet" href="/account/discovery.css?v=17">
+  <link rel="stylesheet" href="/account/discovery.css?v=18">
   <link rel="stylesheet" href="/account/contributions.css?v=1">
   <link rel="stylesheet" href="/account/markdown.css?v=12">
   <link rel="stylesheet" href="/account/reviews.css?v=12">
@@ -25,7 +25,7 @@
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="/account/account.js?v=34"></script>
+  <script type="module" src="/account/account.js?v=35"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -151,6 +151,8 @@
         <label>User type<select id="userType" required><option value="">Select your role</option></select></label>
         <label id="independent-option" hidden><input type="checkbox" id="independent">I’m contributing independently</label>
         <label>Institution or organization<input id="institution" placeholder="University, hospital, lab or company" required maxlength="160" autocomplete="organization"></label>
+        <label hidden>Specialty<select id="specialty"><option value="">Select your specialty</option></select></label>
+        <label hidden>Other specialty<input id="specialtyOther" maxlength="100" autocomplete="off" placeholder="Enter your specialty"></label>
         <label hidden>Institutional email<input id="institutionalEmail" type="email" maxlength="254" autocomplete="off" placeholder="name@hospital.org"></label>
         <div class="row" id="graduation" hidden>
           <label>Graduation month<select id="graduationMonth"><option value="">Month</option></select></label>

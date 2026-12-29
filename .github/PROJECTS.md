@@ -195,6 +195,16 @@ The review page labels each assignment with its actual tier when the reviewer ha
 
 Undo checks the last ten reviews in the current task and mode in reverse order across releases. A later action permanently locks the earlier answer, including after a later undo. Each correction gets a new assignment and links the new answer to the reversed vote. Task totals contain private, bounded pointers for this purpose. The browser keeps the existing five-photo in-memory history. The reviewer can undo from any queue, which returns routing to Auto.
 
+## Physician profiles
+
+Resident and attending profiles require a specialty. The options include specialty and subspecialty categories from [ABMS](https://abms.org/member-boards/specialty-subspecialty-certificates/), [ACGME residency programs](https://www.acgme.org/specialties) and common combined training paths. These are self-reported profile details. They do not grant review eligibility. Edit the canonical list in `.github/review/specialties.mjs` and run `node .github/project-links.mjs` to regenerate the browser module and rule checks. Custom specialties belong only with Other. Earlier applications remain intact.
+
+## Admin progress and project activity
+
+Tier 1 opens a breakdown by number of active votes. The server counts the indexed first-tier steps of each released policy version. Each step corresponds to one vote depth. Unreleased photos do not contribute. No answers are returned.
+
+Only the existing operator grant `canBrowseSiteMembers` enables project activity sorting and the site-wide activity log in a project profile. Each log request also checks that the member is still approved in that project. Admin status alone does not include this grant.
+
 ## Contributions order
 
 The admin contribution report defaults to the newest votes first. Admins can select oldest first. Both directions sort by the original server timestamp with the document ID as a tie-breaker. The cursor is a vote ID scoped to the current task. Date filters use the selected local days, including the start and excluding midnight after the end date.

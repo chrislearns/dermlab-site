@@ -135,7 +135,10 @@ button.stage-label:is(:hover,:focus-visible){color:var(--stage)}
 .stage-results ul{list-style:none;padding:0;margin:25px 0 0;display:grid;gap:20px}
 .stage-results li{display:grid;gap:7px 14px;grid-template-columns:1fr auto minmax(72px,auto);align-items:baseline;font-size:16px;font-variant-numeric:tabular-nums}
 .stage-results li b{text-align:right;font-weight:550;color:var(--fill,#bbb)}
-.answer-yes{--fill:#9ce7c3}
+.votes-0{--fill:#d2c8bf}
+.votes-1{--fill:#99b9f3}
+.votes-2{--fill:#c2a2ff}
+.votes-3,.answer-yes{--fill:#9ce7c3}
 .answer-no{--fill:#ffa58b}
 .answer-unsure{--fill:#fed889}
 .result-track{grid-column:1/-1;border-radius:9px;background:#ffffff18;overflow:hidden;height:8px}

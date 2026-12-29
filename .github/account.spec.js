@@ -1,7 +1,7 @@
 const { firebasePage } = require('./firebase-page');
 const { test, expect, checkLayout } = require('./browser');
 
-const profile = { country: 'US', state: 'MD', phone: '+12025550123', firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital', agreement:{version:2,acceptedAt:'server-time'}, qualification: {type:'attending',email:'alex@clinic.edu'} };
+const profile = { country: 'US', state: 'MD', phone: '+12025550123', firstName: 'Alex', lastName: 'Lee', institution: 'Sample Hospital', agreement:{version:2,acceptedAt:'server-time'}, qualification: {type:'attending',email:'alex@clinic.edu',specialty:'Dermatology'} };
 const readState = page => page.evaluate(() => window.fakeFirebase);
 const update = (page, values) => page.evaluate(v => Object.assign(window.fakeFirebase, v), values);
 
@@ -121,6 +121,7 @@ test('signup validates, trims and saves only the expected profile fields', async
   await expect(page.locator('#change-email')).toBeHidden();
   await checkLayout(page);
   await page.locator('#userType').selectOption('attending');
+  await page.selectOption('#specialty','Dermatology');
   await page.locator('#institutionalEmail').fill(profile.qualification.email);
   for (const [key, value] of Object.entries(profile)) {
     if (key === 'qualification' || key === 'agreement') continue;
@@ -437,6 +438,7 @@ test('creating an account is separate from submitting and the receipt stays abov
   await page.selectOption('#country','US');
   await page.selectOption('#state','MD');
   await page.selectOption('#userType', 'attending');
+  await page.selectOption('#specialty','Dermatology');
   await page.fill('#institution', profile.institution);
   await page.fill('#institutionalEmail', profile.qualification.email);
   await page.check('#agree');
@@ -918,6 +920,56 @@ test('accepted members and admins have separate photo review entry points', asyn
   await checkLayout(page);
 });
 
+test('physician specialties are alphabetical with Other last and existing members update in place',async({page})=>{
+  const original={...profile,qualification:{type:'attending',email:profile.qualification.email}};
+  await signIn(page,{profile:original,projects:[webStudy]});
+  const specialty=page.locator('#specialty');
+  const custom=page.locator('#specialtyOther');
+  await expect(page.locator('#update-fields')).toContainText('Specialty');
+  await expect(page.locator('#agree')).toBeHidden();
+  const options=(await specialty.locator('option').allTextContents()).slice(1);
+  expect(options.pop()).toBe('Other');
+  expect(options.length).toBeGreaterThan(150);
+  expect(options).toEqual([...new Set(options)].sort((a,b)=>a.localeCompare(b,'en')));
+  expect(options).toEqual(expect.arrayContaining(['Dermatology','Dermatopathology','Transitional Year','Internal Medicine / Pediatrics']));
+  await page.locator('#save-profile').click();
+  await expect(specialty).toBeFocused();
+  await expect(page.locator('#specialty-error')).toContainText('Choose your specialty');
+  await specialty.selectOption('Other');
+  await expect(custom).toBeVisible();
+  await custom.fill('   ');
+  await page.locator('#save-profile').click();
+  await expect(custom).toBeFocused();
+  expect((await readState(page)).writes).toHaveLength(0);
+  await custom.fill('  Teledermatology  ');
+  await page.selectOption('#userType','medical');
+  await expect(specialty).toBeHidden();
+  await expect(custom).toBeHidden();
+  await page.selectOption('#userType','resident');
+  await expect(specialty).toBeVisible();
+  await expect(custom).toBeVisible();
+  await page.selectOption('#userType','attending');
+  await checkLayout(page);
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#message')).toHaveText('Profile saved.');
+  let state=await readState(page);
+  expect(state.profile.qualification).toEqual({...original.qualification,specialty:'Other',specialtyOther:'Teledermatology'});
+  expect(state.profile.agreement).toEqual(profile.agreement);
+  expect(state.writes.map(w=>w.path)).toEqual(['profiles/sample']);
+  await page.getByRole('link',{name:'Edit profile'}).click();
+  await expect(custom).toHaveValue('Teledermatology');
+  await expect(specialty).toHaveCSS('height', '50px');
+  await specialty.selectOption('Pediatrics / Psychiatry / Child and Adolescent Psychiatry');
+  const bounds=await specialty.boundingBox();
+  expect(bounds.x+bounds.width).toBeLessThanOrEqual(page.viewportSize().width);
+  await specialty.selectOption('Dermatology');
+  await expect(custom).toBeHidden();
+  await page.locator('#save-profile').click();
+  await expect(page.locator('#message')).toHaveText('Profile saved.');
+  state=await readState(page);
+  expect(state.profile.qualification).toEqual(profile.qualification);
+});
+
 test('year-only profiles supply a graduation month once, preserving their signature and prior attempt', async ({page}) => {
   const qualification = { type:'resident',email:'alex@hospital.org',year:2090 };
   const key = 'projects/web/applications/sample';
@@ -935,6 +987,7 @@ test('year-only profiles supply a graduation month once, preserving their signat
     expect(await month.isVisible()).toBe(!['attending','other'].includes(type));
   }
   await month.selectOption({label:'June'});
+  await page.selectOption('#specialty','Dermatology');
   await checkLayout(page);
   await page.locator('#save-profile').click();
   await page.locator('.project-link').first().click();
@@ -1040,6 +1093,7 @@ test('member details open below actions and counts while admin details stay coll
       details.push(stage);
       const counts = {
         0: {yes:687,no:41,unsure:0,excluded:1},
+        1: {byVotes:[66,53,21,6],anyVotes:80},
         2: {yes:1500,no:300,unsure:26,excluded:0},
         3: {yes:500,no:0,unsure:22,excluded:0},
         4: {yes:0,no:0,unsure:17,excluded:0},
@@ -1090,9 +1144,9 @@ test('member details open below actions and counts while admin details stay coll
   const meter = summary.getByRole('group', {name:'Photo stages across released batches'});
   await expect(meter.locator(':scope > *')).toHaveCount(5);
   await expect(archive.locator(':scope > *')).toHaveCount(6);
-  await expect(summary.getByRole('button',{name:/Tier 1|Unreleased/})).toHaveCount(0);
-  await expect(meter.getByRole('button')).toHaveCount(4);
-  await expect(archive.getByRole('button')).toHaveCount(4);
+  await expect(summary.getByRole('button',{name:/Unreleased/})).toHaveCount(0);
+  await expect(meter.getByRole('button')).toHaveCount(5);
+  await expect(archive.getByRole('button')).toHaveCount(5);
   await expect(meter.locator('button.stage-complete')).toHaveAttribute('title','Complete · 729 (22.5%)');
   const table = summary.getByRole('table', { name:'Photos by review stage' });
   await expect(table.getByRole('rowheader')).toHaveText(['Complete','Tier 1','Tier 2','Tier 3','Admin / specialized review','Unreleased']);
@@ -1104,8 +1158,15 @@ test('member details open below actions and counts while admin details stay coll
     expect(sum).toBeCloseTo(100, 8);
   }
   expect(details).toEqual([]);
-  await meter.getByRole('button',{name:/Tier 2/}).click();
   const breakdown = page.locator('dialog.stage-results[open]');
+  for (const source of [meter, archive, table]) {
+    await source.getByRole('button',{name:/Tier 1/}).press('Enter');
+    await expect(breakdown).toContainText('80 of 146 photos have at least one vote.');
+    await expect(breakdown.locator('li span:nth-child(2)')).toHaveText(['66','53','21','6']);
+    await expect(breakdown).not.toContainText('Unsure');
+    await breakdown.getByRole('button',{name:'Close'}).click();
+  }
+  await meter.getByRole('button',{name:/Tier 2/}).click();
   await expect(breakdown).toContainText('Tier 1 results · 1,826 photos');
   await expect(breakdown.locator('li span:nth-child(2)')).toHaveText(['1,500','300','26']);
   await expect(breakdown).toContainText('Ties and disagreements count as Unsure.');
@@ -1122,7 +1183,7 @@ test('member details open below actions and counts while admin details stay coll
   await expect(breakdown.locator('li span:nth-child(2)')).toHaveText(['687','41','0','1']);
   await expect(breakdown).toContainText('Excluded');
   await breakdown.getByRole('button',{name:'Close'}).click();
-  expect(details).toEqual([2,3,4,0]);
+  expect(details).toEqual([1,1,1,2,3,4,0]);
   await expect(page.locator('.release-alerts')).toContainText('66 untouched');
   await expect(page.locator('.release-alerts')).toContainText('146 left in Tier 1');
   await page.getByRole('button',{name:'View invites'}).click();
@@ -1478,14 +1539,43 @@ async function mockDirectory(page) {
     calls.push(input);
     expect(input.project).toBe('signed');
     if(input.portraits)return route.fulfill({headers,json:{portraits:people.filter(p=>input.portraits.includes(p.id))}});
+    if(input.activity) return route.fulfill({headers,json:{events:[{at:1720000000000,label:'Reviewed a photo',source:'service'}],next:null}});
     if(input.member) return route.fulfill({headers,json:{
-      ...people.find(p=>p.id===input.member),phone:'+442079460123',applicationEmail:'sam@example.test',
+      ...people.find(p=>p.id===input.member),phone:'+442079460123',applicationEmail:'sam@example.test',specialty:'Dermatology',
       institutionalEmail:'sam@lab.edu',graduationMonth:7,graduationYear:2090,approvedRole:'medical',joinedAt:1711209600000,
     }});
+    if((await readState(page)).canBrowseSiteMembers) people[0].lastActive=1720000000000;
     return route.fulfill({headers,json:input.after?{members:people.slice(1),next:null}:{members:[people[0]],next:'sam'}});
   });
   return calls;
 }
+
+test('the directory grant adds recent activity and history to project members and closes on revocation',async({page})=>{
+  const calls=await mockDirectory(page);
+  const records=Object.fromEntries(['sam','mel'].map(id=>['projects/signed/applications/'+id,{...applicant,status:'accepted'}]));
+  await signIn(page,{profile,projects:[signedStudy],admin:true,canBrowseSiteMembers:true,records});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'View members',exact:true}).click();
+  const dialog=page.locator('#members-dialog');
+  const order=dialog.getByLabel('Sort project members');
+  await expect(order).toHaveValue('recent');
+  const names=dialog.locator('.member-row strong');
+  await expect(names).toHaveText(['Sam Patel','Mélanie Lee']);
+  await order.selectOption('name');
+  await expect(names).toHaveText(['Mélanie Lee','Sam Patel']);
+  await order.selectOption('recent');
+  await names.first().click();
+  await expect(dialog).toContainText('Dermatology');
+  await dialog.getByRole('button',{name:'Activity history'}).click();
+  await expect(dialog).toContainText('Reviewed a photo');
+  expect(calls.at(-1)).toEqual({project:'signed',member:'sam',activity:'all'});
+  await checkLayout(page);
+  await update(page,{canBrowseSiteMembers:false});
+  await page.evaluate(()=>window.refreshRole());
+  await expect(dialog).toBeHidden();
+  await expect(dialog).toBeEmpty();
+});
 
 test('admins can search approved members, open a private profile, return and lose access immediately',async({page})=>{
   const calls=await mockDirectory(page);
@@ -1594,7 +1684,7 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   const card=page.locator('.contest>.contest-content');
   await expect(card.locator('h2')).toHaveText('Monthly Leaderboard');
   await expect(card.locator('.contest-end')).toHaveText('Ends on January 31, 2027');
-  await expect(card.locator('.contest-prize')).toContainText('Dermatology Surprise Gift Box*');
+  await expect(card.locator('.contest-prize')).toContainText('Top winners gets a Dermatology Surprise Gift Box*');
   const info=card.getByRole('button',{name:'Prize disclaimer'});
   const notice=page.getByRole('dialog',{name:'Prize disclaimer'});
   if(isMobile) await info.tap();
@@ -1940,7 +2030,7 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
   await expect(dialog.getByRole('button',{name:'Save settings'})).toHaveCount(0);
   await checkLayout(page);
   await click('Close');
-  await expect(page.locator('.contest-prize')).toContainText('Top 2');
+  await expect(page.locator('.contest-prize')).toContainText('Top winners gets a Dermatology Surprise Gift Box');
   expect(current.endDate).toBe('2027-02-01');
 });
 

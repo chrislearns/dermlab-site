@@ -28,7 +28,7 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
           country: 'US', state: 'MD', phone: '+12025550123',
           lastName: 'Lee',
           institution: 'Lab',
-          qualification: { type: 'attending', email: 'a@hospital.org' },
+          qualification: { type: 'attending', specialty: 'Dermatology', email: 'a@hospital.org' },
           agreement: { version: 2, acceptedAt: 'server-time' },
         },
         records: { 'projects/derm1m-review/applications/sample': { status: 'accepted' } },
@@ -609,6 +609,7 @@ test('the shared link carries only the task through sign-in and profile completi
   await page.locator('#sign-in').click();
   await expect(page).toHaveURL(/#update-profile$/);
   await page.locator('#graduationMonth').selectOption('5');
+  await page.selectOption('#specialty','Dermatology');
   await page.locator('#phone').fill('+44 20 7946 0123');
   await page.selectOption('#country','US');
   await page.selectOption('#state','MD');
@@ -972,6 +973,8 @@ test('admin reviewers can change tiers, choose fresh or confirmation work and le
   await page.locator('#begin').click();
   const picker=page.getByLabel('Review queue');
   await expect(picker).toBeVisible();
+  await expect(page.locator('#yes')).toBeEnabled();
+  await expect(page.locator('#undo')).toBeInViewport({ratio:1});
   for(const queue of ['tier3','fresh','confirmation','tier2','']) {
     await picker.selectOption(queue);
     if(queue==='tier2') {

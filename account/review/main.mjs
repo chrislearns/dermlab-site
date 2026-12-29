@@ -1,7 +1,7 @@
 import { track } from '../activity.mjs?v=1';
 import { dermLabApp } from '../firebase-app.mjs?v=1';
 import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { profileIssues } from '../qualification.mjs?v=18';
+import { profileIssues } from '../qualification.mjs?v=19';
 import { hasCurrentAgreement } from '../agreement.mjs?v=12';
 import {
   doc,

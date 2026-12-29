@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { strict as assert } from 'node:assert';
 import { dirname } from 'node:path';
+import { specialties } from './review/specialties.mjs';
 import { projectPages, projectPath } from '../account/project-routes.mjs';
 
 const check = process.argv.includes('--check');
@@ -19,6 +20,25 @@ function save(path, contents) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, contents);
 }
+
+// Keep physician options identical at the profile, API and database boundaries.
+// The rules themselves are never copied into the static site.
+save('account/specialties.mjs', readFileSync('.github/review/specialties.mjs', 'utf8'));
+assert.deepEqual(specialties, [...new Set(specialties)].sort((a, b) => a.localeCompare(b, 'en')));
+for (const name of specialties) assert.match(name, /^[a-zA-Z ,()/–-]+$/);
+const rules = readFileSync('firestore.rules', 'utf8');
+const marker = /\/\/ BEGIN SPECIALTIES[^]*?\/\/ END SPECIALTIES/;
+assert.match(rules, marker);
+const labels = specialties.map(value => value.replaceAll('(', '[(]').replaceAll(')', '[)]'));
+// Firestore caps each pattern at 4096 characters. Keep generated lines short.
+const expressions = [];
+for (let i = 0; i < labels.length; i += 48)
+  expressions.push("value.matches('^(" + labels.slice(i, i+48).join('|') + ")$')");
+const allowed = "// BEGIN SPECIALTIES\n      return value is string && (\n        " +
+  expressions.join(" ||\n        ") + ");\n      // END SPECIALTIES";
+const nextRules = rules.replace(marker, () => allowed);
+if (check) assert.equal(rules, nextRules, 'Refresh the specialty rules with node .github/project-links.mjs');
+else if (rules !== nextRules) writeFileSync('firestore.rules', nextRules);
 
 // Only approved public copy and site art belong in the static preview.
 // Never copy project records, photos, participant names or invite data here.

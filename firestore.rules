@@ -28,9 +28,8 @@ service cloud.firestore {
     function specialtyReady(q) {
       let field = q.get('specialty', '');
       let custom = q.get('specialtyOther', '');
-      // Accept profiles created by the prior website until the new form is published.
       return q.get('type', '') in ['resident', 'attending']
-        ? ((!q.keys().hasAny(['specialty','specialtyOther'])) || (listedSpecialty(field) && !('specialtyOther' in q)) ||
+        ? ((listedSpecialty(field) && !('specialtyOther' in q)) ||
           (field == 'Other' && providedText(custom, 100) && !custom.matches('.*[[:cntrl:]].*') &&
            custom.matches('.*[^\\s\\p{Z}].*')))
         : !q.keys().hasAny(['specialty', 'specialtyOther']);
