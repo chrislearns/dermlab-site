@@ -51,6 +51,7 @@ const serverActions = new Set([
   'release',
   'previewBatchEmail',
   'sendBatchEmail',
+  'processMap',
   'report',
   'history',
   'reconcile',
@@ -181,7 +182,7 @@ const groups = {
     comments: 'Viewed photo comments', adminComment: 'Saved an admin comment',
     configure: 'Updated review settings', pause: 'Paused a batch', resume: 'Resumed a batch',
     release: 'Requested a batch release', report: 'Viewed the review report',
-    history: 'Viewed review history', reconcile: 'Checked review totals',
+    processMap: 'Viewed the photo review process map', history: 'Viewed review history', reconcile: 'Checked review totals',
     memberList: 'Opened project members', memberProfile: 'Viewed a project member',
   },
   directory: {
@@ -201,20 +202,34 @@ export async function activityPage(tx, log, { member, activity, after, from, unt
   requireThat(valid && (!dated || (Number.isSafeInteger(from) && Number.isSafeInteger(until) &&
     from >= 0 && until <= 253402300799999 && until > from && until - from <= 26*3600000)),
     400, 'Invalid activity filter');
-  let query = log.where('uid','==',member);
   const actions = activity === 'all' ? null : Object.keys(groups[activity]);
-  if (actions) query = query.where('action','in',actions);
-  if (dated) query = query.where('at','>=',Timestamp.fromMillis(from)).where('at','<',Timestamp.fromMillis(until));
-  query = query.orderBy('at','desc').orderBy(FieldPath.documentId(),'desc');
+  let cursor;
   if (after) {
-    const [cursor] = await tx.getAll(log.doc(after), {fieldMask:['uid','action','at']});
+    [cursor] = await tx.getAll(log.doc(after), {fieldMask:['uid','action','at']});
     const at = cursor.get('at');
     requireThat(cursor.get('uid') === member && at instanceof Timestamp &&
       (!actions || actions.includes(cursor.get('action'))) &&
       (!dated || (at.toMillis() >= from && at.toMillis() < until)),400,'Invalid activity page');
-    query = query.startAfter(at, cursor.id);
   }
-  const {docs} = await tx.get(query.select(...logFields).limit(pageSize+1));
+  // Firestore permits at most 30 values per IN. Apply the same keyset
+  // cursor to every slice and merge the bounded results in index order.
+  const groupsOfActions = [];
+  if (!actions) groupsOfActions.push(null);
+  else for (let i=0; i<actions.length; i+=30) groupsOfActions.push(actions.slice(i,i+30));
+  const chunks = await Promise.all(groupsOfActions.map(async subset=>{
+    let query = log.where('uid','==',member);
+    if (subset) query = query.where('action','in',subset);
+    if (dated) query = query.where('at','>=',Timestamp.fromMillis(from)).where('at','<',Timestamp.fromMillis(until));
+    query = query.orderBy('at','desc').orderBy(FieldPath.documentId(),'desc');
+    if (cursor) query = query.startAfter(cursor.get('at'), cursor.id);
+    return (await tx.get(query.select(...logFields).limit(pageSize+1))).docs;
+  }));
+  const docs = chunks.flat();
+  if (chunks.length>1) docs.sort((a,b)=>{
+    const left=a.get('at'), right=b.get('at');
+    return right.seconds-left.seconds || right.nanoseconds-left.nanoseconds ||
+      Buffer.compare(Buffer.from(b.id),Buffer.from(a.id));
+  });
   const rows = docs.slice(0,pageSize);
   const events = rows.map(doc => {
     const {action,source,at,project,commented} = doc.data();

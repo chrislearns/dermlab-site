@@ -124,3 +124,17 @@ export function mailCapacity(usage, time) {
   const today = recent.filter((t) => t > time - day);
   return { recent, available: Math.max(0, Math.min(3000 - recent.length, 100 - today.length)) };
 }
+
+// Template 4 deliberately has no arguments. No sender, project name,
+// conversation identifier or message content goes to the mail provider.
+export function nudgeMessage() {
+  return render({
+    subject:'You have an unread message on DermLab',
+    title:'A message is waiting for you',
+    intro:'A DermLab project admin sent you a message.',
+    instructions:'Sign in to DermLab to read it and reply.',
+    url:'https://dermlab.ai/messages/',
+    action:'Open messages',
+    footer:'You received this reminder because a project admin asked us to notify you about an unread message.',
+  });
+}

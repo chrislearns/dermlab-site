@@ -144,3 +144,10 @@ body:has(#messages[open]) #stage{visibility:hidden}
  #review header{gap:4px}
 }
 @media print{#open-messages,#messages{display:none!important}}
+
+#messages .dm-stamp .dm-action{min-height:28px;font-weight:550;font-size:12px}
+#messages .dm-nudge{max-width:min(330px,100%);padding:12px 14px 4px;background:#24211f;border:1px solid var(--border);border-radius:14px;text-align:right}
+#messages .dm-nudge span{display:block;font-size:14px;color:var(--ink);text-align:left}
+#messages .dm-nudge button{margin:4px 0 0 14px}
+#messages .dm-nudge button:first-of-type{color:var(--muted)}
+#messages #dm-list[aria-label="Project members"] .dm-line strong{white-space:normal;overflow-wrap:anywhere}

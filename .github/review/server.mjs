@@ -49,6 +49,7 @@ const actions = new Set([
   'release',
   'previewBatchEmail',
   'sendBatchEmail',
+  'processMap',
   'report',
   'history',
   'reconcile',

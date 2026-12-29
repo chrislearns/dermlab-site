@@ -3,7 +3,7 @@ import { directoryPath, inAppPath, projectId, routeKey, routePath } from './proj
 import { dermLabApp } from './firebase-app.mjs?v=1';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
-import { messages } from './messages.mjs?v=2';
+import { messages } from './messages.mjs?v=3';
 import { approvalBadges } from './approval-badges.mjs?v=3';
 import { projects } from './projects.mjs?v=23';
 import { profilePhoto } from './profile-photo.mjs?v=1';
@@ -46,6 +46,13 @@ async function initialize() {
   get('site-members').onclick = () => members.open(null);
   const badges = approvalBadges(api);
   const inbox = messages(database);
+  let resumeMessages = location.pathname === '/messages/';
+  get('messages').addEventListener('close', () => {
+    if (location.pathname === '/messages/' && savedProfile && !get('messages').open) {
+      history.replaceState(null, '', directoryPath);
+      document.title = 'My projects · DermLab';
+    }
+  });
   const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications, members, badges);
   const showProjects = overview(api, project => {
     if (isAdmin && adminView && auth.currentUser) reviews.open(project, auth.currentUser);
@@ -207,6 +214,7 @@ async function initialize() {
       fromProject ? 'Create account and continue' : 'Create account';
     get('intro').textContent = screen === 'signin' && proposing ?
       'Sign in or create a profile with Google to send a short research idea to DermLab admins.' :
+      screen === 'signin' && resumeMessages ? 'Sign in to read and reply to your DermLab messages.' :
       screen === 'signin' ? (returnReview ? 'Sign in to continue to Derm1M Review.' : 'Sign in to DermLab to pick up where you left off.') :
       signup ? 'All backgrounds are welcome. Use Google to create your profile, then apply to projects that match your experience.' :
       enrolling && updating ? 'Your DermLab profile is already saved. Please confirm a few details to continue. Your projects and reviews will stay with your account.' +
@@ -305,7 +313,8 @@ async function initialize() {
     const resume = setup && projectId(returnProject)
       ? { project: returnProject, uid: auth.currentUser?.uid, admin: !!requestedAdmin } : null;
     if (isAdmin && savedProfile && projectId(route) && requestedAdmin) adminView = true;
-    const path = routePath(route, {
+    if(push && !['#signin','#signup'].includes(route)) resumeMessages = false;
+    const path = resumeMessages ? '/messages/' + (['#signup','#signin'].includes(route)?route:'') : routePath(route, {
       signedIn: !!savedProfile,
       admin: requestedAdmin,
       reviewSearch: returnReview ? location.search : '',
@@ -314,6 +323,11 @@ async function initialize() {
     else history.replaceState(resume, '', path);
     render();
     get('heading').focus();
+    if (resumeMessages && savedProfile && auth.currentUser && !loading) {
+      resumeMessages=false;
+      document.title='Messages · DermLab';
+      inbox.open();
+    }
   }
   function wantsAdmin() {
     return new URLSearchParams(location.search).get('view') === 'admin';

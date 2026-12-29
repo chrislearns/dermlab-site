@@ -287,6 +287,16 @@ test('activity history isolates members, paginates equal timestamps and applies 
   assert.deepEqual((await load({activity:'reviews',from:4000,until:5000})).events.map(x=>x.at),[4500,4000]);
   assert.deepEqual((await load({from:2000,until:4000})).events.map(x=>x.at),[3000,2500,2000]);
   assert.equal((await load({activity:'admin'})).events.length,0);
+  const adminEvents=db.batch();
+  for(let i=0;i<35;i++)adminEvents.create(log.doc(member+'-admin-'+String(i).padStart(2,'0')),
+    {uid:member,at:new Date(8000),source:'service',action:['memberProfile','processMap','admin'][i%3]});
+  await adminEvents.commit();
+  const admins=await load({activity:'admin',from:8000,until:9000});
+  assert.equal(admins.next,member+'-admin-05');
+  assert.equal(admins.events[0].label,'Viewed the photo review process map');
+  const last=await load({activity:'admin',after:admins.next});
+  assert.equal(last.events.length,5);
+  assert.equal(last.next,null);
   await denied(load({after:other}),400);
   await denied(load({after:randomUUID()}),400);
   await denied(load({after:first.next,activity:'signins'}),400);

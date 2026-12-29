@@ -22,7 +22,7 @@ async function open(page) {
     firstName: 'Sam',
     lastName: 'L',
   };
-  const member = { id: 'sam', firstName: 'Sam', lastName: 'L', admin: true };
+  const member = { id: 'sam', firstName: 'Sam', lastName: 'Lawrence', admin: true };
   const rows = [
     {
       id: '1',
@@ -89,8 +89,9 @@ async function open(page) {
       case 'projects':
         return ok({ projects: [{ id: 'derm', name: target.projectName }], next: null });
       case 'contacts':
+        if(data.query)return ok({people:/^(sam|lawr)/i.test(data.query)?[member]:[],next:null});
         return ok({
-          people: data.after ? [member] : [{ id: 'riley', firstName: 'Riley', lastName: 'K' }],
+          people: data.after ? [member] : [{ id: 'riley', firstName: 'Riley', lastName: 'Kim' }],
           next: data.after ? null : 'riley',
         });
     }
@@ -100,13 +101,21 @@ async function open(page) {
       case 'thread':
         return ok({
           ...target,
+          fullName:true,lastName:'Lawrence',
           allowed: !state.blocked,
+          canNudge:state.admin===true,
           blocked: state.blocked,
           exists: !!rows.length,
           unread: unread(),
           entries: data.before ? rows.slice(0, -40) : rows.slice(-40),
           before: rows.length > 40 && !data.before ? rows.at(-40).seq : null,
         });
+      case 'nudge':
+        expect(state.admin).toBe(true);
+        state.nudges ??= [];
+        state.nudges.push(data);
+        rows.find(m=>m.id===data.entry).nudged=true;
+        return ok({queued:true});
       case 'read':
         for (const id of data.ids) {
           const row = rows.find((m) => m.id === id);
@@ -207,6 +216,25 @@ test('direct messages show sent and read, preserve a draft during updates and cl
   expect(await page.evaluate(() => !!window.refreshMessages)).toBe(false);
 });
 
+test('chat search finds a full surname beyond page one without manually loading more',async({page})=>{
+  await open(page);
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-new').click();
+  const rows=page.locator('#dm-list strong');
+  await expect(rows).toHaveText(['Riley Kim']);
+  await page.locator('#dm-search').fill('Lawrence');
+  await expect(rows).toHaveText(['Sam Lawrence']);
+  await expect(page.locator('#dm-list .dm-face')).toHaveText('SL');
+  await page.locator('#dm-search').fill('unmatched');
+  await expect(page.locator('#dm-list')).toHaveText('No matching members.');
+  await page.locator('#dm-search').clear();
+  await expect(rows).toHaveText(['Riley Kim']);
+  await page.getByRole('button',{name:'More members'}).click();
+  await expect(rows).toHaveText(['Riley Kim','Sam Lawrence']);
+  await rows.last().click();
+  await expect(page.locator('#dm-name')).toHaveText('Sam Lawrence');
+});
+
 test('direct messaging starts from project contacts and retries lost acknowledgments once with the original key', async ({
   page,
 }) => {
@@ -217,6 +245,7 @@ test('direct messaging starts from project contacts and retries lost acknowledgm
   await page.locator('#open-messages').click();
   await page.locator('#dm-new').click();
   await page.getByRole('button', { name: 'More members' }).click();
+  await expect(page.locator('#dm-list strong')).toHaveText(['Riley Kim','Sam Lawrence']);
   await page.locator('#dm-search').fill('sam');
   await page.getByRole('button', { name: /Sam L/ }).click();
   const text = page.locator('#dm-text');
@@ -350,4 +379,57 @@ test('message badge follows every signed-in page and leaves signed-out pages pri
     await expect(page).not.toHaveTitle(/^\(4\) /);
     await expect(launcher).toBeVisible();
   }
+});
+
+test('admin nudge requires a separate confirmation after sending and never includes the body',async({page})=>{
+  const state=await open(page);
+  state.admin=true;
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-list .dm-row').click();
+  await page.locator('#dm-text').fill('Yes, I’ll be there!');
+  await page.locator('#dm-send').click();
+  const button=page.getByRole('button',{name:'Email nudge',exact:true});
+  await button.click();
+  await page.locator('.dm-nudge').getByText('Cancel').click();
+  expect(state.nudges).toBeUndefined();
+  await button.click();
+  await expect(page.locator('.dm-nudge')).toContainText('a link to Messages');
+  await page.getByRole('button',{name:'Send email nudge'}).click();
+  await expect(page.locator('#dm-entries')).toContainText('Nudge requested');
+  expect(state.nudges).toEqual([{action:'nudge',entry:state.rows.at(-1).id,project:'derm',peer:'sam'}]);
+  await expect(button).toBeHidden();
+  await page.locator('#dm-close').click();
+  state.admin=false;
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-list .dm-row').click();
+  await page.locator('#dm-text').fill('Another message');
+  await page.locator('#dm-send').click();
+  await expect(page.locator('#dm-text')).toHaveValue('');
+  await expect(button).toBeHidden();
+});
+
+test('the nudge link opens the messages page after sign-in without reading a thread',async({page})=>{
+  let visits=0;
+  await page.route('**/messages',route=>{
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(route.request().postDataJSON()).toEqual({action:'inbox'});
+    visits++;
+    return route.fulfill({headers,json:{threads:[],next:null}});
+  });
+  await page.goto('/messages/');
+  await expect(page.locator('#intro')).toContainText('Sign in to read');
+  await expect(page.locator('#messages')).toBeHidden();
+  expect(visits).toBe(0);
+  await page.evaluate(profile=>Object.assign(window.fakeFirebase,{profile}),profile);
+  await page.locator('#sign-in').click();
+  await expect(page.locator('#messages')).toBeVisible();
+  await expect(page).toHaveURL('/messages/');
+  await expect(page.locator('#dm-list')).toContainText('No conversations');
+  await page.locator('#dm-close').click();
+  await expect(page).toHaveURL('/projects/');
+  await page.addInitScript(profile=>Object.assign(window.fakeFirebase,{profile,signedIn:true,initialSession:true}),profile);
+  await page.goto('/messages/');
+  await expect(page.locator('#messages')).toBeVisible();
+  await expect(page).toHaveURL('/messages/');
 });

@@ -1,3 +1,4 @@
+import { processMap } from './process-map.mjs';
 import { announcement } from './announcements.mjs';
 import { logVote } from './activity.mjs';
 import { readCalendar, saveCompetition, competitionMembers } from './competitions.mjs';
@@ -1266,6 +1267,8 @@ export function createService({ db, bucket, store = archive, projects = catalog,
       case 'previewBatchEmail':
       case 'sendBatchEmail':
         return announcement(ctx,input);
+      case 'processMap':
+        return processMap(ctx, input);
       case 'dashboard':
         return dashboard(ctx, input.focus, input.allReleased);
       case 'configure':

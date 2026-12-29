@@ -71,6 +71,10 @@ function metadata(item, path) {
 
 const withTitle = (html, head) => html.replace(/<title>[^<]+<\/title>/, () => head);
 save(
+  'messages/index.html',
+  withTitle(shell, '<title>Messages · DermLab</title>'),
+);
+save(
   'projects/index.html',
   withTitle(
     shell,
@@ -83,7 +87,7 @@ save(
 
 for (const page of projectPages) {
   for (const value of [page.id, page.slug, page.alias]) assert.match(value, /^[a-z0-9][a-z0-9-]{0,79}$/);
-  assert(!['projects', 'account', 'assets', 'dist'].includes(page.alias));
+  assert(!['projects', 'messages', 'account', 'assets', 'dist'].includes(page.alias));
   assert.match(page.image, /^[a-z0-9-]+\.jpg$/);
   assert(readFileSync('assets/' + page.image).length > 0);
   const url = projectPath(page.id);

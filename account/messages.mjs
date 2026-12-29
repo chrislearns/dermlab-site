@@ -68,7 +68,11 @@ function mount() {
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/messages';
 const byId = (id) => document.getElementById('dm-' + id);
 const label = (person) => person.firstName + (person.lastName ? ' ' + person.lastName + '.' : '');
-const initials = (person) => (Array.from(person.firstName)[0] + person.lastName).toLocaleUpperCase();
+const searchKey = (value) =>
+  value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim().replace(/\s+/gu, ' ');
+const fullName = (person) => [person.firstName, person.lastName].filter(Boolean).join(' ');
+const initials = (person) =>
+  (Array.from(person.firstName)[0] + (Array.from(person.lastName || '')[0] || '')).toLocaleUpperCase();
 const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const date = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 const when = (ms) => (date(Date.now()) === date(ms) ? time(ms) : date(ms));
@@ -115,7 +119,7 @@ export function messages(database, { publicPage = false } = {}) {
   const text = byId('text'),
     send = byId('send');
   let account, project, unsubscribe, session, chat, directory, version, disconnected;
-  let readTimer, refreshTimer, pollTimer;
+  let readTimer, refreshTimer, pollTimer, searchTimer;
 
   async function api(action, params = {}) {
     const token = await account.getIdToken();
@@ -166,6 +170,7 @@ export function messages(database, { publicPage = false } = {}) {
     notice(status);
   }
   function close() {
+    clearTimeout(searchTimer);
     clearTimeout(refreshTimer);
     clearInterval(pollTimer);
     session = null;
@@ -233,7 +238,7 @@ export function messages(database, { publicPage = false } = {}) {
     face.setAttribute('aria-hidden', 'true');
     const description = node('span', 'dm-description');
     const heading = node('span', 'dm-line');
-    heading.append(node('strong', '', label(person)));
+    heading.append(node('strong', '', item ? label(person) : fullName(person)));
     if (item) heading.append(node('time', '', when(item.at)));
     description.append(
       heading,
@@ -291,6 +296,7 @@ export function messages(database, { publicPage = false } = {}) {
   }
 
   function leavePicker() {
+    clearTimeout(searchTimer);
     directory = null;
     picker.hidden = true;
     byId('new').hidden = false;
@@ -302,47 +308,47 @@ export function messages(database, { publicPage = false } = {}) {
     loadInbox();
   }
   function showPeople() {
-    const query = search.value.trim().toLocaleLowerCase();
-    const people = directory.people
-      .filter((p) => label(p).toLocaleLowerCase().includes(query))
-      .sort((a, b) => Number(b.admin) - Number(a.admin) || label(a).localeCompare(label(b)));
+    const { people, next, query } = directory;
     list.replaceChildren(...people.map((p) => row(p)));
-    if (directory.next)
-      list.append(action(query ? 'Search more members' : 'More members', () => loadPeople(directory.next)));
+    if (next) list.append(action('More members', () => loadPeople(directory, next)));
     if (!people.length)
-      list.prepend(
-        node(
-          'div',
-          'dm-empty',
-          query
-            ? directory.next
-              ? 'No matches in the members shown.'
-              : 'No matching members.'
-            : 'No other members yet.',
-        ),
-      );
+      list.append(node('div', 'dm-empty', query ? 'No matching members.' : 'No other members yet.'));
   }
-  async function loadPeople(after) {
+  function findPeople(delay = 0) {
+    clearTimeout(searchTimer);
     if (!directory || !select.value) return;
-    if (!after) {
-      directory = { people: [], next: null };
-      list.textContent = 'Loading members…';
-      search.value = '';
+    const roster = directory.project === select.value ? directory.roster : undefined;
+    const current = (directory = { people: [], project: select.value, query: search.value.trim(), roster });
+    list.scrollTop = 0;
+    notice(alert);
+    // Keep only the complete list already displayed in this open picker.
+    if (roster) {
+      const needle = searchKey(current.query);
+      current.people = roster.filter((p) => searchKey(fullName(p)).includes(needle));
+      showPeople();
+      return;
     }
-    const current = directory;
-    if (current.busy) return;
+    list.textContent = 'Loading members…';
+    if (delay) searchTimer = setTimeout(() => loadPeople(current), delay);
+    else loadPeople(current);
+  }
+  async function loadPeople(current, after) {
+    if (directory !== current || current.busy) return;
     current.busy = true;
     try {
-      const { people, next } = await api('contacts', { project: select.value, after });
+      const { project, query } = current;
+      const result = await api('contacts', { project, after, ...(query ? { query } : {}) });
       if (directory !== current) return;
-      current.people.push(...people);
-      current.next = next;
+      const seen = new Set(current.people.map((p) => p.id));
+      current.people.push(...result.people.filter((p) => !seen.has(p.id)));
+      current.next = result.next;
+      if (!query && !result.next) current.roster = current.people;
       notice(alert);
       showPeople();
     } catch {
       if (directory === current) {
         if (!after) list.replaceChildren();
-        notice(alert, 'Couldn’t load the members.', () => loadPeople(after));
+        notice(alert, 'Couldn’t load the members.', () => findPeople());
       }
     } finally {
       current.busy = false;
@@ -372,7 +378,7 @@ export function messages(database, { publicPage = false } = {}) {
         return;
       }
       search.disabled = select.disabled = false;
-      loadPeople();
+      findPeople();
     } catch {
       if (directory === current) notice(alert, 'Couldn’t load projects.', choose);
     }
@@ -415,6 +421,40 @@ export function messages(database, { publicPage = false } = {}) {
     }
   }
 
+  // A reminder is a separate, deliberate action on a saved outgoing
+  // message. The browser never supplies or receives an email address.
+  async function nudge(current, entry) {
+    if (
+      chat !== current ||
+      current.sendingNudge ||
+      !current.allowed ||
+      !current.canNudge ||
+      entry.readAt ||
+      entry.nudged ||
+      !entry.mine
+    )
+      return;
+    current.sendingNudge = true;
+    current.confirmNudge = null;
+    render(current, 'update');
+    try {
+      await api('nudge', { ...current.target, entry: entry.id });
+      if (chat !== current) return;
+      current.rows.get(entry.id).nudged = true;
+    } catch (error) {
+      if (chat !== current) return;
+      current.nudgeError =
+        error.status === 429
+          ? 'One reminder per recipient per hour.'
+          : error.status === 409
+            ? 'Message read or no longer eligible.'
+            : 'Couldn’t confirm the nudge. Try again.';
+    } finally {
+      current.sendingNudge = false;
+      if (chat === current) render(current, 'update');
+    }
+  }
+
   function render(current, mode) {
     const previousHeight = history.scrollHeight;
     const scroll = history.scrollTop;
@@ -422,6 +462,7 @@ export function messages(database, { publicPage = false } = {}) {
     const nodes = [];
     let day;
     const rows = [...current.rows.values()].sort((a, b) => a.seq - b.seq);
+    const latest = rows.at(-1);
     for (const entry of rows) {
       const sentDay = date(entry.sentAt);
       if (day !== sentDay) {
@@ -442,6 +483,37 @@ export function messages(database, { publicPage = false } = {}) {
         stamp.append(receipt);
       } else if (!entry.readAt && !entry.acknowledged) bubble.dataset.unread = entry.id;
       line.append(bubble, stamp);
+      if (entry === latest && current.allowed && current.canNudge && entry.mine && !entry.readAt) {
+        if (entry.nudged || current.sendingNudge) {
+          stamp.append(node('span', '', entry.nudged ? 'Nudge requested' : 'Requesting…'));
+        } else if (current.confirmNudge === entry.id) {
+          const panel = node('div', 'dm-nudge');
+          panel.append(
+            node(
+              'span',
+              '',
+              'Email ' +
+                byId('name').textContent +
+                ' a link to Messages? The email will leave out your message text.',
+            ),
+            action('Cancel', () => {
+              current.confirmNudge = null;
+              render(current, 'update');
+            }),
+            action('Send email nudge', () => nudge(current, entry)),
+          );
+          line.append(panel);
+        } else {
+          stamp.append(
+            action('Email nudge', () => {
+              current.confirmNudge = entry.id;
+              current.nudgeError = '';
+              render(current, 'update');
+            }),
+          );
+          if (current.nudgeError) line.append(node('span', 'dm-stamp', current.nudgeError));
+        }
+      }
       nodes.push(line);
     }
     if (!nodes.length)
@@ -498,9 +570,10 @@ export function messages(database, { publicPage = false } = {}) {
       current.allowed = result.allowed;
       current.exists = result.exists || current.rows.size > 0;
       current.blocked = result.blocked;
+      current.canNudge = result.canNudge === true;
       if (first || before || !current.extended) current.before = result.before;
       if (before) current.extended = true;
-      byId('name').textContent = label(result);
+      byId('name').textContent = result.fullName ? fullName(result) : label(result);
       byId('face').textContent = initials(result);
       byId('study').textContent = result.projectName;
       for (const entry of result.entries) {
@@ -508,6 +581,7 @@ export function messages(database, { publicPage = false } = {}) {
         current.rows.set(entry.id, {
           ...entry,
           acknowledged: old?.acknowledged,
+          nudged: entry.nudged || old?.nudged,
           readAt: entry.readAt || old?.readAt,
         });
       }
@@ -537,13 +611,14 @@ export function messages(database, { publicPage = false } = {}) {
   function openChat(person) {
     const target = { project: person.project, peer: person.peer };
     clearChat();
+    const chosen = !!directory;
     if (directory) leavePicker();
     chat = { target, rows: new Map() };
     byId('start').hidden = true;
     byId('chat').hidden = false;
     dialog.classList.add('dm-active');
     byId('face').textContent = initials(person);
-    byId('name').textContent = label(person);
+    byId('name').textContent = chosen ? fullName(person) : label(person);
     byId('study').textContent = person.projectName;
     notice(status, 'Loading messages…');
     history.focus({ preventScroll: true });
@@ -561,6 +636,8 @@ export function messages(database, { publicPage = false } = {}) {
       if (chat !== current) return;
       current.pending = null;
       current.exists = true;
+      current.nudgeError = '';
+      current.confirmNudge = null;
       text.value = '';
       current.rows.set(entry.id, { ...entry, readAt: entry.readAt || current.rows.get(entry.id)?.readAt });
       controls(current);
@@ -626,10 +703,11 @@ export function messages(database, { publicPage = false } = {}) {
   };
   byId('new').onclick = choose;
   byId('cancel').onclick = leavePicker;
-  select.onchange = () => loadPeople();
-  search.oninput = () => {
-    if (directory) showPeople();
+  select.onchange = () => {
+    search.value = '';
+    findPeople();
   };
+  search.oninput = () => findPeople(search.value.trim() ? 260 : 0);
   byId('close').onclick = close;
   dialog.oncancel = (event) => {
     event.preventDefault();
@@ -659,5 +737,5 @@ export function messages(database, { publicPage = false } = {}) {
     fallback();
     loadInbox();
   };
-  return { bind };
+  return { bind, open: () => launcher.click() };
 }
