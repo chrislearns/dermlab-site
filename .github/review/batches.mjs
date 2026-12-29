@@ -378,11 +378,40 @@ export async function eachBatch(docs, read) {
   }
 }
 
+function inventoryTotals(counts) {
+  const sizes = Object.values(counts);
+  return { count: sizes.length, size: sizes.reduce((sum, size) => sum + size, 0) };
+}
+
+export const releasedBatches = (ctx, tx) => tx.get(ctx.ref.collection('batches')
+  .where('status', 'in', ['open', 'paused', 'complete'])
+  .select('size', 'status', 'initialStep', 'version'));
+
+// Members only need the completed share of the full inventory. Count finalized
+// photos in each unfinished release by index, without reading photos or votes.
+export async function completionPercent(ctx, tx) {
+  const { size } = inventoryTotals(ctx.store.counts);
+  if (!size) return 0;
+  const releases = await releasedBatches(ctx, tx);
+  let resolved = 0;
+  await eachBatch(releases.docs, async doc => {
+    if (doc.get('status') === 'complete') resolved += doc.get('size');
+    else {
+      const totals = await tx.get(doc.ref.collection('items').where('tier', '==', 0).count());
+      resolved += totals.data().count;
+    }
+  });
+  conflict(resolved <= size);
+  // Never round a nearly complete project to 100%. Keep the first photo visible.
+  let units = 100000;
+  while (resolved && resolved * units < size) units *= 10;
+  return Math.floor(resolved * units / size) / (units / 100);
+}
+
 // The two bars share one snapshot. Staged photos stay in the unreleased
 // portion of the inventory until the release transaction commits.
 export async function projectProgress(tx, task, counts, releases) {
-  const sizes = Object.values(counts);
-  const all = { count: sizes.length, size: sizes.reduce((sum, size) => sum + size, 0) };
+  const all = inventoryTotals(counts);
   const released = { count: releases.length, size: 0 };
   const queues = [0, 0, 0, 0, 0];
   const live = { size: 0, reviewed: 0, throughFirst: 0 };
