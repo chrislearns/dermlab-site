@@ -1,6 +1,7 @@
 import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { getFirestore } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import { dermLabApp } from './firebase-app.mjs?v=1';
+import { observePresence } from './activity.mjs?v=2';
 import { messages } from './messages.mjs?v=5';
 
 // Public content remains usable without authentication or a network connection.
@@ -11,6 +12,7 @@ try {
   const auth = getAuth(app);
   let inbox;
   onAuthStateChanged(auth, user => {
+    observePresence(user, true);
     if (!user?.emailVerified) {
       inbox?.bind(null);
       return;

@@ -263,6 +263,20 @@ Each new entry includes an estimated device category from that request's browser
 
 Use collection-scope indexes on `activityLog` for `uid ASC, at DESC` and `uid ASC, action ASC, at DESC`. The implicit descending document ID breaks ties. Filters apply before pagination. The cursor must belong to the same member and match the active filters.
 
+## Online status
+
+**Admin → All members** and **View members** show a green badge and a count for operators with `canBrowseSiteMembers`. Select the count to filter the directory. The badge estimates recent activity anywhere on DermLab. An account appears online after signed-in activity in the past two minutes. The open directory refreshes every 30 seconds while visible. Leaving the site can take a little over two minutes to register. A sign-out request clears the indicator until the next activity.
+
+The existing `memberActivity` document stores the latest server timestamp. Regular actions and votes already update it. The browser can also report a single presence signal per minute during foreground interaction or tutorial playback. This signal carries no text, keys, positions or client timestamp and creates no event in the history. Polls query only the recent window, require the directory grant on each page and do not keep the operator online.
+
+## Private review feedback
+
+On an approved reviewer's profile under **View members**, choose **Review feedback → View photos**. The site directory permission is required to browse another person's feedback or use **Share with this member**. Sharing starts off and applies to that member's historical and future finalized overturns in this project. Each change has a private audit entry and is bound to the approval being edited. A fresh approval starts with sharing off.
+
+Once enabled, an eligible member who has met current tutorial requirements can open **View my feedback** below their own contribution totals on the project page. The comparison shows the original vote, the final decision and how they differed. A same-tier overturn can still be present if a later decision agreed with the original vote. The operator sees an anonymous vote sequence. Members see no identities or individual vote sequence.
+
+The viewer reads active, counted overturns from the existing vote ledger, newest first. It omits pending decisions, Unsure votes, late credit, withdrawals and invalidated votes. Only operators can view paused batches. Opening feedback has no effect on assignments, votes or points. The API checks the approval, sharing grant, decision path and photo version again before delivering each protected image. Turning off sharing blocks new requests. Open comparisons recheck access every 30 seconds and clear the image when the tab is hidden.
+
 ## Managing review tiers
 
 In **Admin → View members**, open an accepted reviewer's profile and choose **Edit tiers**. All project admins can select one or more of Tiers 1, 2 and 3. **Save tiers** replaces role-based routing for that member across the project's current and future batches. **Restore defaults** returns control to each batch's role settings. Existing votes, points, original qualifications and application decisions stay intact.

@@ -1,6 +1,7 @@
 import { FieldPath } from 'firebase-admin/firestore';
-import { activityPage, logModeration } from './activity.mjs';
+import { activityPage, logModeration, isOnline, onlinePage } from './activity.mjs';
 import { hash } from './policy.mjs';
+import { feedbackRef, feedbackSummary } from './feedback.mjs';
 import { specialtyName } from './specialties.mjs';
 import { moderate } from './moderation.mjs';
 import { memberContests, contests } from './leaderboards.mjs';
@@ -21,7 +22,7 @@ const thumbnail = doc => {
 function recency(profile, activity) {
   const updated = profile?.updatedAt?.toMillis?.() || null;
   const seen = activity?.get('lastAt')?.toMillis?.() || null;
-  return { lastActive: Math.max(seen || 0, updated || 0) || null,
+  return { ...(isOnline(activity) ? {online:true} : {}), lastActive: Math.max(seen || 0, updated || 0) || null,
     profileUpdate: !!updated && (!seen || updated > seen) };
 }
 
@@ -53,6 +54,35 @@ function accessSummary(ref, record, application) {
     visible: !!override?.visible,
     revision: hash(JSON.stringify([ref.path, seconds, nanoseconds, record?.change || null])),
   };
+}
+
+async function saveFeedback(db, projects, user, input) {
+  const {project,member,revision,visible} = input;
+  requireThat(typeof project === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(project) &&
+    validId(member) && typeof visible === 'boolean' && typeof revision === 'string' && /^[a-f0-9]{64}$/.test(revision) &&
+    Object.keys(input).every(key=>['action','project','member','revision','visible'].includes(key)),
+    400, 'Invalid feedback settings.');
+  const root = db.collection('projects').doc(project);
+  const ref = feedbackRef(root, member);
+  const change = ref.collection('changes').doc();
+  return db.runTransaction(async tx=>{
+    const [grant,profile,study,decision,saved] = await tx.getAll(
+      db.collection('projectAdmins').doc(user.uid),db.collection('profiles').doc(user.uid),
+      root,root.collection('applications').doc(member),ref);
+    requireThat(grant.get('canBrowseSiteMembers') === true && completeAccount(profile.data()) && study.exists);
+    const application = decision.data();
+    requireThat(tierEditor(projects,study,application),409,'Member access changed. Refresh the profile.');
+    const {decidedAt} = application;
+    const before = feedbackSummary(ref,saved.data(),decidedAt);
+    requireThat(before.revision === revision,409,'Feedback settings changed. Refresh the profile.');
+    if (before.visible === visible) return before;
+    const setting = {visible,decidedAt,change:change.id};
+    const after = feedbackSummary(ref,setting,decidedAt);
+    tx.set(ref,setting);
+    tx.create(change,{actor:user.uid,before,after,decidedAt,at:timestamp()});
+    logModeration(tx,db,user,project,visible ? 'feedbackEnabled' : 'feedbackDisabled',member,change.id);
+    return after;
+  });
 }
 
 async function saveTierAccess(db, projects, user, input) {
@@ -90,6 +120,7 @@ async function saveTierAccess(db, projects, user, input) {
 export function projectMembers(db, projects = catalog, schedule = contests, clock = Date.now) {
   return async (user, input) => {
     requireThat(user?.email_verified === true && user.email && validId(user.uid));
+    if (input.action === 'setFeedbackAccess') return saveFeedback(db, projects, user, input);
     if (input.action === 'setTierAccess') return saveTierAccess(db, projects, user, input);
     if (Object.hasOwn(input, 'action')) return moderate(db, user, input, projects, schedule, clock);
     const { project, member, after, portraits } = input;
@@ -127,14 +158,20 @@ export function projectMembers(db, projects = catalog, schedule = contests, cloc
         if (history) return activityPage(tx, db.collection('activityLog'), input);
         const ref = profiles.doc(member);
         const access = tierEditor(projects, study, application) && tierAccessRef(root, member);
-        const [profile, picture, settings] = await tx.getAll(ref, avatar(member), ...(access ? [access] : []));
+        const feedback = access && canSeeActivity && feedbackRef(root,member);
+        const [profile, picture, settings, sharing] = await tx.getAll(ref, avatar(member),
+          ...(access ? [access] : []), ...(feedback ? [feedback] : []));
         const [activity] = canSeeActivity ? await tx.getAll(db.collection('memberActivity').doc(member),
-          { fieldMask:['lastAt'] }) : [];
+          { fieldMask:['lastAt','signedOut'] }) : [];
         const data = profile.data();
         const role = data?.qualification;
         return {
           ...summary(member, data, application),
           ...(access ? {tierAccess:accessSummary(access, settings.data(), application)} : {}),
+          ...(feedback ? {feedbackAccess:{
+            ...feedbackSummary(feedback,sharing.data(),application.decidedAt),
+            tasks:projects[project].map(({id,name})=>({id,name})),
+          }} : {}),
           ...(admin.get('canModerateMembers') === true && (await tx.get(db.collection('projectAdmins').doc(member))).exists
             ? { protectedMember:true } : {}),
           ...(canSeeActivity ? recency(data, activity) : {}),
@@ -173,7 +210,7 @@ export function projectMembers(db, projects = catalog, schedule = contests, cloc
         pictures(page.map(doc => doc.id)),
         tracking && pageFields(ref.collection('acknowledgements'), ['requirements']),
         tracking && pageFields(ref.collection('totals'), ['count']),
-        canSeeActivity && pageFields(db.collection('memberActivity'), ['lastAt']),
+        canSeeActivity && pageFields(db.collection('memberActivity'), ['lastAt','signedOut']),
       ]);
       return {
         ...(tracking ? { tracking: true } : {}),
@@ -198,7 +235,7 @@ export function projectMembers(db, projects = catalog, schedule = contests, cloc
 
 // A separate operator-granted capability. Project grants, accepted
 // applications and self-approval privileges do not grant site access.
-export function siteMembers(db) {
+export function siteMembers(db, clock = Date.now) {
   const profiles=db.collection('profiles');
   const activity=db.collection('memberActivity');
   const select=['firstName','lastName','institution','qualification.type','qualification.other',
@@ -207,13 +244,15 @@ export function siteMembers(db) {
     requireThat(user?.email_verified===true && user.email && validId(user.uid));
     const {member,after}=input;
     const history = Object.hasOwn(input, 'activity');
-    const keys = history ? ['member','activity','after','from','until'] : ['after','member'];
+    const presence = input.presence === true;
+    const keys = presence ? ['presence','after'] : history ? ['member','activity','after','from','until'] : ['after','member'];
     requireThat(Object.keys(input).every(k=>keys.includes(k)) &&
       (history ? validId(member) : (member===undefined || (validId(member)&&after===undefined))) &&
       (after===undefined||validId(after)), 400,'Invalid directory request');
     return db.runTransaction(async tx=>{
       const [role,account]=await tx.getAll(db.doc('projectAdmins/'+user.uid),profiles.doc(user.uid));
       requireThat(role.get('canBrowseSiteMembers')===true && completeAccount(account.data()));
+      if (presence) return onlinePage(tx, activity, after, clock());
       if (history) {
         const [target] = await tx.getAll(profiles.doc(member), {fieldMask:['firstName']});
         requireThat(target.exists, 404, 'Member unavailable');
@@ -231,7 +270,7 @@ export function siteMembers(db) {
       const page=docs.slice(0,size);
       if(!page.length)return {members:[],next:null};
       const [recent,photos]=await Promise.all([
-        tx.getAll(...page.map(doc=>activity.doc(doc.id)),{fieldMask:['lastAt']}),
+        tx.getAll(...page.map(doc=>activity.doc(doc.id)),{fieldMask:['lastAt','signedOut']}),
         tx.getAll(...page.map(doc=>doc.ref.collection('media').doc('avatar')),{fieldMask:['thumbnail']})
       ]);
       const entries=page.map((doc,i)=>{

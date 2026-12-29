@@ -19,6 +19,9 @@ const origins = new Set(['https://dermlab.ai', 'https://www.dermlab.ai']);
 const actions = new Set([
   'info',
   'contributions',
+  'feedback',
+  'feedbackCheck',
+  'feedbackImage',
   'leaderboard',
   'contestCalendar',
   'saveCompetition',
@@ -211,7 +214,7 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       }
       if (directory) {
         const result = await extras.siteMembers(user, input);
-        await log(input.activity ? 'siteMemberActivity' : input.member ? 'siteMemberProfile' : 'siteMemberList');
+        if (!input.presence) await log(input.activity ? 'siteMemberActivity' : input.member ? 'siteMemberProfile' : 'siteMemberList');
         res.end(JSON.stringify(result));
         return;
       }
@@ -234,7 +237,7 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
         res.setHeader('X-Tutorial-Playback', JSON.stringify(result.playback));
         res.setHeader('Content-Length', result.bytes.length);
         res.end(result.bytes);
-      } else if (['image', 'browseImage', 'preview'].includes(input.action)) {
+      } else if (['image', 'browseImage', 'preview', 'feedbackImage'].includes(input.action)) {
         res.setHeader('Content-Type', input.action === 'preview' ? 'application/octet-stream' : 'image/webp');
         res.end(result);
       } else res.end(JSON.stringify(result));

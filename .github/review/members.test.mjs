@@ -335,3 +335,59 @@ test('member history requires the site grant, logs the read and stays private ov
   assert.equal(recorded.docs[0].get('device'),'computer');
   assert(!JSON.stringify(recorded.docs[0].data()).includes(member));
 });
+
+test('online status uses recent server timestamps, expires and signs out without creating pulse history', async()=>{
+  const {user,grant,request,member,account} = await fixture();
+  const {activity}=await import('./activity.mjs');
+  let now = Date.now();
+  const client=activity(db,()=>now);
+  const person={uid:member,auth_time:Math.floor(now/1000)};
+  const own=db.doc('memberActivity/'+member);
+  const site=siteMembers(db,()=>now);
+  const poll = (fields={})=>site(user,{presence:true,...fields});
+  const denied=(p,status=403)=>assert.rejects(p,e=>e.status===status);
+  await denied(poll());
+  for (const invalid of [{uid:user.uid},{project:'test'},{lastAt:now},{device:'iphone'}])
+    await denied(client.client(person,{action:'presence',...invalid}),400);
+  await client.client(person,{action:'presence'});
+  assert.equal((await request({member})).online,undefined);
+  await grant.update({canBrowseSiteMembers:true});
+  assert.equal((await request({member})).online,true);
+  assert.equal((await site(user,{member})).online,true);
+  await denied(poll({member}),400);
+  await denied(poll({after:'a/b'}),400);
+  const at=(await own.get()).get('lastAt');
+  const find = async()=> (await poll()).online.find(p=>p.id===member);
+  now=at.toMillis()+5000;
+  await client.client(person,{action:'presence'});
+  assert((await own.get()).get('lastAt').isEqual(at));
+  assert.equal((await db.collection('activityLog').where('uid','==',member).get()).size,0);
+  assert.deepEqual(await find(),{id:member,lastActive:at.toMillis()});
+  now=at.toMillis()+120000;
+  assert.equal(await find(),undefined);
+  now=at.toMillis()+2000;
+  await client.client(person,{action:'signOutRequested'});
+  assert.equal(await find(),undefined);
+  assert.equal((await request({member})).online,undefined);
+  await account.update({phone:''});
+  await denied(poll());
+});
+
+test('online pages limit reads and preserve timestamp ties across cursors',async()=>{
+  const {grant,user}=await fixture();
+  await grant.update({canBrowseSiteMembers:true});
+  const now=Date.UTC(2090,7,22);
+  const write=db.batch();
+  for(let i=0;i<105;i++)
+    write.set(db.doc('memberActivity/'+randomUUID()),{lastAt:new Date(now-1000),private:'hidden'});
+  await write.commit();
+  const site=siteMembers(db,()=>now);
+  const a=await site(user,{presence:true});
+  const b=await site(user,{presence:true,after:a.next});
+  assert.equal(a.online.length,100);
+  assert.equal(b.next,null);
+  assert.equal(new Set([...a.online,...b.online].map(p=>p.id)).size,105);
+  assert.doesNotMatch(JSON.stringify(a),/hidden/);
+  await grant.update({canBrowseSiteMembers:false});
+  await assert.rejects(site(user,{presence:true,after:a.next}),e=>e.status===403);
+});

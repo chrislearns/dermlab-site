@@ -2,6 +2,7 @@ import { projectPath } from './project-routes.mjs?v=1';
 import { releaseAlerts, reviewBadge } from './release-alerts.mjs?v=3';
 import { inviteCode, invitation, welcome } from './invites.mjs?v=3';
 import { showGuestLeaderboard, showLeaderboard } from './leaderboard.mjs?v=12';
+import { openFeedback } from './feedback.mjs?v=1';
 import { showContributions } from './contributions.mjs?v=1';
 import { reviewPath, screening } from './review-link.mjs?v=3';
 import { audiences, scheduleLabel, projectCopy, synopsisCopy } from './project-details.mjs?v=18';
@@ -387,6 +388,7 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
       return ()=>{stopSummary?.();dispose()};
     }
   } else if (p.outcome === 'accepted' || p.reviewer) {
+    let stopSummary;
     box.classList.add('joined-project');
     if (p.id === screening.project && p.outcome === 'accepted') {
       box.className = 'joined-project screening-panel';
@@ -403,19 +405,23 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
         actions.append(applications);
       }
       box.replaceChildren(el('h2', 'Application approved'), actions);
-      taskSummary(account.user, box, current, false, tutorial);
+      stopSummary = taskSummary(account.user, box, current, false, tutorial);
     }
     const details = el('details', '', 'project-info');
     details.open = p.outcome === 'accepted';
     details.append(el('summary', 'Project details'), overview);
     host.replaceChildren(box, details);
     if (p.id === screening.project && p.outcome === 'accepted') {
-      const hideCompletion = () => box.querySelectorAll('.project-completion,.assigned-tiers').forEach(node=>node.remove());
-      return showLeaderboard(host,account.user,screening,current,
+      const hideCompletion = () => {
+        stopSummary();
+        box.querySelectorAll('.project-completion,.assigned-tiers,.feedback-link').forEach(node=>node.remove());
+      };
+      const dispose = showLeaderboard(host,account.user,screening,current,
         (changed,failed) => api.watchApplication(id,uid,data => {
           if (data?.status !== 'accepted' || data.revokedAt) hideCompletion();
           changed(data);
         }, () => { hideCompletion(); failed(); }));
+      return ()=>{stopSummary();dispose()};
     }
   } else {
     host.replaceChildren(box, overview);
@@ -649,7 +655,9 @@ function showCompletion(host, percent) {
 }
 
 // Counts come from authenticated task reads. Never put them in the public project.
-function taskSummary(user, panel, current, admin, tutorial) {
+function taskSummary(user, panel, isCurrent, admin, tutorial) {
+  const life = new AbortController();
+  const current = () => isCurrent() && !life.signal.aborted;
   const personal = el('section', '', 'personal-counts');
   const progress = el('div', '', admin ? 'batch-progress' : 'project-completion');
   const status = el('div', '', 'summary-status');
@@ -689,6 +697,13 @@ function taskSummary(user, panel, current, admin, tutorial) {
           const tiers = data.assignedTiers.map(n => 'Tier ' + n).join(' + ');
           status.append(el('span', 'Your review assignment · ' + tiers, 'assigned-tiers'));
         }
+        if (data.feedbackAvailable) {
+          const feedback = button('View my feedback',()=>openFeedback({
+            ...screening, user, current, signal:life.signal, denied:()=>feedback.remove(),
+          }),'feedback-link');
+          feedback.setAttribute('aria-haspopup','dialog');
+          status.append(feedback);
+        }
         return showCompletion(progress, data.completionPercent);
       }
       reviewBadge(panel.querySelector('.manage-review'), data.openAdmin, data.canRelease && data.live?.alerts?.length);
@@ -711,6 +726,7 @@ function taskSummary(user, panel, current, admin, tutorial) {
   if(admin) {
     const timer=setInterval(load,60000);
     document.addEventListener('visibilitychange',load);
-    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',load)};
+    return ()=>{life.abort();clearInterval(timer);document.removeEventListener('visibilitychange',load)};
   }
+  return ()=>life.abort();
 }

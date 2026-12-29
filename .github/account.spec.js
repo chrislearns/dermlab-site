@@ -3065,3 +3065,144 @@ test('a member sees assigned tiers only when published for them',async({page})=>
   await expect(panel.locator('.personal-counts strong').first()).toHaveText('9');
   await expect(panel).not.toContainText(/tier|override|assigned/i);
 });
+
+const feedbackURL='https://dermlab-review-11533392174.us-central1.run.app/review';
+const privateHeaders={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+async function mockFeedback(page,shared,requests) {
+  await page.route(feedbackURL,async route=>{
+    const req=route.request(),headers=privateHeaders;
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    const input=req.postDataJSON();
+    const json=data=>route.fulfill({json:data,headers});
+    if(input.action==='contributions')return json({personal:{count:108,yes:87,no:18,unsure:3},completionPercent:2.191,
+      ...(shared()?{feedbackAvailable:true}:{})});
+    if(!input.action.startsWith('feedback'))return json({leaderboard:null});
+    requests.push(input);
+    if(input.admin) expect(input.member).toBe('sam');
+    else expect(input.member).toBeUndefined();
+    expect(input.task).toBe('relevance');
+    if(input.action==='feedbackImage')return route.fulfill({headers,contentType:'image/webp',body:Buffer.from(tinyImage,'base64')});
+    if(input.action==='feedbackCheck')return json({current:shared()});
+    expect(input.action).toBe('feedback');
+    const row = {vote:'one',revision:'first',answer:'no',sameTier:'yes',higherTier:false,final:'yes',at:Date.UTC(2026,11,28,15)};
+    if(input.admin) row.path=['no','yes','yes','yes'].map((answer,i)=>({tier:1,answer,selected:i===0}));
+    if(input.filter==='higherTier')return json({rows:[],next:null});
+    if(input.after==='one')return json({rows:[{vote:'two',revision:'second',answer:'yes',final:'no',sameTier:null,
+      higherTier:true,at:Date.UTC(2026,11,25,18)}],next:null});
+    return json({rows:[row],next:input.filter==='all'?'one':null});
+  });
+}
+
+test('online filter refreshes across membership pages and the operator shares finalized feedback per member',async({page})=>{
+  const requests=[];
+  let settings={visible:false,revision:'original',tasks:[{id:'relevance',name:'Dermatology screening'}]};
+  const updates=await mockDirectory(page,input=>{
+    expect(input.action).toBe('setFeedbackAccess');
+    expect(input.revision).toBe(settings.revision);
+    settings={...settings,visible:input.visible,revision:settings.revision+'-next'};
+    return settings;
+  },()=>({feedbackAccess:settings,tierAccess:{tiers:null,visible:false,revision:'other'},online:true,lastActive:Date.now()}));
+  await mockFeedback(page,()=>settings.visible,requests);
+  let online='sam';
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/site-members',route=>{
+    const req=route.request(),headers=privateHeaders;
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(req.postDataJSON()).toEqual({presence:true});
+    return route.fulfill({headers,json:{online:[{id:online,lastActive:Date.now()}],next:null}});
+  });
+  const records=Object.fromEntries(['sam','mel'].map(id=>['projects/signed/applications/'+id,{...applicant,status:'accepted'}]));
+  await signIn(page,{profile,projects:[signedStudy],admin:true,canBrowseSiteMembers:true,records});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'View members',exact:true}).click();
+  const dialog=page.locator('#members-dialog');
+  const rows=dialog.locator('.member-row');
+  await expect(rows).toHaveCount(2);
+  const poll=()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await poll();
+  const count=dialog.getByRole('button',{name:'1 online'});
+  await expect(count).toBeVisible();
+  await expect(rows.first().locator('.online-badge')).toBeVisible();
+  await count.click();
+  await expect(rows).toHaveCount(1);
+  online='mel';
+  await poll();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Mélanie');
+  await count.click();
+  await expect(rows).toHaveCount(2);
+  await dialog.getByRole('button',{name:'View profile for Sam Patel'}).click();
+  const card=dialog.getByRole('region',{name:'Review feedback'});
+  const toggle=card.getByRole('switch',{name:'Share with this member'});
+  await expect(toggle).not.toBeChecked();
+  await expect(dialog.locator('.member-heading .online-badge')).toBeVisible();
+  expect(requests).toHaveLength(0);
+  await card.getByRole('button',{name:'View photos'}).click();
+  const view=page.getByRole('dialog',{name:'Review feedback'});
+  await expect(view.locator('img')).toBeVisible();
+  await expect(view.locator('.feedback-path .selected')).toHaveText('No');
+  await expect(view.locator('.feedback-decisions strong')).toHaveText(['No','Yes']);
+  expect(requests[0]).toMatchObject({project:'signed',admin:true,member:'sam',filter:'all'});
+  expect(await view.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
+  await view.getByRole('button',{name:'Close'}).click();
+  await expect(view).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  expect(updates.at(-1)).toEqual({project:'signed',member:'sam',action:'setFeedbackAccess',revision:'original',visible:true});
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await card.getByRole('button',{name:'View photos'}).click();
+  await expect(view.locator('img')).toBeVisible();
+  await update(page,{canBrowseSiteMembers:false});
+  await page.evaluate(()=>window.refreshRole());
+  await expect(view).toHaveCount(0);
+  await expect(dialog).toBeHidden();
+  await checkLayout(page);
+});
+
+test('private review feedback opens only when shared, pages through photos and clears on access loss',async({page})=>{
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
+  const path='projects/'+study.id+'/applications/sample';
+  await page.addInitScript(({profile,study,path})=>Object.assign(window.fakeFirebase,{
+    signedIn:true,initialSession:true,profile,projects:[study],records:{[path]:{status:'accepted',qualification:profile.qualification}},
+  }),{profile,study,path});
+  const requests=[];
+  let shared=false;
+  await mockFeedback(page,()=>shared,requests);
+  await page.goto('/account/#project/derm1m-review');
+  const link=page.getByRole('button',{name:'View my feedback'});
+  await expect(page.locator('.personal-counts strong').first()).toHaveText('108');
+  await expect(link).toHaveCount(0);
+  shared=true;
+  await page.reload();
+  await expect(link).toBeVisible();
+  await link.click();
+  const view=page.getByRole('dialog',{name:'Review feedback'});
+  await expect(view.locator('img')).toBeVisible();
+  await expect(view).toContainText('Three reviewers');
+  await expect(view.locator('.feedback-path')).toHaveCount(0);
+  await expect(view.getByRole('switch')).toHaveCount(0);
+  expect(requests[0]).toEqual({action:'feedback',admin:false,project:study.id,task:'relevance',filter:'all'});
+  await view.getByRole('button',{name:'Next →'}).click();
+  await expect(view).toContainText('no point penalty');
+  expect(requests.at(-1)).toMatchObject({action:'feedbackImage',vote:'two',revision:'second'});
+  await expect(view.getByRole('button',{name:'Next →'})).toBeDisabled();
+  await view.getByRole('button',{name:'← Previous'}).click();
+  await expect(view).toContainText('Three reviewers');
+  const filter=view.getByLabel('Filter feedback');
+  await filter.selectOption('higherTier');
+  await expect(view).toContainText('No finalized overturns for this filter.');
+  await expect(view.locator('img')).toHaveCount(0);
+  await filter.selectOption('sameTier');
+  await expect(view.locator('img')).toBeVisible();
+  await page.evaluate(()=>{
+    const original=window.fetch.bind(window);
+    window.fetch=(url,opts)=>String(url).endsWith('/review') && JSON.parse(opts.body).action==='feedbackImage'
+      ? Promise.resolve(Response.json({error:'Access denied'},{status:403})) : original(url,opts);
+  });
+  await filter.selectOption('all');
+  await expect(view).toHaveCount(0);
+  await expect(link).toHaveCount(0);
+  await checkLayout(page);
+});

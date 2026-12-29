@@ -162,3 +162,15 @@
   .member-tiers .tier-pick{gap:5px;font-size:13px}
   .tier-tools .text:nth-child(3){margin-left:0}
 }
+
+.online-filter,.online-badge{border:1px solid #93edc23d;background:#93edc210;color:#9fe9c9;border-radius:24px;letter-spacing:0;white-space:nowrap;font:550 13px/1.2 DM,Arial,sans-serif}
+.online-filter{min-height:38px;padding:8px 13px}
+.online-badge{display:inline-flex;padding:3px 8px;vertical-align:middle;margin-left:8px;font-size:12px}
+.online-filter::before,.online-badge::before{content:'';display:inline-block;align-self:center;width:6px;height:6px;background:currentColor;border-radius:50%}
+.online-badge::before{margin-right:5px}
+.online-filter[aria-pressed=true]{color:#11231a;background:#9fe9c9}
+.online-filter:enabled:hover{border-color:#9fe9c9}
+.online-filter:disabled{background:none;color:var(--muted);border-color:var(--rule)}
+.online-filter:disabled::before{display:none}
+.online-filter[hidden],.online-badge[hidden]{display:none}
+@media(max-width:450px){#members-dialog .member-filters h2{font-size:29px;gap:7px}.online-filter{font-size:12px;padding:6px 10px}.member-count{font-size:14px;padding:6px 9px}}
