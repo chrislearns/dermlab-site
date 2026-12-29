@@ -2144,6 +2144,138 @@ test('all site members are sorted across pages and protected by a separate revoc
   await expect(page.locator('#admin-view')).toBeVisible();
 });
 
+test('Load more appends standings inside the list, retains the viewer once and stops at the final page',async({page,isMobile})=>{
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
+  const path='projects/'+study.id+'/applications/sample';
+  await page.addInitScript(({profile,study,path})=>Object.assign(window.fakeFirebase,{
+    signedIn:true,initialSession:true,profile,projects:[study],records:{[path]:{status:'accepted',qualification:profile.qualification}},
+  }),{profile,study,path});
+  const row=n=>({rank:n===26?25:n,firstName:'Sample'+n,lastName:'A.',score:900-(n===26?25:n)*10,you:n===42});
+  const rows=Array.from({length:54},(_,i)=>row(i+1));
+  const shared={pointsPerPhoto:10,personal:{score:480,pending:70},endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box'};
+  const pages={
+    first:{...shared,leaders:rows.slice(0,25),nearby:rows.slice(39,44),next:'second'},
+    second:{...shared,leaders:rows.slice(25,50),next:'last'},
+    last:{...shared,leaders:rows.slice(50)},
+  };
+  const requests=[];
+  let fail=true;
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const input=req.postDataJSON();
+    if(input.action==='contributions')return route.fulfill({headers,json:{personal:{count:55},tutorialAvailable:true}});
+    expect(input.action).toBe('leaderboard');
+    expect(input.admin).toBeUndefined();
+    expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    const key=input.after||'first';
+    requests.push(key);
+    if(key==='second' && fail){fail=false;return route.abort('connectionreset')}
+    return route.fulfill({headers,json:{leaderboard:pages[key]}});
+  });
+  await page.goto('/account/#project/derm1m-review');
+  const preview=page.locator('.contest>.contest-content');
+  if(isMobile){
+    await expect(preview.locator('.ranking-row:visible')).toHaveCount(3);
+    await expect(preview.locator('.ranking-more')).toBeHidden();
+    await preview.getByRole('button',{name:'View leaderboard'}).tap();
+  }
+  const board=isMobile?page.getByRole('dialog',{name:'Leaderboard',exact:true}):preview;
+  const list=board.locator('.ranking-list');
+  const more=list.getByRole('button',{name:'Load more'});
+  await expect(more).toBeVisible();
+  await expect(list.locator('.ranking-row:has(~ .ranking-more)')).toHaveCount(25);
+  await expect(list.locator('.ranking-self')).toHaveCount(1);
+  await expect(list.locator('.ranking-self .rank-number')).toHaveText('42');
+  await list.scrollIntoViewIfNeeded();
+  const height=await list.evaluate(el=>el.clientHeight);
+  expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight && getComputedStyle(el).overflowY==='auto')).toBe(true);
+  const pageY=await page.evaluate(()=>window.scrollY);
+  await list.evaluate(el=>el.scrollTop=el.scrollHeight);
+  expect(await page.evaluate(()=>window.scrollY)).toBe(pageY);
+  await more.click();
+  await list.getByRole('button',{name:'Try again'}).click();
+  await expect(list.locator('.ranking-row')).toHaveCount(50);
+  await expect(list.locator('.ranking-row[data-rank="25"]')).toHaveCount(2);
+  await expect(list.locator('.ranking-self')).toHaveCount(1);
+  await expect(list.locator('.pending-chip')).toHaveText(/70/);
+  await expect(list.locator('.ranking-row').nth(25)).toBeInViewport();
+  expect(await list.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  await more.click();
+  await expect(list.locator('.ranking-row')).toHaveCount(54);
+  await expect(more).toHaveCount(0);
+  await expect(list.locator('.ranking-row').last()).toContainText('Sample54');
+  await expect(list.locator('.ranking-row .ranking-name > span:first-child')).toHaveText(rows.map(r=>r.firstName+' A.'));
+  expect(await list.evaluate(el=>el.clientHeight)).toBe(height);
+  expect(requests).toEqual(['first','second','second','last']);
+  const lastScroll=await list.evaluate(el=>el.scrollTop);
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await expect.poll(()=>requests.length).toBe(7);
+  await expect(list.locator('.ranking-row')).toHaveCount(54);
+  expect(await list.evaluate(el=>el.scrollTop)).toBe(lastScroll);
+  await checkLayout(page);
+  await page.evaluate(key=>{window.fakeFirebase.records[key].status='revoked';window.refreshAssignment()},path);
+  await expect(page.locator('.contest')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('Sample54');
+});
+
+test('a changing 27-person admin board refreshes stale pages and keeps the unnumbered comparison private',async({page,isMobile})=>{
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
+  await page.addInitScript(({profile,study})=>Object.assign(window.fakeFirebase,{
+    profile,projects:[study],signedIn:true,initialSession:true,admin:true,
+  }),{profile,study});
+  const calls=[];
+  const shared={id:'winter',endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box',
+    periods:[{id:'winter',endDate:'2027-01-31'},{id:'past',endDate:'2026-11-30'}]};
+  const rows=Array.from({length:27},(_,i)=>({rank:i+1,member:'id-'+i,firstName:'Reviewer'+(i+1),lastName:'A.',score:1000-i*10}));
+  const comparison={firstName:'Me',lastName:'A.',score:735,you:true,member:'self'};
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const send=json=>route.fulfill({headers,json});
+    const input=req.postDataJSON();
+    expect(input.admin).toBe(true);
+    if(input.action==='progress')return send({personal:{count:0},resolved:3,released:{size:10,count:1},all:{size:20,count:2},live:{alerts:[]}});
+    expect(input.action).toBe('leaderboard');
+    calls.push(input);
+    if(input.period==='past')return send({leaderboard:{...shared,id:'past',ended:true,leaders:rows.slice(0,4)}});
+    if(!input.after)return send({leaderboard:{...shared,leaders:rows.slice(0,25),next:calls.length===1?'old':'new',
+      nearby:rows.slice(25),comparison:{...comparison,offset:27}}});
+    expect(input.period).toBe('winter');
+    expect(input.after).toBe('new');
+    return send({leaderboard:{...shared,leaders:rows.slice(25),comparison:{...comparison,offset:2}}});
+  });
+  await page.goto('/account/?view=admin#project/derm1m-review');
+  const panel=page.locator('.contest>.contest-content');
+  if(isMobile)await panel.getByRole('button',{name:'View leaderboard'}).tap();
+  const board=isMobile?page.getByRole('dialog',{name:'Leaderboard',exact:true}):panel;
+  const list=board.locator('.ranking-list');
+  await expect(list.locator('.ranking-row:has(~ .ranking-more)')).toHaveCount(25);
+  await page.evaluate(()=>{
+    const fetch=window.fetch.bind(window);
+    window.fetch=(url,opts)=>String(url).endsWith('/review') && JSON.parse(opts.body).after==='old'
+      ? Promise.resolve(new Response(JSON.stringify({error:'Standings changed.'}),{status:409}))
+      : fetch(url,opts);
+  });
+  rows[0].score=1200;
+  await board.getByRole('button',{name:'Load more'}).click();
+  await expect(list.locator('.ranking-more')).toHaveCount(0);
+  await expect(list.locator('.ranking-score').first()).toHaveText('1,200');
+  await expect(list.locator('.ranking-row[data-rank]')).toHaveCount(27);
+  await expect(list.locator('.ranking-self')).toHaveCount(1);
+  await expect(list.locator('.ranking-self .rank-number,.pending-chip')).toHaveCount(0);
+  await expect(list.getByRole('button',{name:'Open profile for Reviewer27 A.'})).toHaveCount(1);
+  expect(calls).toHaveLength(3);
+  if(isMobile)await board.getByRole('button',{name:'Close',exact:true}).tap();
+  await panel.getByLabel('Leaderboard period').selectOption('past');
+  await expect(panel.locator('.ranking-row')).toHaveCount(4);
+  await expect(panel.locator('.ranking-self,.ranking-more')).toHaveCount(0);
+  expect(calls.at(-1).after).toBeUndefined();
+  await checkLayout(page);
+});
+
 test('a viewer outside the first 25 sees the gap and only their local standings in the expanded list',async({page,isMobile})=>{
   const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
   const path='projects/'+study.id+'/applications/sample';

@@ -130,7 +130,7 @@ function publicPortrait(blurred) {
   return face;
 }
 
-function ranking(board, openMember, help, expanded = false, guest = false) {
+function ranking(board, openMember, help, expanded = false, guest = false, loadMore) {
   const { leaders, trophyRanks = [1, 2] } = board;
 
   const box = el('div', 'ranking');
@@ -139,24 +139,34 @@ function ranking(board, openMember, help, expanded = false, guest = false) {
   labels.append(el('span', '', 'Reviewer'), el('span', '', 'Validated points'));
   const list = el('ol', 'ranking-list');
   list.setAttribute('aria-label', 'Validated points');
-  const top = leaders.slice(0, 25);
+  const top = guest ? leaders.slice(0, 25) : leaders.slice();
   const preview = top.slice(0, 3);
   const nearby = guest ? [] : (board.nearby || []).slice(0, 5);
-  // The private comparison sits between real rows without taking one of
-  // the 25 official places or changing the trophy and prize positions.
+  // A private comparison never consumes a slot on any page.
   const ownRow = !guest && board.comparison;
   if (ownRow?.you) {
     const { offset } = ownRow;
-    if (offset < 25) top.splice(offset, 0, ownRow);
-    else nearby.splice(offset - 25, 0, ownRow);
+    if (offset < top.length || !nearby.length) top.splice(offset, 0, ownRow);
+    else nearby.splice(offset - top.length, 0, ownRow);
   }
   const displayed = top.concat(nearby);
-  for (const [index, person] of displayed.entries()) {
-    if (index === top.length) {
+  if (displayed.length > 3) list.tabIndex = 0;
+  function continuation() {
+    if (loadMore && board.next) {
+      const item = el('li', 'ranking-more');
+      const button = el('button', '', 'Load more');
+      button.type = 'button';
+      button.onclick = () => loadMore(button);
+      item.append(button);
+      list.append(item);
+    } else if (nearby.length) {
       const gap = el('li', 'ranking-gap', '…');
       gap.setAttribute('aria-label', 'Around your position');
       list.append(gap);
     }
+  }
+  for (const [index, person] of displayed.entries()) {
+    if (index === top.length) continuation();
     const name = guest ? '' : [person.firstName, person.lastName].filter(Boolean).join(' ');
     const row = el('li', 'ranking-row');
     const comparison = person === ownRow;
@@ -202,6 +212,7 @@ function ranking(board, openMember, help, expanded = false, guest = false) {
     row.append(place, guest ? publicPortrait(person.blurred) : portrait(person), label, group);
     list.append(row);
   }
+  if (!nearby.length) continuation();
   if (displayed.length) box.append(labels, list);
   else
     box.append(el('p', 'contest-empty', 'The first scores will appear when photos reach a final decision.'));
@@ -245,7 +256,8 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
   const notice = prizeNotice();
   card.append(panel, modal, notice);
   let timer,
-    waiting = false,
+    shown,
+    request = 0,
     retries = 0,
     chosen,
     editor;
@@ -265,6 +277,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
       send,
       () => {
         chosen = undefined;
+        hide();
         load();
       },
       id,
@@ -291,6 +304,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
     if ([401, 403].includes(response.status)) stop();
     if (!response.ok) {
       const error = new Error();
+      error.status = response.status;
       if ([400, 409].includes(response.status)) error.display = (await response.json()).error;
       throw error;
     }
@@ -300,6 +314,9 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
   const { signal } = controller;
   const active = () => current() && !signal.aborted;
   function hide() {
+    request++;
+    shown = undefined;
+    expand.onclick = null;
     if (notice.open) notice.close();
     if (modal.open) modal.close();
     body.replaceChildren();
@@ -324,19 +341,38 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
     clearTimeout(timer);
     if (active()) timer = setTimeout(load, ms);
   }
-  function paint(board) {
+  function paint(board, adding) {
+    const same = shown && board.endsAt === shown.endsAt && board.id === shown.id;
+    const previous = same ? shown.leaders.length : 0;
+    shown = board;
     const help = (n) => pendingHelp(host, n, invite, board.pointsPerPhoto ?? 1);
     const more = board.leaders.length > 0 || !!board.comparison;
-    expand.textContent = board.leaders.length >= 25 ? 'View top 25' : 'View leaderboard';
-    panel.replaceChildren(heading(board, notice), ranking(board, openMember, help));
+    const paged = board.next || board.leaders.length > 25;
+    modal.setAttribute('aria-label', paged ? 'Leaderboard' : 'Top 25 reviewers');
+    expand.textContent = !paged && board.leaders.length === 25 ? 'View top 25' : 'View leaderboard';
+    function render(container, full = false) {
+      const old = container.querySelector('.ranking-list');
+      const scroll = same && old ? old.scrollTop : 0;
+      const appendHere = adding && same && old?.contains(adding);
+      const offset = appendHere ? (adding.parentElement.previousElementSibling?.offsetTop ?? scroll) : scroll;
+      container.replaceChildren(heading(board, notice), ranking(board, openMember, help, full, false, loadMore));
+      const list = container.querySelector('.ranking-list');
+      if (list) list.scrollTop = Math.max(0, offset);
+      if (appendHere && list && board.leaders.length > previous) {
+        const first = list.querySelectorAll('.ranking-row[data-rank]')[previous];
+        first.tabIndex = -1;
+        first.focus({preventScroll:true});
+      }
+    }
+    render(panel);
     if (!more && modal.open) modal.close();
     if (more) panel.append(expand);
     card.classList.toggle('expandable', more);
     card.hidden = false;
-    if (modal.open) body.replaceChildren(heading(board, notice), ranking(board, openMember, help, true));
+    if (modal.open) render(body, true);
     expand.onclick = () => {
       if (!active() || modal.open) return;
-      body.replaceChildren(heading(board, notice), ranking(board, openMember, help, true));
+      render(body, true);
       modal.showModal();
       modal.scrollTop = 0;
     };
@@ -355,6 +391,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
           );
         select.onchange = () => {
           chosen = select.value;
+          hide();
           load();
         };
         panel.append(select);
@@ -368,40 +405,81 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
       }
     }
   }
-  async function load() {
-    if (!active() || waiting || document.hidden) return;
-    waiting = true;
+  function loadMore(button) {
+    if (!active() || !shown?.next || button.disabled || document.hidden) return;
+    button.disabled = true;
+    button.textContent = 'Loading…';
+    load(button);
+  }
+  async function load(adding) {
+    if (!active() || document.hidden) return;
+    clearTimeout(timer);
+    const id = ++request;
+    const valid = () => active() && id === request;
+    const depth = shown ? Math.ceil(shown.leaders.length / 25) : 1;
+    const pages = Math.max(1, depth) + (adding ? 1 : 0);
+    let board = adding ? shown : null;
+    let restarted = false;
     try {
-      const { leaderboard, updating } = await send({ action: 'leaderboard', period: chosen });
-      if (!active()) return;
-      if (updating) {
-        hide();
-        panel.prepend(el('p', 'contest-empty', 'Updating standings…'));
-        card.hidden = false;
-        return schedule(2000);
+      // Only fetch new rows on demand. During a periodic refresh rebuild the
+      // visible pages together so that a moved reviewer never appears twice.
+      for (let page = board ? depth : 0; page < pages;) {
+        let data;
+        try {
+          data = await send({ action:'leaderboard', period:admin ? (board?.id || chosen) : undefined, after:board?.next });
+        } catch (error) {
+          if (!valid()) return;
+          if (board && !restarted && error.status === 409) {
+            restarted = true;
+            board = null;
+            page = 0;
+            continue;
+          }
+          throw error;
+        }
+        if (!valid()) return;
+        if (data.updating) {
+          hide();
+          panel.prepend(el('p', 'contest-empty', 'Updating standings…'));
+          card.hidden = false;
+          return schedule(2000);
+        }
+        const part = data.leaderboard;
+        if (!part) {
+          hide();
+          return schedule(300000);
+        }
+        if (board) {
+          const before = board.leaders.length;
+          if (part.comparison) part.comparison.offset += before;
+          else if (board.comparison?.offset < before) part.comparison = board.comparison;
+          part.leaders = board.leaders.concat(part.leaders);
+        }
+        board = part;
+        page++;
+        if (!board.next) break;
       }
       retries = 0;
-      if (!leaderboard) {
-        hide();
-        return schedule(300000);
-      }
-      paint(leaderboard);
+      paint(board, adding);
       schedule(
-        !leaderboard.ended && leaderboard.endsAt
-          ? Math.min(90000, Math.max(5000, leaderboard.endsAt - Date.now() + 100))
+        !board.ended && board.endsAt
+          ? Math.min(90000, Math.max(5000, board.endsAt - Date.now() + 100))
           : 90000,
       );
-    } catch {
-      if (!active()) return;
+    } catch (error) {
+      if (!valid()) return;
+      if (adding && !restarted && ![400,409].includes(error.status)) {
+        adding.disabled = false;
+        adding.textContent = 'Try again';
+        return schedule(30000);
+      }
       hide();
       const retry = el('button', 'text', 'Reload leaderboard');
       retry.type = 'button';
-      retry.onclick = load;
+      retry.onclick = () => load();
       panel.prepend(retry);
       card.hidden = false;
       if (retries++ < 2) schedule(12000);
-    } finally {
-      waiting = false;
     }
   }
   document.addEventListener(
@@ -419,7 +497,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
     },
     { signal },
   );
-  if (admin) window.addEventListener('dermlab-eligibility', load, { signal });
+  if (admin) window.addEventListener('dermlab-eligibility', () => load(), { signal });
   const stopWatch = watch?.((data) => {
     if (data?.status !== 'accepted' || data.revokedAt) stop();
   }, stop);
