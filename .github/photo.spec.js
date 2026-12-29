@@ -8,6 +8,7 @@ test.beforeEach(firebasePage);
 
 async function visit(page, mode = '', status = 'open', hash = '', guidance = false) {
   const { task, defaults, screeningQuestion } = await import('./review/policy.mjs');
+  const { batchNotice } = await import('./review/mail-template.mjs');
   const state = {
     status,
     votes: [],
@@ -244,6 +245,26 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
         });
       case 'reconcile':
         return json({ matches: true });
+      case 'previewBatchEmail':
+      case 'sendBatchEmail': {
+        expect(input.admin).toBe(true);
+        const selected=state.multiple?.find(b=>b.id===input.batch);
+        const {model}=batchNotice(input.project,{name:'Derm1M Review',privacy:'public'},selected?.size||1626);
+        if(input.action==='sendBatchEmail') {
+          expect(input.confirm).toBe('preview-'+input.batch);
+          expect(Object.keys(input).sort()).toEqual(['action','admin','batch','confirm','project','task']);
+          if(state.lostReply) {
+            state.lostReply=false;
+            state.announced=input.batch;
+            return route.abort('connectionreset');
+          }
+          state.announced=input.batch;
+          if(selected)selected.announcementQueued=true;
+        }
+        const queued=state.announced===input.batch;
+        return json(queued?{model,queued,total:65,submitted:12,suppressed:1,failed:0,uncertain:0}:
+          {model,queued,total:65,available:34,preview:'preview-'+input.batch});
+      }
       case 'configure':
       case 'pause':
       case 'resume':
@@ -261,7 +282,7 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
             batches.find(b => b.id === input.batch).status = input.action === 'pause' ? 'paused' : 'open';
           const released = batches.filter(b => ['open','complete','paused'].includes(b.status));
           const size = released.reduce((sum,b)=>sum+b.size,0);
-          return json({batches, parallelReleases:true, browseEnabled:true, activeVersion:1, current:state.latest || '00',
+          return json({batches, batchEmail:true, parallelReleases:true, browseEnabled:true, activeVersion:1, current:state.latest || '00',
             released:{count:released.length,size}, all:{count:3,size:4782}, openAdmin:0, canRelease:true,
             queues:[700,size-784,81,3,0], extraTiers:[],
             live:{size,reviewed:1526,throughFirst:784,alerts:released.length===1 ? ['firstReview'] : []}});
@@ -272,7 +293,8 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
         if (input.action === 'pause') state.status = 'paused';
         if (['resume', 'release'].includes(input.action)) state.status = 'open';
         return json({
-          batches: [{ id: '00', status: state.status, size: 1626 }],
+          batchEmail: true,
+          batches: [{ id: '00', status: state.status, size: 1626, announcementQueued:state.announced==='00' }],
           browseEnabled: true,
           personal: { count: 10, yes: 5, no: 2, unsure: 2, exclude: 1 },
           activeVersion: 1,
@@ -1062,4 +1084,75 @@ test('project-wide status browsing crosses batch boundaries and scopes photo com
   await expect(page.locator('#resolvedProgress')).toHaveAttribute('max','3240');
   expect(state.events.some(e=>['vote','next','release','acknowledge'].includes(e.action))).toBe(false);
   await checkLayout(page);
+});
+
+test('batch announcement shows the message and audience before an explicit send, with no mail on release or cancel',async({page})=>{
+  const state=await visit(page,'admin','unreleased');
+  const open=page.locator('#batchMailOpen');
+  await expect(page.locator('#batchTitle')).toHaveText('No batch released');
+  await expect(open).toBeHidden();
+  state.multiple=[{id:'00',size:1626,status:'open'},{id:'01',size:1614,status:'unreleased'},{id:'02',size:1542,status:'unreleased'}];
+  await page.locator('#refresh').click();
+  await expect(page.locator('#batch')).toHaveValue('01');
+  await page.locator('#release').click();
+  await page.locator('#confirmId').fill('01');
+  await page.locator('#confirm').click();
+  await expect(page.locator('#adminMessage')).toContainText('Batch 01 released');
+  await expect(page.locator('#batch')).toHaveValue('02');
+  expect(state.events.filter(event=>event.action.endsWith('BatchEmail'))).toHaveLength(0);
+  const dialog=page.locator('#batchMail');
+  const sent=()=>state.events.filter(event=>event.action==='sendBatchEmail');
+  await open.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel('Released batch')).toHaveValue('01');
+  await expect(dialog.locator('option')).toHaveCount(2);
+  await expect(dialog).toContainText('New photos for Derm1M Review');
+  await expect(dialog).toContainText('1,614 new photos');
+  await expect(dialog).toContainText('65 people');
+  await expect(dialog).toContainText('Approved members, project admins and application reviewers');
+  await expect(dialog).toContainText('Up to 34');
+  await expect(dialog.getByRole('link')).toHaveAttribute('href','https://dermlab.ai/projects/derm1m-review/');
+  await expect(dialog.locator('iframe,script,img')).toHaveCount(0);
+  expect(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  await checkLayout(page);
+  await dialog.getByLabel('Released batch').selectOption('00');
+  await expect(dialog).toContainText('1,626 new photos');
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  await expect(dialog).toBeHidden();
+  expect(sent()).toHaveLength(0);
+  await open.click();
+  await expect(dialog).toContainText('1,614 new photos');
+  await dialog.getByRole('button',{name:'Send to 65 people'}).click();
+  await expect(dialog).toContainText('Announcement queued');
+  await expect(dialog).toContainText('52 waiting');
+  expect(sent()).toHaveLength(1);
+  expect(sent()[0].batch).toBe('01');
+  await expect(page.locator('#batchMailSend')).toBeHidden();
+  await dialog.getByRole('button',{name:'Done'}).click();
+  await expect(open).toContainText('Batch email status');
+  await open.click();
+  await expect(dialog).toContainText('Announcement queued');
+  await expect(page.locator('#batchMailSend')).toBeHidden();
+  expect(sent()).toHaveLength(1);
+});
+
+test('batch announcement checks an interrupted send, never silently sends twice and excludes paused work',async({page})=>{
+  const state=await visit(page,'admin','paused');
+  const open=page.locator('#batchMailOpen');
+  await expect(page.locator('#batchTitle')).toContainText('resolved');
+  await expect(open).toBeHidden();
+  await page.locator('#coverage summary').click();
+  await page.getByRole('button',{name:'Resume batch'}).click();
+  await open.click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#batchMail')).toBeHidden();
+  expect(state.events.filter(e=>e.action==='sendBatchEmail')).toHaveLength(0);
+  state.lostReply=true;
+  await open.click();
+  await page.locator('#batchMailSend').click();
+  await expect(page.locator('#batchMailStatus')).toContainText('couldn’t confirm');
+  await expect(page.locator('#batchMailSend')).toBeHidden();
+  await page.locator('#batchMailRetry').click();
+  await expect(page.locator('#batchMailTitle')).toHaveText('Announcement queued');
+  expect(state.events.filter(e=>e.action==='sendBatchEmail')).toHaveLength(1);
 });

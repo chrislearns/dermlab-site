@@ -3,7 +3,7 @@ import { activityPage } from './activity.mjs';
 import { specialtyName } from './specialties.mjs';
 import { moderate } from './moderation.mjs';
 import { memberContests, contests } from './leaderboards.mjs';
-import { catalog, completeAccount, requireThat } from './batches.mjs';
+import { catalog, completeAccount, inUS, requireThat } from './batches.mjs';
 import { evaluateRequirements } from './requirements.mjs';
 
 const size = 40;
@@ -113,7 +113,7 @@ export function projectMembers(db, projects = catalog, schedule = contests, cloc
       const pageFields = (collection, fieldMask) => page.length ?
         tx.getAll(...page.map(doc => collection.doc(doc.id)), { fieldMask }) : [];
       const [current, avatars, receipts, totals, recent] = await Promise.all([
-        pageFields(profiles, ['firstName', 'lastName', 'institution', 'qualification.type', 'qualification.other',
+        pageFields(profiles, ['firstName', 'lastName', 'institution', 'qualification.type', 'qualification.other', 'country',
           ...(canSeeActivity ? ['updatedAt'] : [])]),
         pictures(page.map(doc => doc.id)),
         tracking && pageFields(ref.collection('acknowledgements'), ['requirements']),
@@ -124,6 +124,8 @@ export function projectMembers(db, projects = catalog, schedule = contests, cloc
         ...(tracking ? { tracking: true } : {}),
         members: page.map((doc, i) => {
           const person = { ...summary(doc.id, current[i].data(), doc.data()), ...avatars[i] };
+          // The project list only needs the region split. Full location stays in the profile.
+          person.inUS = inUS(current[i].get('country'));
           if (canSeeActivity) Object.assign(person, recency(current[i].data(), recent[i]));
           if (tracking) {
             // Use the same valid and grandfathered completions as the review gate.

@@ -2360,7 +2360,7 @@ test('admin progress handles empty, fully resolved and rolling deployments witho
 test('admins can filter the complete member roster by onboarding, reviews or a connecting flow', async ({page}) => {
   const people = ['Ada','Ben','Chen','Devi','Evan'].map((firstName,i) => ({
     id:'flow-'+i,firstName,lastName:'Example',role:['medical','resident','resident','attending','medical'][i],
-    onboarded:i<3,reviewed:i===0||i===1||i===3,
+    onboarded:i<3,reviewed:i===0||i===1||i===3,inUS:[true,false,true,null,false][i],
   }));
   const records = Object.fromEntries(people.map(p=>['projects/signed/applications/'+p.id,{...applicant,status:'accepted'}]));
   let firstPage = true;
@@ -2391,6 +2391,24 @@ test('admins can filter the complete member roster by onboarding, reviews or a c
   await expect(flow).toBeVisible();
   await expect(rows).toHaveCount(5);
   const top = flow.locator('.flow-steps').first();
+  const area = dialog.getByLabel('Filter by location');
+  await area.selectOption({label:'US'});
+  await expect(rows).toHaveText(['Ada Example','Chen Example']);
+  await expect(top.locator('b')).toHaveText(['2','2','1']);
+  await area.selectOption({label:'Non-US'});
+  await expect(rows).toHaveText(['Ben Example','Evan Example']);
+  await expect(top.locator('b')).toHaveText(['2','1','1']);
+  await dialog.getByLabel('Filter by user type').selectOption('resident');
+  await expect(rows).toHaveText(['Ben Example']);
+  await expect(top.locator('b')).toHaveText(['1','1','1']);
+  await dialog.getByRole('button',{name:'View profile for Ben Example'}).click();
+  await expect(dialog.locator('#member-name')).toHaveText('Ben Example');
+  await dialog.getByRole('button',{name:'← Members'}).click();
+  await expect(area).toHaveValue('non-us');
+  await dialog.getByLabel('Filter by user type').selectOption('');
+  await area.selectOption({label:'Unknown'});
+  await expect(rows).toHaveText(['Devi Example']);
+  await area.selectOption('');
   await expect(top.locator('b')).toHaveText(['5','3','3']);
   await expect(flow.locator('svg path')).toHaveCount(6);
   const type = dialog.getByLabel('Filter by user type');

@@ -53,7 +53,7 @@ test('member lists and individual profiles verify admin privileges and exact pro
   const rows = await request();
   assert.equal(rows.members.length,1);
   assert.deepEqual(rows.members[0],{id:member, firstName:'Current',lastName:'Name',institution:'Research Lab',
-    role:'resident',other:'',thumbnail:Buffer.from('test-image').toString('base64')});
+    role:'resident',other:'',inUS:false,thumbnail:Buffer.from('test-image').toString('base64')});
   const details = await request({member});
   assert.equal(details.country,'GB');
   assert.equal(details.city,'London');
@@ -116,7 +116,18 @@ test('accepted directory paginates without skipping or duplicating members and s
   const all=[...first.members,...second.members];
   assert.equal(new Set(all.map(m=>m.id)).size,46);
   assert.equal(all.find(m=>m.id==='sample-1').thumbnail,null);
+  assert.equal(all.find(m=>m.id==='sample-1').inUS,null);
   assert.equal((await request({member:'sample-1'})).phone,'');
+});
+
+test('the project roster distinguishes US, international and unknown without sharing addresses', async()=>{
+  const {request,member}=await fixture();
+  for (const [country, expected] of [['US',true],['CA',false],['GB',false],['',null],['XX',null]]) {
+    await db.doc('profiles/'+member).update({country});
+    const [row]=(await request()).members;
+    assert.equal(row.inUS,expected);
+    for(const key of ['country','state','city','phone','email']) assert.ok(!(key in row));
+  }
 });
 
 test('the member endpoint is private, POST only, and rejects anonymous and cross-origin requests', async t=>{

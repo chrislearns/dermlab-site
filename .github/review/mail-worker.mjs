@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
+import { batchMailId, deliverBatchMail, queueBatchPage } from './batch-mail.mjs';
 import { approvalId, deliverApproval, queueApproval, submitApproval } from './approval-mail.mjs';
 
 const project = 'dermlab-223b5';
@@ -15,9 +16,9 @@ const secretPath =
   project +
   '/secrets/dermlab-approval-mail/versions/latest:access';
 
-export function eventPath(headers) {
+export function eventPath(headers, batch = false) {
   if (
-    headers['ce-type'] !== 'google.cloud.firestore.document.v1.updated' ||
+    headers['ce-type'] !== 'google.cloud.firestore.document.v1.' + (batch ? 'created' : 'updated') ||
     (headers['ce-project'] !== undefined
       ? headers['ce-project'] !== project
       : headers['ce-source'] !== '//firestore.googleapis.com/projects/' + project + '/databases/(default)') ||
@@ -27,19 +28,21 @@ export function eventPath(headers) {
   return headers['ce-document'] || headers['ce-subject']?.replace(/^documents\//, '') || null;
 }
 
-export function taskDefinition(id, job) {
-  if (id !== approvalId(job)) throw Error('Task mismatch');
-  // Only the three non-email identifiers are needed to recheck this decision.
-  const { project, uid, attempt } = job;
+export function taskDefinition(id, job, time) {
+  const batchJob = Object.hasOwn(job, 'batch');
+  if (id !== (batchJob ? batchMailId(job) : approvalId(job))) throw Error('Task mismatch');
+  const { project, uid, attempt, task, batch, page } = job;
+  const body = batchJob ? { project, uid, task, batch, page } : { project, uid, attempt };
   return {
+    ...(batchJob && time ? { scheduleTime: new Date(time).toISOString() } : {}),
     name: queuePath + '/' + id,
     dispatchDeadline: '45s',
     httpRequest: {
       httpMethod: 'POST',
-      url: origin + '/send',
+      url: origin + (batchJob ? '/batch-send' : '/send'),
       headers: { 'Content-Type': 'application/json' },
       oidcToken: { serviceAccountEmail: trigger, audience: origin },
-      body: Buffer.from(JSON.stringify({ project, uid, attempt })).toString('base64'),
+      body: Buffer.from(JSON.stringify(body)).toString('base64'),
     },
   };
 }
@@ -57,9 +60,9 @@ export function mailServices(credential, auth, request = fetch) {
   }
   return {
     lookup: (uid) => auth.getUser(uid),
-    async enqueue(id, job) {
+    async enqueue(id, job, time) {
       const res = await google('https://cloudtasks.googleapis.com/v2/' + queuePath, {
-        task: taskDefinition(id, job),
+        task: taskDefinition(id, job, time),
       });
       if (!res.ok && res.status !== 409) throw Error('Queue unavailable');
     },
@@ -75,23 +78,28 @@ export function mailServices(credential, auth, request = fetch) {
   };
 }
 
-// Separate service. Cloud Run requires IAM invocation and internal ingress on both routes.
+// Separate service. Every route requires IAM invocation and internal ingress.
 // The review API, web client and browser sessions never receive the provider credential.
 export function mailWorker(db, services) {
   return createServer(async (req, res) => {
     function finish(code, status) {
-      console.info('Approval mail', status); // No raw request, error, recipient or document path.
+      console.info('Project mail', status); // No raw request, error, recipient or document path.
       res.writeHead(code, { 'Cache-Control': 'no-store' }).end();
     }
     try {
       if (req.method !== 'POST') return finish(405, 'method');
       let outcome;
-      if (req.url === '/event') {
+      if (req.url === '/event' || req.url === '/batch-event') {
         req.resume();
-        const path = eventPath(req.headers);
+        const batch = req.url === '/batch-event';
+        const path = eventPath(req.headers, batch);
         if (!path) return finish(400, 'unexpected-event');
-        outcome = await queueApproval(db, path, services.enqueue);
-      } else if (req.url === '/send' && req.headers['x-cloudtasks-queuename'] === queue) {
+        outcome = await (batch ? queueBatchPage : queueApproval)(db, path, services.enqueue);
+      } else if (
+        ['/send', '/batch-send'].includes(req.url) &&
+        req.headers['x-cloudtasks-queuename'] === queue
+      ) {
+        const batch = req.url === '/batch-send';
         let data = '';
         req.setEncoding('utf8');
         for await (const chunk of req) {
@@ -101,11 +109,12 @@ export function mailWorker(db, services) {
         let job;
         try {
           job = JSON.parse(data);
-          if (approvalId(job) !== req.headers['x-cloudtasks-taskname']) return finish(400, 'task-mismatch');
+          if ((batch ? batchMailId(job) : approvalId(job)) !== req.headers['x-cloudtasks-taskname'])
+            return finish(400, 'task-mismatch');
         } catch {
           return finish(400, 'invalid-task');
         }
-        outcome = await deliverApproval(db, job, services);
+        outcome = await (batch ? deliverBatchMail : deliverApproval)(db, job, services);
       } else {
         return finish(403, 'forbidden');
       }

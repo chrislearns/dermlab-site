@@ -49,6 +49,8 @@ const serverActions = new Set([
   'pause',
   'resume',
   'release',
+  'previewBatchEmail',
+  'sendBatchEmail',
   'report',
   'history',
   'reconcile',
@@ -161,6 +163,9 @@ const groups = {
     directory: 'Opened the project directory', project: 'Opened a project',
     propose: 'Opened the collaboration form', proposalSubmitted: 'Submitted a proposal',
     applicationSubmitted: 'Applied to a project', friendLink: 'Requested an invite link',
+  },
+  announcements: {
+    previewBatchEmail: 'Viewed the batch email', sendBatchEmail: 'Confirmed a batch announcement',
   },
   admin: {
     admin: 'Opened the admin dashboard', adminProject: 'Opened project administration',

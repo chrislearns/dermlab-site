@@ -410,3 +410,34 @@ input:focus,select:focus{outline:2px solid var(--accent)}
   #workspace:has(#photoCaption:not([hidden])) .stage{height:clamp(150px,min(94cqw,calc(100svh - 572px - var(--queue-room,0px))),490px)}
   #workspace:has(#photoCaption:not([hidden])):has(#earlierComments:not([hidden])) .stage{height:clamp(145px,min(94cqw,calc(100svh - 614px - var(--queue-room,0px))),490px)}
 }
+
+/* Only project administrators see this release control and its mail preview. */
+#batchMailOpen{min-height:52px;border-color:#ff936f82;color:#ffb39b}
+#batchMailOpen:hover{background:#ff79511a}
+#batchMail{width:min(604px,94vw);padding:clamp(16px,3vw,28px);overscroll-behavior:contain;overflow-wrap:anywhere}
+#batchMail .close{flex:none}
+#batchMail h2{font-size:clamp(23px,5vw,30px);line-height:1.1}
+#batchMail label{display:flex;align-items:center;flex-direction:row;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:14px}
+#batchMail select{font-size:16px;min-width:0;max-width:100%;width:auto}
+#batchMailStatus,#batchMailCapacity{font-size:14px;line-height:1.42;margin:12px 0 0}
+#batchMailStatus{color:var(--mint)}
+#batchMailCapacity{color:var(--peach)}
+.mail-heading{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px;color:var(--dim);margin:14px 0}
+.mail-heading b{font-weight:500;color:var(--ink)}
+.mail-card{background:#fff;color:#211f1c;font:16px/1.55 Arial,Helvetica,sans-serif;overflow:hidden;border-radius:14px;border:1px solid #ffffff2b}
+.mail-brand{background:#131210;padding:16px 6%;font-weight:bold;font-size:24px;letter-spacing:-1px;color:#fff;line-height:1.2}
+.mail-brand span{color:#ff7950}
+.mail-copy{padding:22px 6%}
+.mail-copy h3{font-size:clamp(23px,5vw,28px);letter-spacing:-.7px;line-height:1.15;margin:0}
+.mail-copy p{font:inherit;color:inherit;margin:12px 0 0}
+#batchMailLink{display:inline-block;padding:14px 24px;background:#ff855d;color:#1a1411;text-decoration:none;font-weight:bold;border-radius:30px;line-height:20px;margin:18px 0 5px}
+#batchMailFooter{padding:14px 6%;border-top:1px solid #eeeae4;font-size:13px;line-height:1.55;color:#706b66}
+.mail-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:18px;flex-wrap:wrap}
+.mail-actions .action{width:auto;margin:0;background:var(--mint);padding:0 19px;min-height:46px}
+.mail-actions .pill{min-height:46px}
+@media(max-width:760px){
+  #batchMailOpen{width:100%}
+  #batchMail select{width:100%}
+  .mail-actions button{flex:1 1 auto}
+  .mail-actions .action{padding:0 12px}
+}

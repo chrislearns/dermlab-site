@@ -261,7 +261,7 @@ function activityHistory(panel, read, signal, current, denied, unavailable) {
   const type = el('select');
   for (const [id,title] of [
     ['all','All activity'], ['signins','Sign-ins'], ['reviews','Photo reviews'],
-    ['account','Account'], ['projects','Projects'], ['admin','Project admin'], ['directory','Site directory'],
+    ['account','Account'], ['projects','Projects'], ['admin','Project admin'], ['announcements','Batch emails'], ['directory','Site directory'],
   ]) type.add(new Option(title,id));
   const category = el('label','Activity type');
   category.append(type);
@@ -422,7 +422,13 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
     type.add(new Option('All user types', ''));
     for (const [key, label] of Object.entries(types)) type.add(new Option(label, key));
     const heading = el('div', '', 'member-filters');
-    heading.append(title, type);
+    const residence = el('select', '', 'member-location');
+    residence.setAttribute('aria-label', 'Filter by location');
+    for (const [key,label] of [['','All locations'],['us','US'],['non-us','Non-US'],['unknown','Unknown']])
+      residence.add(new Option(label,key));
+    const filters = el('div', '', 'member-selects');
+    filters.append(type, residence);
+    heading.append(title, filters);
     const search = el('input');
     search.type = 'search';
     search.autocomplete = 'off';
@@ -462,10 +468,11 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
     const entries = new Map();
     let tracked = false;
     let stage;
-    const matchesType = item => !type.value || item.role === type.value;
+    const matchesFilters = item => (!type.value || item.role === type.value) &&
+      (!residence.value || item.residence === residence.value);
     function drawFlow() {
       if (!tracked || cursor || failed) return;
-      memberFlow(flow, [...entries.values()].filter(matchesType), selection => {
+      memberFlow(flow, [...entries.values()].filter(matchesFilters), selection => {
         stage = selection;
         paint();
       }, stage);
@@ -553,9 +560,9 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
     }
     function paint() {
       const query = normalized(search.value.trim());
-      const filtering = !!(query || type.value || stage);
+      const filtering = !!(query || type.value || residence.value || stage);
       const rows = [...entries.values()]
-        .filter(item => matchesType(item) && (!stage || stage.test(item)) && item.match.includes(query))
+        .filter(item => matchesFilters(item) && (!stage || stage.test(item)) && item.match.includes(query))
         .sort((a,b) => {
           const byName=collator.compare(a.name,b.name);
           if (!activityAllowed) return byName;
@@ -603,7 +610,9 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
           if (tracked) copy.append(el('small', (onboarded ? 'Onboarded' : 'Needs onboarding') +
             (reviewed ? ' · Started reviewing' : ' · No reviews'), 'member-seen'));
           row.append(portrait(person),copy);
-          entries.set(person.id, {row, name, role:person.role, onboarded, reviewed, surname:person.lastName||'', region:regionName,
+          const domestic = site ? (countries.includes(person.country) ? person.country === 'US' : null) : person.inUS;
+          const area = domestic === true ? 'us' : domestic === false ? 'non-us' : 'unknown';
+          entries.set(person.id, {row, name, residence:area, role:person.role, onboarded, reviewed, surname:person.lastName||'', region:regionName,
             active:person.lastActive||0,match:normalized([name,subtitle,location,regionName].join(' '))});
         }
         cursor = result.next || undefined;
@@ -624,7 +633,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
       }
     }
     sort.onchange=paint;
-    type.onchange = () => {
+    type.onchange = residence.onchange = () => {
       searched = 0;
       drawFlow();
       paint();

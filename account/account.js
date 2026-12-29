@@ -10,7 +10,7 @@ import { collaboration } from './collaboration.mjs?v=2';
 import { discovery } from './discovery.mjs?v=32';
 import { overview } from './overview.mjs?v=21';
 import { applicationReview } from './reviews.mjs?v=22';
-import { memberDirectory } from './members.mjs?v=9';
+import { memberDirectory } from './members.mjs?v=10';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);

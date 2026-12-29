@@ -47,6 +47,8 @@ grant any clinical permission.
 
 In the admin overview, expand a project and choose **View members**. The project landing page offers the same action. Choose a user type above the onboarding diagram to see that group’s counts and members. The filter uses the current profile type, falling back to the application if needed. Select **All user types** to clear it. You can combine it with a stage in the diagram or a search by name, role or institution. The same filter is available in the restricted site directory. Choose a member to open their profile. The Accepted tab also offers thumbnails and **View profile** for admins. The application email and approved role come from the accepted record. Editing a profile does not change the approved role.
 
+Select **US**, **Non-US** or **Unknown** in **View members** or the restricted site directory. The filter uses the profile country. Missing or unrecognized countries appear under **Unknown**. The project list receives only the US grouping. Combine location with user type to update the onboarding diagram, then select a stage or search within the results. **All locations** clears the location filter.
+
 The authenticated `/project-members` handler checks the calling account, admin grant and the selected project's accepted memberships on each read. It returns up to 40 summaries per page, or a batch of thumbnails for up to 50 accepted rows. Only the individual member response includes contact details. The owner keeps direct access to the profile and original image. Application reviewers do not inherit admin profile access.
 
 Profiles require a phone number in international format. The local country picker accepts a national number or a complete number with a country code. Existing members can add it to the prefilled account form without re-signing a current agreement. Validation checks number format and does not confirm possession by SMS. Keep phone numbers out of applications, proposals and public records.
@@ -188,6 +190,14 @@ The release workflow builds the separate `mail` container on every pull request.
 - After verification, activate with the server-only document `approvalMail/settings`, setting `enabled` to true and `since` to the server activation timestamp. Old decisions are excluded. Setting `enabled` to false suppresses new and waiting notices. Pause the queue and trigger first if waiting notices must be retained.
 
 Private receipts use a digest of project, account, attempt and decision. A submitted receipt means the provider accepted the request. Use its provider ID in the sender dashboard to check delivery or bounce. Check the dashboard before any manual intervention on a `check-receipt` outcome. After an ambiguous network failure the worker stops automatic retries before the provider's 24-hour deduplication window ends. Throttled messages wait for capacity within the configured task retention period.
+
+## Batch announcement emails
+
+Admins who can release a batch can choose **Preview batch email** on the batch release page. Select an open release, review the message and recipient count, then confirm **Send** or cancel. Releasing photos and opening the preview never send mail. If the roster or message changes before confirmation, refresh the preview. Each batch allows one announcement. Reopen **Batch email status** to check how many messages are waiting, submitted to the provider, skipped, failed or need verification.
+
+The audience includes approved project members, project admins and application reviewers. The preview counts unique accounts. At dispatch the worker checks the release, eligibility and verified sign-in address again. It skips inaccessible accounts and duplicate addresses. Each delivery goes to one address. Approval and announcement emails share the same sending limits. The preview warns when the queue may need to wait. The email log records batch announcements under template 2.
+
+Use the Eventarc trigger `dermlab-batch-announcements` in nam5 with event type `google.cloud.firestore.document.v1.created`, database `(default)` and document pattern `projects/{project}/tasks/{task}/batchAnnouncements/{batch}/pages/{page}`. Use the same trigger identity and private service as approval mail, with destination `/batch-event` in us-central1. The worker reads the confirmed roster pages and queues named tasks on `dermlab-approvals` for `/batch-send`. It requires no new access to list members. Verify the deployed review service, private sender and trigger before enabling `batchAnnouncementsEnabled` on `approvalMail/settings`. Both this flag and `enabled` must be true. Disabling the batch flag alone suppresses pending announcements and leaves approval emails enabled.
 
 ## Review controls
 
