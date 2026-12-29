@@ -1684,7 +1684,7 @@ test('saved avatar supports original download, invalid file, undo, cancel, repla
   expect((await readState(page)).writes).toHaveLength(0);
 });
 
-async function mockDirectory(page, moderate) {
+async function mockDirectory(page, moderate, details=()=>({})) {
   const calls=[];
   const people=[
     {id:'sam',firstName:'Sam',lastName:'Patel',institution:'Sample Hospital',role:'resident',thumbnail:tinyImage,joinedAt:Date.UTC(2026,11,10,12)},
@@ -1705,7 +1705,7 @@ async function mockDirectory(page, moderate) {
     if(input.portraits)return route.fulfill({headers,json:{portraits:people.filter(p=>input.portraits.includes(p.id))}});
     if(input.activity) return route.fulfill({headers,json:{events:[{at:1720000000000,label:'Reviewed a photo',source:'service'}],next:null}});
     if(input.member) return route.fulfill({headers,json:{
-      ...people.find(p=>p.id===input.member),phone:'+442079460123',applicationEmail:'sam@example.test',specialty:'Dermatology',
+      ...people.find(p=>p.id===input.member),...details(input.member),phone:'+442079460123',applicationEmail:'sam@example.test',specialty:'Dermatology',
       institutionalEmail:'sam@lab.edu',graduationMonth:7,graduationYear:2090,approvedRole:'medical',joinedAt:1711209600000,
     }});
     const state=await readState(page);
@@ -2967,4 +2967,101 @@ test('project moderation can resume a confirmed correction from revoked applicat
   await expect(dialog).toContainText('Sam Patel has no active votes');
   expect(calls.filter(c=>c.action==='startInvalidation')).toHaveLength(0);
   await checkLayout(page);
+});
+
+test('project admins set private review tiers, change visibility and return to defaults without moderation grants',async({page})=>{
+  let saved={tiers:null,visible:false,revision:'original'};
+  const calls=await mockDirectory(page,input=>{
+    expect(input.action).toBe('setTierAccess');
+    expect(input.member).toBe('sam');
+    expect(input.revision).toBe(saved.revision);
+    saved={tiers:input.tiers,visible:input.visible,revision:saved.revision+'-next'};
+    return saved;
+  },()=>({tierAccess:saved}));
+  const records={'projects/signed/applications/sam':{...applicant,status:'accepted'}};
+  await signIn(page,{profile,projects:[signedStudy],admin:true,records});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'View members',exact:true}).click();
+  const dialog=page.locator('#members-dialog');
+  await dialog.getByRole('button',{name:'View profile for Sam Patel'}).click();
+  const card=dialog.getByRole('region',{name:'Review tiers'});
+  const click=name=>card.getByRole('button',{name,exact:true}).click();
+  const save=card.getByRole('button',{name:'Save tiers'});
+  const visible=card.getByRole('switch',{name:'Show tiers to member'});
+  await expect(card).toContainText('Project defaults');
+  await expect(dialog.locator('.member-actions')).toHaveCount(0);
+  await click('Edit tiers');
+  await expect(save).toBeDisabled();
+  await expect(visible).not.toBeChecked();
+  await click('Tier 1');
+  await click('Tier 3');
+  await expect(card.locator('[aria-pressed=true]')).toHaveText(['Tier 1','Tier 3']);
+  await expect(card).not.toContainText('Tier 4');
+  expect(await dialog.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
+  await save.click();
+  await expect(card).toContainText('Tier 1 + Tier 3 · Hidden from member');
+  expect(calls.at(-1)).toEqual({project:'signed',member:'sam',action:'setTierAccess',
+    revision:'original',tiers:[1,3],visible:false});
+  await click('Edit tiers');
+  await expect(visible).not.toBeChecked();
+  await expect(save).toBeDisabled();
+  await visible.click();
+  await click('Tier 3');
+  await save.click();
+  await expect(card).toContainText('Tier 1 · Visible to member');
+  expect(saved.visible).toBe(true);
+  await click('Edit tiers');
+  await click('Tier 2');
+  await click('Cancel');
+  await expect(card).toContainText('Tier 1 · Visible to member');
+  await click('Edit tiers');
+  await click('Restore defaults');
+  await expect(card).toContainText('Project defaults restored');
+  expect(saved).toMatchObject({tiers:null,visible:false});
+  await click('Edit tiers');
+  await expect(visible).not.toBeChecked();
+  await page.evaluate(()=>{
+    const fetch=window.fetch.bind(window);
+    window.fetch=(url,opts)=>String(url).endsWith('/project-members') && JSON.parse(opts.body).action==='setTierAccess'
+      ? Promise.resolve(Response.json({error:'Changed'},{status:409})) : fetch(url,opts);
+  });
+  await click('Tier 2');
+  await save.click();
+  await expect(card).toContainText('Settings changed');
+  await click('Refresh profile');
+  await expect(card).toContainText('Project defaults');
+  await checkLayout(page);
+});
+
+test('a member sees assigned tiers only when published for them',async({page})=>{
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
+  const path='projects/'+study.id+'/applications/sample';
+  await page.addInitScript(({profile,study,path})=>Object.assign(window.fakeFirebase,{
+    signedIn:true,initialSession:true,profile,projects:[study],records:{[path]:{status:'accepted',qualification:profile.qualification}},
+  }),{profile,study,path});
+  let visible=false;
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    if(req.postDataJSON().action==='contributions')return route.fulfill({headers,json:{
+      personal:{count:9,yes:7,no:1,unsure:1},completionPercent:2.191,
+      ...(visible?{assignedTiers:[1,3]}:{}),
+    }});
+    return route.fulfill({headers,json:{leaderboard:null}});
+  });
+  await page.goto('/account/#project/derm1m-review');
+  const panel=page.locator('.joined-project.screening-panel');
+  await expect(panel.locator('.personal-counts strong').first()).toHaveText('9');
+  await expect(panel).not.toContainText(/tier|override|assigned/i);
+  visible=true;
+  await page.reload();
+  await expect(panel).toContainText('Your review assignment · Tier 1 + Tier 3');
+  await expect(page.locator('.member-tiers')).toHaveCount(0);
+  await checkLayout(page);
+  visible=false;
+  await page.reload();
+  await expect(panel.locator('.personal-counts strong').first()).toHaveText('9');
+  await expect(panel).not.toContainText(/tier|override|assigned/i);
 });

@@ -2975,3 +2975,181 @@ test('a project admin can change and disable the deduction retroactively, withou
   assert.ok(changes.docs.some(doc=>doc.get('after.sameTierPenalty')===100));
   assert.equal((await votes.get()).size,17);
 });
+
+function tierControl(f, name='a') {
+  const api = projectMembers(db, f.projects, f.schedule, f.clock);
+  const read = (input={},actor='admin') => api(
+    {uid:f.uid(actor), email:'fixture@example.test', email_verified:true, activityDevice:'computer'},
+    {project:f.project, member:f.uid(name), ...input});
+  const status = async () => (await read()).tierAccess;
+  const set = async (tiers, visible=false) => read({action:'setTierAccess', tiers, visible, revision:(await status()).revision});
+  return {read, status, set};
+}
+
+test('accepted reviewer tiers are admin-only, versioned, scoped to one approval and audited',async()=>{
+  const f=await fixture();
+  const a=tierControl(f);
+  const before=await a.status();
+  assert.equal(before.tiers,null);
+  assert.equal(before.visible,false);
+  const edit={action:'setTierAccess',revision:before.revision,tiers:[1,3]};
+  await rejects(a.read(edit,'a'));
+  await f.ref.parent.parent.collection('reviewers').doc(f.uid('b')).set({});
+  await rejects(a.read(edit,'b'));
+  await rejects(a.read({},'b'));
+  for (const tiers of [[],[1,1],[4],[0],[-1],['1'],['admin'],[false],[1,2,3,4],{},undefined])
+    await rejects(a.read({...edit,tiers}),400);
+  for (const input of [{visible:'true'},{visible:true,tiers:null},{role:'admin'},{member:'bad/id'},{revision:null}])
+    await rejects(a.read({...edit,...input}),400);
+  const saved=await a.read(edit);
+  assert.deepEqual(saved.tiers,[1,3]);
+  assert.equal(saved.visible,false);
+  assert.notEqual(saved.revision,before.revision);
+  await rejects(a.read({...edit,tiers:[2]}),409);
+  assert.deepEqual(await a.status(),saved);
+  const original=(await f.application('a').get()).data();
+  assert.equal(original.qualification.type,'medical');
+  assert.equal(original.tierAccess,undefined);
+  assert.equal((await tierControl(f,'b').status()).tiers,null);
+  const admin=db.doc('projectAdmins/'+f.uid('b'));
+  await admin.set({});
+  const second=await a.read({...edit,revision:saved.revision,visible:true},'b');
+  assert.equal(second.visible,true);
+  await admin.delete();
+  await rejects(a.read({...edit,revision:second.revision},'b'));
+  const ref=f.ref.parent.parent.collection('memberTierAccess').doc(f.uid('a'));
+  const audit=await ref.collection('changes').get();
+  assert.equal(audit.size,2);
+  assert.ok(audit.docs.some(doc=>doc.get('actor')===f.uid('b') && doc.get('before').visible===false && doc.get('after').visible));
+  const events=await db.collection('activityLog').where('uid','==',f.uid('admin')).get();
+  assert.deepEqual(events.docs.map(doc=>[doc.get('action'),doc.get('device')]),[['memberTiersSet','computer']]);
+  await f.application('a').update({status:'pending'});
+  await rejects(a.read({...edit,revision:second.revision}),409);
+  await f.application('a').update({status:'accepted',revokedAt:new Date()});
+  await rejects(a.read({...edit,revision:second.revision}),409);
+  await f.application('a').set({...original,decidedAt:new Date(2000)});
+  assert.equal((await a.status()).tiers,null);
+  await rejects(a.read({...edit,revision:second.revision}),409);
+  await f.ref.parent.parent.update({status:'archived'});
+  assert.equal((await a.read()).tierAccess,undefined);
+  await rejects(a.read(edit),409);
+});
+
+test('hidden overrides apply across batches in descending order and never grant admin or repeat photos',async()=>{
+  const f=await fixture([100,100]);
+  const a=tierControl(f);
+  await a.set([3,1,2]);
+  await f.release();
+  await f.vote('b','yes');
+  await f.vote('c','yes');
+  await f.vote('resident','yes');
+  await f.admin('release',{batch:'01',confirm:'01',alongside:'00'});
+  const overview=await f.call('a','contributions');
+  assert(!Object.hasOwn(overview,'assignedTiers'));
+  const info=await f.call('a','info');
+  assert.equal(info.tier,1);
+  assert.doesNotMatch(JSON.stringify(info),/tierAccess|assignedTiers|override|adminQueues|revisionKey/i);
+  await rejects(f.call('a','info',{admin:true}));
+  const across={batch:'01',version:1,acrossBatches:true};
+  await rejects(f.call('a','next',across),409);
+  await f.ack('a');
+  const lease=await f.call('a','next',across);
+  assert.equal(lease.batch,'00');
+  assert(!Object.hasOwn(lease,'reviewTier'));
+  await f.submit('a','image',lease);
+  await rejects(f.submit('a','tierRemaining',lease));
+  const decision=await f.vote('a','yes',lease);
+  const receipt=await f.ref.collection('votes').doc(decision.vote).get();
+  assert.equal(receipt.get('tier'),3);
+  assert.equal(receipt.get('role'),'medical');
+  await a.set([1,3],true);
+  assert.deepEqual((await f.call('a','contributions')).assignedTiers,[1,3]);
+  const next=await f.call('a','next',across);
+  assert.equal(next.reviewTier,1);
+  await f.call('a','image',{...across,token:next.token});
+  await f.call('a','vote',{...across,token:next.token,answer:'yes',requestId:randomUUID()});
+  await f.ack('d');
+  const other=await f.call('d','next',across);
+  await f.call('d','image',{...across,token:other.token});
+  await f.call('d','vote',{...across,token:other.token,answer:'yes',requestId:randomUUID()});
+  await a.set([2],true);
+  assert.deepEqual(await f.call('a','next',across),{cursor:null});
+  assert.equal((await f.call('a','contributions')).personal.count,2);
+  await a.set(null);
+  assert(!Object.hasOwn(await f.call('a','contributions'),'assignedTiers'));
+  assert.equal((await a.status()).tiers,null);
+});
+
+test('restricting a resident blocks existing leases, previews, votes and undo, and reset restores pinned coverage',async()=>{
+  const f=await fixture([0,0],5);
+  await overlap(f,['resident/1']);
+  const a=tierControl(f,'resident');
+  const first=await f.vote('resident','yes');
+  const lease=await f.lease('resident');
+  assert.equal(lease.reviewTier,1);
+  const {previews}=await f.submit('resident','prefetch',{token:lease.token,limit:2});
+  assert.equal(previews.length,2);
+  await a.set([2]);
+  await rejects(f.submit('resident','image',lease),409);
+  await rejects(f.submit('resident','prefetch',lease),409);
+  await rejects(f.submit('resident','preview',previews[0]),409);
+  await rejects(f.vote('resident','yes',lease),409);
+  await rejects(f.undo('resident',first.vote),409);
+  assert.equal((await f.call('resident','info')).lastVote,null);
+  assert.deepEqual(await f.submit('resident','next'),{cursor:null});
+  await a.set([1],true);
+  const limited=await f.lease('resident');
+  assert.equal(limited.reviewTier,1);
+  assert.deepEqual(await f.submit('resident','tierRemaining',limited),{tier:1,remaining:4});
+  await a.set([1]);
+  assert(!Object.hasOwn(await f.submit('resident','next'),'reviewTier'));
+  await rejects(f.submit('resident','tierRemaining',limited));
+  await a.set(null);
+  assert.equal((await f.submit('resident','next')).reviewTier,1);
+  assert.equal((await f.call('resident','info')).lastVote,first.vote);
+  await f.application('resident').update({revokedAt:new Date()});
+  await rejects(f.submit('resident','next'));
+});
+
+test('a change during an image download blocks its bytes and a new assignment cannot cross a prior exposure',async()=>{
+  const f=await fixture([100,0]);
+  await f.release();
+  const control=tierControl(f);
+  await f.ack('a');
+  const lease=await f.submit('a','next');
+  const download=f.store.preview;
+  f.store.preview=async()=>{
+    await control.set([2,3]);
+    return Buffer.from('must not return');
+  };
+  await rejects(f.submit('a','image',lease),409);
+  f.store.preview=download;
+  await control.set([1]);
+  await f.submit('a','image',lease);
+  f.advance(901000);
+  await f.vote('b','yes');
+  await f.vote('c','yes');
+  await control.set([2]);
+  assert.deepEqual(await f.submit('a','next'),{cursor:null});
+  const independent=await tierControl(f,'d').set([2],true);
+  assert.deepEqual(independent.tiers,[2]);
+  const next=await f.lease('d');
+  assert.equal(next.reviewTier,2);
+  await rejects(f.call('d','next',{admin:true,batch:'00',version:1}));
+});
+
+test('only one concurrent edit wins and all nonempty combinations of review tiers are valid',async()=>{
+  const f=await fixture();
+  const a=tierControl(f);
+  const {revision}=await a.status();
+  const save=tiers=>a.read({action:'setTierAccess',revision,tiers});
+  const simultaneous=await Promise.allSettled([save([1]),save([2])]);
+  assert.equal(simultaneous.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(simultaneous.find(x=>x.status==='rejected')?.reason.status,409);
+  for(const tiers of [[1],[2],[3],[2,1],[1,3],[2,3],[2,3,1]]) {
+    const result=await a.set(tiers);
+    assert.equal(result.visible,false);
+    assert.deepEqual(result.tiers,[...tiers].sort());
+    assert.deepEqual(await a.status(),result);
+  }
+});

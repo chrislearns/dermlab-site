@@ -189,6 +189,7 @@ const groups = {
     adminReviewPage: 'Opened review management', applicationAccepted: 'Approved an application',
     applicationRejected: 'Declined an application', membershipRevoked: 'Revoked membership',
     votesInvalidated: 'Invalidated project votes',
+    memberTiersSet: 'Updated member review tiers', memberTiersReset: 'Restored default review tiers',
     projectCreated: 'Created a project', projectUpdated: 'Updated a project',
     reviewerAssigned: 'Assigned a reviewer', reviewerRemoved: 'Removed a reviewer',
     invitationCreated: 'Created an invitation', invitationCancelled: 'Cancelled an invitation',

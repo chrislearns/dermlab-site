@@ -95,17 +95,33 @@ export function completeAccount(data) {
     typeof data.phone === 'string' && /^\+[1-9]\d{3,14}$/.test(data.phone);
 }
 
-export async function authorize(ctx, tx, admin = false) {
+// The application is readable by its owner. Keep review access in a
+// separate server-only record, bound to this decision rather than the UID alone.
+export const tierAccessRef = (root, uid) => root.collection('memberTierAccess').doc(uid);
+export function checkedMemberTiers(value) {
+  requireThat(Array.isArray(value) && value.length > 0 && value.length <= 3, 400, 'Choose review tiers.');
+  const tiers = [3, 2, 1].filter(tier => value.includes(tier));
+  requireThat(tiers.length === value.length, 400, 'Invalid review tiers.');
+  return tiers;
+}
+
+export function currentTierAccess(record, application) {
+  if (!record || !application.decidedAt?.isEqual?.(record.decidedAt) || record.tiers === null) return null;
+  return { tiers: checkedMemberTiers(record.tiers), visible: record.visible === true };
+}
+
+export async function authorize(ctx, tx, admin = false, includeTiers = false) {
   const { db, user, root, ref } = ctx;
   const uid = user.uid;
   const permission = admin
     ? db.collection('projectAdmins').doc(uid)
     : root.collection('applications').doc(uid);
-  const [project, profile, grant, current] = await tx.getAll(
+  const [project, profile, grant, current, access] = await tx.getAll(
     root,
     db.collection('profiles').doc(uid),
     permission,
     ref,
+    ...(!admin && includeTiers ? [tierAccessRef(root, uid)] : []),
   );
   requireThat(
     project.data()?.status === 'active' &&
@@ -124,7 +140,7 @@ export async function authorize(ctx, tx, admin = false) {
         (!needsSpecialty(role) || !!specialtyName(profile.data()?.qualification)) &&
         project.data().eligibleUserTypes?.includes(role),
     );
-  return { task: current.data(), role };
+  return { task: current.data(), role, tierAccess: currentTierAccess(access?.data(), data) };
 }
 // Optional coverage only extends a clinical role to earlier rounds.
 // Adjudication always requires a separate admin grant.
@@ -135,10 +151,14 @@ function checkedCoverage(value) {
   requireThat(selected.length === value.length, 400, 'Invalid tier settings');
   return selected;
 }
-export function eligibleTiers(definition, settings, role) {
+export function eligibleTiers(definition, settings, role, tierAccess) {
   const primary = definition.tiers.indexOf(role) + 1;
   requireThat(primary > 0);
   if (role === 'admin') return [primary];
+  if (tierAccess) {
+    requireThat(tierAccess.tiers.every(tier => ['medical','resident','attending'].includes(definition.tiers[tier - 1])));
+    return tierAccess.tiers;
+  }
   const tiers = [primary];
   for (let tier = primary - 1; tier > 0; tier--)
     if (settings.extraTiers?.includes(role + '/' + tier)) tiers.push(tier);
@@ -160,7 +180,7 @@ export function openBatches(task) {
 }
 
 export async function scope(ctx, tx, admin = false, onboarding = false, selected) {
-  const { task, role } = await authorize(ctx, tx, admin);
+  const { task, role, tierAccess } = await authorize(ctx, tx, admin, true);
   const id = selected ?? openBatches(task).at(-1) ?? task.current;
   const ref = id && batchRef(ctx, id);
   const batch = ref && (await tx.get(ref)).data();
@@ -172,7 +192,7 @@ export async function scope(ctx, tx, admin = false, onboarding = false, selected
   const receipt = ctx.ref.collection('acknowledgements').doc(ctx.user.uid);
   const [pinned, ack] = await tx.getAll(versionRef(ctx.ref, version), receipt);
   const definition = pinned.data();
-  const tiers = eligibleTiers(definition, batch || task, role);
+  const tiers = eligibleTiers(definition, batch || task, role, tierAccess);
   const acknowledged = ack.data();
   const requirements = evaluateRequirements(ctx, task, acknowledged);
   if (!onboarding) requireThat(requirements.ready, 409, 'Complete the current tutorial before reviewing.');
@@ -183,6 +203,7 @@ export async function scope(ctx, tx, admin = false, onboarding = false, selected
     definition,
     role,
     tiers,
+    tierAccess,
     receipt,
     receiptData: acknowledged,
     requirements,

@@ -62,6 +62,89 @@ async function request(user, data, signal, url=endpoint) {
   return response.json();
 }
 
+function reviewTiers(settings, save, refresh, current) {
+  const box = el('section','','member-tiers');
+  box.setAttribute('aria-label','Review tiers');
+  const title = el('strong','Review tiers');
+  const header = el('div','','member-bar');
+  const summary = el('p','','tier-summary');
+  const content = el('div','','tier-editor');
+  const edit = button('Edit tiers', () => open());
+  const status = el('p','','tier-status');
+  status.setAttribute('role','status');
+  header.append(title,edit);
+  box.append(header,summary,content,status);
+  function draw(message='') {
+    edit.hidden = false;
+    content.replaceChildren();
+    content.hidden = true;
+    summary.hidden = false;
+    summary.textContent = settings.tiers
+      ? settings.tiers.map(n=>'Tier '+n).join(' + ') + (settings.visible ? ' · Visible to member' : ' · Hidden from member')
+      : 'Project defaults';
+    status.textContent = message;
+  }
+  async function apply(tiers, visible) {
+    if (!current()) return;
+    content.replaceChildren();
+    status.textContent = 'Saving…';
+    try {
+      const updated = await save({action:'setTierAccess',revision:settings.revision,tiers,visible});
+      if (!current()) return;
+      settings = updated;
+      draw(tiers ? 'Tiers saved.' : 'Project defaults restored.');
+      edit.focus({preventScroll:true});
+    } catch (error) {
+      if (!current()) return;
+      status.textContent = error.status===409 ? 'Settings changed. Refresh before editing again.' :
+        'Couldn’t verify the change. Refresh to check access.';
+      content.append(button('Refresh profile',refresh));
+    }
+  }
+  function open() {
+    edit.hidden = true;
+    summary.hidden = true;
+    status.textContent = '';
+    const choices = el('div','','tier-choices');
+    choices.setAttribute('role','group');
+    choices.setAttribute('aria-label','Allowed review tiers');
+    const pick = [1,2,3].map(n=>{
+      const option = button('Tier '+n, () => {
+        option.setAttribute('aria-pressed',String(option.getAttribute('aria-pressed')!=='true'));
+        update();
+      },'tier-pick');
+      option.setAttribute('aria-pressed',String(!!settings.tiers?.includes(n)));
+      return option;
+    });
+    choices.append(...pick);
+    const selected = () => pick.flatMap((option,i)=>option.getAttribute('aria-pressed')==='true'?[i+1]:[]);
+    const visibility = button('Show tiers to member',()=>{
+      visibility.setAttribute('aria-checked',String(!visible()));
+      update();
+    },'tier-switch');
+    visibility.setAttribute('role','switch');
+    visibility.setAttribute('aria-checked',String(!!settings.visible));
+    const visible = () => visibility.getAttribute('aria-checked')==='true';
+    const submit = button('Save tiers',()=>apply(selected(),visible()),'tier-save');
+    const cancel = button('Cancel',()=>{draw();edit.focus({preventScroll:true})});
+    const tools = el('div','','tier-tools');
+    tools.append(submit,cancel);
+    if (settings.tiers) tools.append(button('Restore defaults',()=>apply(null,false)));
+    function update() {
+      const tiers = selected();
+      submit.disabled = !tiers.length ||
+        (tiers.join()===settings.tiers?.join() && visible()===settings.visible);
+    }
+    const note = el('p','Only the selected tiers will apply across all batches.','tier-summary');
+    content.replaceChildren(note,choices,visibility,tools);
+    content.hidden = false;
+    update();
+    pick[0].focus({preventScroll:true});
+  }
+  draw();
+  return box;
+}
+
 function contestAccess(contest, save, refresh) {
   const card=el('div','','contest-access');
   const date=new Date(contest.endDate+'T00:00:00Z').toLocaleDateString('en-US',{dateStyle:'long',timeZone:'UTC'});
@@ -381,7 +464,7 @@ function activityHistory(panel, read, signal, current, denied, unavailable) {
     profile.setAttribute('aria-pressed',String(!show));
     history.setAttribute('aria-pressed',String(show));
     fields.hidden = show;
-    for (const card of panel.querySelectorAll('.contest-access,.member-actions')) card.hidden = show;
+    for (const card of panel.querySelectorAll('.contest-access,.member-actions,.member-tiers')) card.hidden = show;
     view.hidden = !show;
     list.replaceChildren();
     if (show) refresh();
@@ -557,6 +640,10 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
         profile.replaceChildren(panel);
         if (activityAllowed) activityHistory(panel, (filters, cancel) => read({member:id,...filters},cancel),
           controller.signal, current, close, unavailable);
+        if (!site && person.tierAccess) panel.querySelector('dl').before(reviewTiers(
+          person.tierAccess, fields => read({member:id,...fields},controller.signal),
+          () => show(id,row), current,
+        ));
       }).catch(error => {
         if (!current()) return;
         if (site && [401,403].includes(error.status)) return close();

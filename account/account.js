@@ -8,10 +8,10 @@ import { approvalBadges } from './approval-badges.mjs?v=4';
 import { projects } from './projects.mjs?v=23';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=3';
-import { discovery } from './discovery.mjs?v=37';
+import { discovery } from './discovery.mjs?v=38';
 import { overview } from './overview.mjs?v=21';
 import { applicationReview } from './reviews.mjs?v=24';
-import { memberDirectory } from './members.mjs?v=12';
+import { memberDirectory } from './members.mjs?v=13';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
