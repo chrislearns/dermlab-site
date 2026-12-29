@@ -1246,7 +1246,7 @@ test('a question revision reaches the active batch without changing past decisio
 test('project counters are personal, include late credit, honor undo and never lease photos', async () => {
   const f = await fixture();
   const empty = { count: 0, yes: 0, no: 0, unsure: 0, exclude: 0 };
-  assert.deepEqual(await f.call('a', 'contributions'), { personal: empty, tutorialAvailable: false });
+  assert.deepEqual(await f.call('a', 'contributions'), { personal: empty, tutorialAvailable: false, completionPercent: 0 });
   await f.release();
   const participants = f.ref.collection('batches').doc('00').collection('participants');
   await f.call('a', 'contributions');
@@ -2181,6 +2181,41 @@ test('a higher eligible tier in another batch outranks a warm first-tier preview
   assert.equal((await f.undo('resident',back.lastVote)).reviewTier,1);
 });
 
+test('member completion exposes only the resolved percentage of the whole project', async () => {
+  const f = await fixture([0, 0], 2);
+  const completion = async expected => {
+    const data = await f.call('c','contributions',{allReleased:true,stage:1});
+    assert.deepEqual(data, {
+      personal: {count:0, yes:0, no:0, unsure:0, exclude:0},
+      tutorialAvailable: false, completionPercent:expected,
+    });
+  };
+  await completion(0);
+  await f.release();
+  await f.vote('a', 'yes');
+  await completion(0);
+  await f.vote('a', 'yes');
+  await f.vote('b', 'yes');
+  await completion(33.333);
+  await f.admin('pause', {batch:'00'});
+  await completion(33.333);
+  await f.admin('resume', {batch:'00'});
+  await f.vote('b','yes');
+  await completion(66.666);
+  await f.release('01');
+  let decision;
+  for (const user of ['a','b']) {
+    const {token} = await f.submit(user,'next',{batch:'01'});
+    await f.submit(user,'image',{batch:'01',token});
+    decision = await f.submit(user,'vote',{batch:'01',token,answer:'yes',requestId:randomUUID()});
+  }
+  await completion(100);
+  await f.submit('b','undo',{batch:'01',vote:decision.vote,requestId:randomUUID()});
+  await completion(66.666);
+  await f.application('c').update({status:'revoked'});
+  await rejects(f.call('c','contributions'));
+});
+
 test('admin project meters count all releases and the full manifest separately without exposing photos', async () => {
   const f = await fixture([0,0], 2);
   const input = { allReleased:true };
@@ -2211,6 +2246,7 @@ test('admin project meters count all releases and the full manifest separately w
   assert.deepEqual(preparing.released, first.released);
   assert.deepEqual(preparing.all, empty.all);
   assert.deepEqual(preparing.queues, [1, 1, 0, 0, 0]);
+  assert.equal((await f.call('c','contributions')).completionPercent, 33.333);
   assert.equal(preparing.canRelease, false);
   f.store.inventory = inventory;
   await f.admin('release', options);

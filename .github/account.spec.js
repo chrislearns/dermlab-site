@@ -1226,6 +1226,7 @@ test('member details open below actions and counts while admin details stay coll
   await expect(page).toHaveURL('/projects/derm1m-review/?view=admin');
   await expect(startReview).toHaveCSS('background-color', 'rgb(167, 231, 200)');
   const summary = page.locator('.batch-progress');
+  await expect(page.locator('.project-completion')).toHaveCount(0);
   await expect(summary.getByRole('region',{name:'Released batches'})).toContainText('Released batches · 2');
   await expect(summary.getByRole('region',{name:'All batches'})).toContainText('All batches · 256');
   await expect(summary).not.toContainText(/Batch [0-9a-f]{2} ·/i);
@@ -1884,7 +1885,9 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
     const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
     if (req.method()==='OPTIONS')return route.fulfill({status:204,headers});
     expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
-    if(req.postDataJSON().action==='contributions')return route.fulfill({headers,json:{personal:{count:456},tutorialAvailable:true}});
+    if(req.postDataJSON().action==='contributions')return route.fulfill({headers,json:{
+      personal:{count:456,yes:390,no:26,unsure:40},tutorialAvailable:true,completionPercent:2.191,
+    }});
     if(req.postDataJSON().action==='friendLink')return route.fulfill({headers,json:{code:'X'.repeat(32)}});
     expect(req.postDataJSON()).toEqual({action:'leaderboard',project:study.id,task:'relevance'});
     return route.fulfill({headers,json:{leaderboard}});
@@ -1917,6 +1920,20 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   await expect(card.locator('.ranking-score').first()).toHaveText('325');
   await expect(card.locator('.member-avatar img')).toHaveCount(1);
   await expect(page.locator('.personal-counts strong').first()).toHaveText('456');
+  const completion=page.locator('.joined-project .project-completion');
+  const meter=completion.getByRole('progressbar',{name:'Total Project Completion'});
+  await expect(completion.getByRole('heading')).toHaveText('Total Project Completion');
+  await expect(completion.locator('strong')).toHaveText('2.191%');
+  await expect(meter).toHaveJSProperty('value',2.191);
+  await expect(meter).toHaveJSProperty('max',100);
+  await expect(meter).toHaveJSProperty('tabIndex',-1);
+  await expect(meter).toHaveCSS('background-color','rgb(91, 91, 91)');
+  await expect(meter).toHaveCSS('color','rgb(245, 245, 245)');
+  await expect(completion.locator('button,a,[tabindex],table,.stage-bar')).toHaveCount(0);
+  await expect(completion).not.toContainText(/batch|tier|photos|left|unreleased/i);
+  await meter.click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  expect(await completion.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
   const chip=card.locator('.pending-chip');
   await expect(chip).toHaveCount(1);
   await expect(chip).toContainText('+77');
@@ -1968,6 +1985,7 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   await page.evaluate(key=>{window.fakeFirebase.records[key].status='revoked';window.refreshAssignment()},path);
   await expect(page.locator('.contest')).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText('Reviewer0');
+  await expect(completion).toHaveCount(0);
 });
 
 test('an admin can hide and restore a person for a single contest with explicit confirmation',async({page})=>{
@@ -2017,14 +2035,16 @@ test('an approval email link lets signed-out members log in without applying aga
   }), {study,profile,path});
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/review', route=>
     route.fulfill({headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'},
-      json:{personal:{count:0},tutorialAvailable:true,leaderboard:null}}));
+      json:{personal:{count:0},tutorialAvailable:true,leaderboard:null,completionPercent:0}}));
   const url = '/projects/derm1m-review/';
   await page.goto(url);
   const login = page.getByRole('button', {name:'Login to join project', exact:true});
   await expect(login).toBeInViewport({ratio:1});
   await expect(page.locator('.application-box')).toContainText('Use the Google account you applied with.');
   await expect(page.getByRole('link', {name:'Start Reviewing'})).toHaveCount(0);
+  await expect(page.locator('.project-completion')).toHaveCount(0);
   await login.click();
+  await expect(page.locator('.project-completion strong')).toHaveText('0%');
   await expect(page.getByRole('heading', {name:'Application approved'})).toBeVisible();
   await expect(page.getByRole('link', {name:'Start Reviewing'})).toHaveAttribute('href',url+'review/?task=relevance');
   await expect(page.getByRole('link', {name:'Watch tutorial'})).toBeVisible();

@@ -13,6 +13,7 @@ import {
   archive,
   authorize,
   contributions,
+  completionPercent,
   requireThat,
   conflict,
   guardInput,
@@ -154,8 +155,9 @@ async function withCaption(ctx, input, lease) {
 async function memberOverview(ctx) {
   return ctx.db.runTransaction(async (tx) => {
     const { task } = await authorize(ctx, tx);
-    return { personal: await contributions(ctx, tx), tutorialAvailable: !!tutorialKey(ctx, task) };
-  });
+    const [personal, percent] = await Promise.all([contributions(ctx, tx), completionPercent(ctx, tx)]);
+    return { personal, tutorialAvailable: !!tutorialKey(ctx, task), completionPercent: percent };
+  }, { readOnly: true });
 }
 
 async function tutorial(ctx, input) {

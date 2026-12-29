@@ -5,6 +5,7 @@ import {
   conflict,
   contributions,
   releaseProgress,
+  releasedBatches,
   projectProgress,
   eachBatch,
   guardInput,
@@ -45,10 +46,6 @@ export function lowerComments(item, tier) {
     .map(({ tier, text }) => ({ tier, text }));
   return comments.length ? { comments } : {};
 }
-
-const releasedBatches = (ctx, tx) => tx.get(ctx.ref.collection('batches')
-  .where('status', 'in', ['open', 'paused', 'complete'])
-  .select('size', 'status', 'initialStep', 'version'));
 
 // Each nonterminal state of the pinned first-tier policy is reached after
 // a fixed number of votes. Group states by that depth and count via indexes.

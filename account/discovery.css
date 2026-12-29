@@ -102,10 +102,17 @@ a.project-link:hover,a.project-link:focus-visible{border-color:#ff946c99;backgro
 #home .project-actions :is(.primary,.text){margin:0;min-height:42px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
 #home .project-actions .primary{height:48px}
 #home .project-actions .text{font-size:15px;color:#ffb394}
-.batch-progress:not(:empty){margin-top:18px;padding-top:20px;border-top:1px solid var(--rule);font-variant-numeric:tabular-nums}
+:is(.batch-progress,.project-completion):not(:empty){margin-top:18px;padding-top:20px;border-top:1px solid var(--rule);font-variant-numeric:tabular-nums}
 .batch-progress section + section{margin-top:18px;padding-top:18px;border-top:1px solid var(--rule)}
 .progress-head .batch-count{font-size:14px;color:var(--muted);font-weight:400;white-space:nowrap}
-.batch-progress{container-type:inline-size}
+.batch-progress,.project-completion{container-type:inline-size}
+.completion-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;color:#f5f5f5}
+.completion-head h3{margin:0;font-size:clamp(14px,5cqw,17px);line-height:1.25;font-weight:540;letter-spacing:-.015em}
+.completion-head strong{font-size:clamp(18px,6.5cqw,24px);font-weight:540;line-height:1.2;white-space:nowrap}
+.project-completion progress{display:block;width:100%;height:13px;margin:14px 0 0;appearance:none;border:0;border-radius:10px;overflow:hidden;background:#5b5b5b;color:#f5f5f5;accent-color:#f5f5f5}
+.project-completion progress::-webkit-progress-bar{background:#5b5b5b}
+.project-completion progress::-webkit-progress-value{background:#f5f5f5}
+.project-completion progress::-moz-progress-bar{background:#f5f5f5}
 .stage-complete{--stage:#a7e7c8}
 .stage-first{--stage:#8eb6f6}
 .stage-second{--stage:#ffce77}

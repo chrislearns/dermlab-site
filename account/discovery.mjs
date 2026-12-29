@@ -410,8 +410,12 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
     details.append(el('summary', 'Project details'), overview);
     host.replaceChildren(box, details);
     if (p.id === screening.project && p.outcome === 'accepted') {
+      const hideCompletion = () => box.querySelector('.project-completion')?.remove();
       return showLeaderboard(host,account.user,screening,current,
-        (changed,failed) => api.watchApplication(id,uid,changed,failed));
+        (changed,failed) => api.watchApplication(id,uid,data => {
+          if (data?.status !== 'accepted' || data.revokedAt) hideCompletion();
+          changed(data);
+        }, () => { hideCompletion(); failed(); }));
     }
   } else {
     host.replaceChildren(box, overview);
@@ -631,10 +635,23 @@ function projectProgress({ released, all, queues }, open) {
   return [...groups.map(group => progressRow(group, stages)), table];
 }
 
+function showCompletion(host, percent) {
+  host.replaceChildren();
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return;
+  const title = 'Total Project Completion';
+  const heading = el('div', '', 'completion-head');
+  heading.append(el('h3', title), el('strong', percent + '%'));
+  const meter = el('progress');
+  meter.setAttribute('aria-label', title);
+  meter.max = 100;
+  meter.value = percent;
+  host.append(heading, meter);
+}
+
 // Counts come from authenticated task reads. Never put them in the public project.
 function taskSummary(user, panel, current, admin, tutorial) {
   const personal = el('section', '', 'personal-counts');
-  const progress = admin && el('div', '', 'batch-progress');
+  const progress = el('div', '', admin ? 'batch-progress' : 'project-completion');
   const status = el('div', '', 'summary-status');
   status.setAttribute('role', 'status');
   personal.hidden = true;
@@ -644,8 +661,8 @@ function taskSummary(user, panel, current, admin, tutorial) {
     reminder.setAttribute('role','status');
     reminder.hidden=true;
     panel.querySelector('.project-actions').after(reminder);
-    panel.append(progress);
   }
+  panel.append(progress);
   async function read(stage) {
     const token = await user.getIdToken();
     if (!current() || !token) throw Error();
@@ -667,7 +684,7 @@ function taskSummary(user, panel, current, admin, tutorial) {
       status.replaceChildren();
       showContributions(personal, data.personal);
       if (tutorial) tutorial.hidden = !data.tutorialAvailable;
-      if (!admin) return;
+      if (!admin) return showCompletion(progress, data.completionPercent);
       reviewBadge(panel.querySelector('.manage-review'), data.openAdmin, data.canRelease && data.live?.alerts?.length);
       releaseAlerts(reminder, data.live, data.canRelease);
       if (!data.released || !data.all || !data.queues) {
