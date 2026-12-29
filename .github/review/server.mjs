@@ -4,7 +4,7 @@ import { profilePhotos } from './profile-photos.mjs';
 import { projectMembers, siteMembers } from './members.mjs';
 import { createServer } from 'node:http';
 import { messaging } from './messages.mjs';
-import { activity } from './activity.mjs';
+import { activity, activityDevice } from './activity.mjs';
 import { mailEvents, webhookSecret } from './mail-events.mjs';
 import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -186,9 +186,11 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       }
       const token = /^Bearer (\S+)$/.exec(req.headers.authorization)?.[1];
       requireThat(token, 401, 'Sign in to review');
-      const user = await verify(token).catch(() => {
+      const claims = await verify(token).catch(() => {
         throw new ReviewError(401, 'Sign in again');
       });
+      // Each request gets a fresh context, even if verification reuses claims.
+      const user = { ...claims, activityDevice: activityDevice(req.headers) };
       const log = async (action, project) => {
         try {
           await extras.activity?.service(user, action, project);

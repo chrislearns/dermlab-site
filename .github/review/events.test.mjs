@@ -6,7 +6,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { Webhook } from 'svix';
 import { mailEvents, webhookSecret } from './mail-events.mjs';
 import { server } from './server.mjs';
-import { activity } from './activity.mjs';
+import { activity, activityDevice } from './activity.mjs';
 
 assert.ok(
   process.env.FIRESTORE_EMULATOR_HOST?.startsWith('127.0.0.1:') ||
@@ -131,6 +131,44 @@ test('direct provider sends can be found by receipt and bounce reason without st
   assert.doesNotMatch(JSON.stringify(entry), /provider details/);
 });
 
+test('device estimates distinguish phones from computers without treating all Linux or Apple clients alike', () => {
+  for (const [ua, expected] of [
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Mobile/15E148 Safari/604.1', 'iphone'],
+    ['Mozilla/5.0 (Linux; Android 10; K) Chrome/131.0.0.0 Mobile Safari/537.36', 'android'],
+    ['Mozilla/5.0 (Linux; Android 12; Tablet)', 'android'],
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'computer'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15', 'computer'],
+    ['Mozilla/5.0 (X11; CrOS x86_64 15000.0.0)', 'computer'],
+    ['Mozilla/5.0 (X11; Linux x86_64)', 'computer'],
+    ['Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X)', 'other'],
+    ['Mozilla/5.0 (iPod touch; CPU iPhone OS 15 like Mac OS X)', 'other'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X) Mobile/15E148 Safari', 'other'],
+    ['Mozilla/5.0 (Windows Phone 10.0; Android 6.0)', 'other'],
+    ['unrecognized', 'other'], ['', 'other'],
+  ]) assert.equal(activityDevice({'user-agent':ua}),expected);
+  assert.equal(activityDevice({}), 'other');
+  assert.equal(activityDevice({'sec-ch-ua-platform':'"Android"','user-agent':'Mozilla/5.0 (X11; Linux)'}), 'android');
+  assert.equal(activityDevice({'sec-ch-ua-platform':'"macOS"'}), 'computer');
+  assert.equal(activityDevice({'sec-ch-ua-platform':'"iOS"'}), 'other');
+});
+
+test('each activity uses its own request device without storing headers or changing verified claims', async t => {
+  const user=Object.freeze({uid:randomUUID(), auth_time:Math.floor(Date.now()/1000), activityDevice:'untrusted'});
+  const {post}=await serve(t,user);
+  const call=(action,agent)=>post('/activity',JSON.stringify({action}),
+    {Authorization:'Bearer verified', 'User-Agent':'Mozilla/5.0 ('+agent+') example-private-123'});
+  assert.equal(await call('session','iPhone'),204);
+  assert.deepEqual(await Promise.all([
+    call('session','X11; Linux x86_64'),call('directory','Linux; Android 13'),call('admin','iPad'),
+  ]),[204,204,204]);
+  const rows=(await db.collection('activityLog').where('uid','==',user.uid).get()).docs.map(d=>d.data());
+  assert.deepEqual(rows.map(r=>r.action+' '+r.device).sort(),[
+    'admin other','directory android','session computer','session iphone','signIn iphone',
+  ]);
+  assert.doesNotMatch(JSON.stringify(rows),/Mozilla|example-private|untrusted|x86|Android 13|iPad/);
+  assert.equal(user.activityDevice,'untrusted');
+});
+
 test('verified login is counted once across restored sessions and browsers cannot forge service activity', async (t) => {
   const user = { uid: randomUUID(), auth_time: Math.floor(Date.now() / 1000), email: 'private@example.test' };
   const { post } = await serve(t, user);
@@ -140,6 +178,8 @@ test('verified login is counted once across restored sessions and browsers canno
     { action: 'signIn' },
     { action: 'vote' },
     { action: 'session', uid: 'x' },
+    { action: 'session', device: 'iphone' },
+    { action: 'session', activityDevice: 'iphone' },
     { action: 'project', project: '/?secret' },
     { action: 'session', text: 'comment' },
   ])
