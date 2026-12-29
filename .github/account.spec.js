@@ -2208,6 +2208,7 @@ test('Load more appends standings inside the list, retains the viewer once and s
   await expect(list.locator('.ranking-row').last()).toContainText('Sample54');
   await expect(list.locator('.ranking-row .ranking-name > span:first-child')).toHaveText(rows.map(r=>r.firstName+' A.'));
   expect(await list.evaluate(el=>el.clientHeight)).toBe(height);
+  expect(await list.evaluate(el=>el.scrollWidth===el.clientWidth)).toBe(true);
   expect(requests).toEqual(['first','second','second','last']);
   const lastScroll=await list.evaluate(el=>el.scrollTop);
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
