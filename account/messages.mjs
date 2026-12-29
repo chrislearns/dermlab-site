@@ -1,3 +1,70 @@
+import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+
+// One launcher, one listener and one inbox per page. Only fixed markup
+// belongs here. Member and message text is always inserted via textContent.
+function mount() {
+  const markup = document.createElement('template');
+  markup.innerHTML = `
+  <button id="open-messages" type="button" aria-label="Messages" aria-haspopup="dialog" hidden>
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4.3 16.2 3 21l5.1-1.5a9 9 0 1 0-3.8-3.3Z"/><path d="M8 10h8m-8 4h5"/></svg>
+    <span>Messages</span><span id="inbox-count" aria-hidden="true" hidden></span>
+  </button>
+  <dialog id="messages" aria-labelledby="dm-title">
+    <div class="dm-heading">
+      <button id="dm-back" aria-label="Back to inbox"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+      <h2 id="dm-title">Messages</h2>
+      <button id="dm-close" aria-label="Close messages"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+    </div>
+    <div id="dm-alert" role="status" hidden></div>
+    <div class="dm-layout">
+      <div class="dm-people">
+        <button id="dm-new"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New message</button>
+        <div id="dm-picker" hidden>
+          <div class="dm-line"><strong>New message</strong><button id="dm-cancel">Cancel</button></div>
+          <select id="dm-project" aria-label="Choose a project"></select>
+          <input id="dm-search" type="search" aria-label="Find a member" placeholder="Find a member" autocomplete="off" maxlength="80">
+        </div>
+        <div id="dm-list" aria-label="Conversations"></div>
+      </div>
+      <div id="dm-start">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4.3 16.2 3 21l5.1-1.5a9 9 0 1 0-3.8-3.3Z"/><path d="M8 10h8m-8 4h5"/></svg>
+        <strong>Your inbox</strong>
+        <span>Open a conversation or message someone who shares a project with you.</span>
+      </div>
+      <div id="dm-chat" hidden>
+        <div class="dm-peer">
+          <div id="dm-face" class="dm-face" aria-hidden="true"></div>
+          <div class="dm-description"><strong id="dm-name"></strong><span id="dm-study"></span></div>
+          <button id="dm-block" hidden>Block</button>
+        </div>
+        <div id="dm-history" role="region" aria-label="Conversation" tabindex="0">
+          <button id="dm-earlier" hidden>Earlier messages</button>
+          <div id="dm-entries"></div>
+        </div>
+        <div id="dm-status" role="status" hidden></div>
+        <div id="dm-compose" hidden>
+          <div class="dm-input">
+            <textarea id="dm-text" rows="2" aria-label="Message" placeholder="Write a message…" maxlength="1600" autocomplete="off" aria-describedby="dm-hint"></textarea>
+            <button id="dm-send" disabled>Send<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+          </div>
+          <div id="dm-hint">Read receipts are on. Leave out patient information.</div>
+        </div>
+      </div>
+    </div>
+  </dialog>`;
+  const launcher = markup.content.querySelector('#open-messages');
+  const [header, ...overlays] = document.querySelectorAll('[data-inbox]');
+  const place = () => {
+    const anchor = overlays.find((slot) => slot.closest('dialog')?.open) || header;
+    if (anchor.previousElementSibling !== launcher) anchor.before(launcher);
+  };
+  place();
+  document.body.append(markup.content);
+  const observer = new MutationObserver(place);
+  for (const slot of overlays)
+    observer.observe(slot.closest('dialog'), { attributes: true, attributeFilter: ['open'] });
+}
+
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/messages';
 const byId = (id) => document.getElementById('dm-' + id);
 const label = (person) => person.firstName + (person.lastName ? ' ' + person.lastName + '.' : '');
@@ -22,7 +89,17 @@ function notice(el, text = '', retry) {
   if (retry) el.append(action('Retry', retry));
 }
 
-export function messages(watch) {
+export function messages(database, { publicPage = false } = {}) {
+  mount();
+  const watch = (uid, changed, failed) =>
+    onSnapshot(
+      doc(database, 'messageSignals', uid),
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) changed(snapshot.data());
+      },
+      failed,
+    );
   const launcher = document.getElementById('open-messages');
   const badge = document.getElementById('inbox-count');
   const dialog = document.getElementById('messages');
@@ -55,9 +132,20 @@ export function messages(watch) {
     return response.json();
   }
 
+  // Keep the unread total visible in a background tab and while a page
+  // dialog covers the main navigation. Preserve the current route's title.
+  let prefix = '';
+  const title = document.querySelector('title');
+  const updateTitle = () => {
+    const next = prefix + title.textContent.replace(/^\(\d+\+?\) /, '');
+    if (title.textContent !== next) title.textContent = next;
+  };
+  new MutationObserver(updateTitle).observe(title, { childList: true });
   function count(value) {
     badge.hidden = !value;
     badge.textContent = value > 99 ? '99+' : String(value);
+    prefix = value ? '(' + badge.textContent + ') ' : '';
+    updateTitle();
     launcher.setAttribute('aria-label', value ? 'Messages, ' + value + ' unread' : 'Messages');
   }
 
@@ -108,8 +196,8 @@ export function messages(watch) {
   }
   function bind(user, currentProject) {
     project = currentProject;
-    launcher.hidden = !user;
     if (user === account) return;
+    launcher.hidden = !user || publicPage;
     unsubscribe?.();
     unsubscribe = null;
     close();
@@ -122,12 +210,17 @@ export function messages(watch) {
       user.uid,
       (data) => {
         if (account !== user) return;
+        launcher.hidden = false;
         count(data?.unread || 0);
         if (version !== data?.version) schedule();
         version = data?.version;
       },
       () => {
         if (account !== user) return;
+        if (publicPage) {
+          bind(null);
+          return;
+        }
         disconnected = true;
         fallback();
       },
@@ -559,6 +652,7 @@ export function messages(watch) {
   window.addEventListener('pagehide', close);
   launcher.onclick = () => {
     if (!account || session) return;
+    document.getElementById('tutorialVideo')?.pause();
     session = { threads: new Map(), revision: 0 };
     list.textContent = 'Loading conversations…';
     dialog.showModal();

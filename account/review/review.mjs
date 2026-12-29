@@ -98,7 +98,7 @@ export function review(call, adjudicate, openTutorial = false) {
   }
   function playLesson() {
     // Keep native play controls available if the browser requires a fresh tap.
-    if (!document.hidden && intro.open) video.play().catch(() => {});
+    if (!document.hidden && intro.open && !get('messages')?.open) video.play().catch(() => {});
   }
   get('watchLesson').onclick = () => {
     introPage(false);

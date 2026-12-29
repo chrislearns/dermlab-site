@@ -3,7 +3,7 @@ import { directoryPath, inAppPath, projectId, routeKey, routePath } from './proj
 import { dermLabApp } from './firebase-app.mjs?v=1';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
-import { messages } from './messages.mjs?v=1';
+import { messages } from './messages.mjs?v=2';
 import { approvalBadges } from './approval-badges.mjs?v=3';
 import { projects } from './projects.mjs?v=23';
 import { profilePhoto } from './profile-photo.mjs?v=1';
@@ -45,10 +45,7 @@ async function initialize() {
     () => canBrowseSiteMembers, () => canModerateMembers);
   get('site-members').onclick = () => members.open(null);
   const badges = approvalBadges(api);
-  const inbox = messages((uid, changed, failed) => onSnapshot(doc(database, 'messageSignals', uid),
-    { includeMetadataChanges: true }, snapshot => {
-      if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) changed(snapshot.data());
-    }, failed));
+  const inbox = messages(database);
   const reviews = applicationReview(api, () => isAdmin && canApproveOwnApplications, members, badges);
   const showProjects = overview(api, project => {
     if (isAdmin && adminView && auth.currentUser) reviews.open(project, auth.currentUser);

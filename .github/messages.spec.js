@@ -277,3 +277,77 @@ test('direct message receipts require a focused visible conversation and only co
   await expect(page.locator('#inbox-count')).toBeVisible();
   expect(state.reads).not.toContain('46');
 });
+
+test('message badge follows every signed-in page and leaves signed-out pages private', async ({ page }) => {
+  const pages = [
+    '/',
+    '/account/',
+    '/account/#edit',
+    '/projects/',
+    '/projects/derm1m-review/',
+    '/account/agreement-v1.html',
+    '/account/agreement-v2.html',
+  ];
+  const launcher = page.locator('#open-messages');
+  for (const path of ['/', '/account/agreement-v2.html']) {
+    await page.goto(path);
+    await expect(launcher).toBeHidden();
+    expect(await page.evaluate(() => !!window.refreshMessages)).toBe(false);
+  }
+  await page.addInitScript(
+    (profile) =>
+      Object.assign(window.fakeFirebase, {
+        initialSession: true,
+        signedIn: true,
+        profile,
+        signal: { unread: 4, version: 1 },
+        projects: [
+          {
+            id: 'derm1m-review',
+            name: 'Derm1M Review',
+            status: 'active',
+            privacy: 'unlisted',
+            type: 'general',
+            eligibleUserTypes: ['attending'],
+            questions: [],
+            description: 'Sample project',
+          },
+        ],
+      }),
+    profile,
+  );
+  let requests = 0;
+  await page.route('**/messages', (route) => {
+    const headers = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'authorization,content-type',
+    };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    expect(route.request().postDataJSON()).toEqual({ action: 'inbox' });
+    requests++;
+    return route.fulfill({ headers, json: { threads: [], next: null } });
+  });
+  for (const path of pages) {
+    const before = requests;
+    await page.goto(path);
+    await expect(launcher).toHaveCount(1);
+    await expect(launcher).toHaveAccessibleName('Messages, 4 unread');
+    await expect(page.locator('#inbox-count')).toBeInViewport();
+    await expect(page).toHaveTitle(/^\(4\) /);
+    expect(requests).toBe(before);
+    if (path === '/' || path.includes('agreement')) {
+      expect(await page.evaluate(() => window.fakeFirebase.reads)).toEqual([]);
+    }
+    await checkLayout(page);
+    await launcher.click();
+    await expect(page.locator('#dm-list')).toContainText('No conversations yet');
+    await page.locator('#dm-close').click();
+    await page.evaluate(() => {
+      window.fakeFirebase.signal = { unread: 0, version: 2 };
+      window.refreshMessages();
+    });
+    await expect(page.locator('#inbox-count')).toBeHidden();
+    await expect(page).not.toHaveTitle(/^\(4\) /);
+    await expect(launcher).toBeVisible();
+  }
+});

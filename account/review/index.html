@@ -11,9 +11,10 @@
 <link rel="icon" href="/assets/mark.svg">
 <link rel="stylesheet" href="/account/review/style.css?v=17">
 <link rel="stylesheet" href="/account/contributions.css?v=1">
+<link rel="stylesheet" href="/account/messages.css?v=2">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="/account/review/main.mjs?v=26"></script>
+<script type="module" src="/account/review/main.mjs?v=27"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -38,6 +39,7 @@
 <header>
  <div class="brand"><a class="logo" href="/projects/derm1m-review/"><img src="/assets/mark.svg" alt="">DermLab</a><a class="brand-name" id="brandTask" href="/projects/derm1m-review/" title="Return to project">Derm1M Review</a></div>
  <label id="queueControl" hidden>Review queue<select id="reviewQueue"></select></label>
+ <span data-inbox hidden></span>
  <div class="tools" hidden>
   <button type="button" id="help" class="tool" aria-label="Controls and shortcuts" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#ic-help"/></svg><span>Controls</span></button>
   <button type="button" id="pause" class="tool" aria-label="Pause review" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#ic-pause"/></svg><span>Pause</span></button>
@@ -47,6 +49,7 @@
  <article class="card">
   <div class="topline">
    <div class="counter" id="introTask"></div>
+   <span data-inbox hidden></span>
    <a class="close" id="exitIntro" href="/projects/derm1m-review/" aria-label="Return to project"><svg aria-hidden="true"><use href="#ic-x"/></svg></a>
   </div>
   <section id="rewardsIntro" hidden>
@@ -249,7 +252,7 @@
 
 <footer><a href="/projects/derm1m-review/">← Return to project</a><span id="status" role="status">Checking access…</span></footer>
 <dialog id="guide" aria-labelledby="guideTitle">
- <div class="topline"><h2 id="guideTitle">Controls</h2><button class="close" id="close" aria-label="Close controls" autofocus><svg aria-hidden="true"><use href="#ic-x"/></svg></button></div>
+ <div class="topline"><h2 id="guideTitle">Controls</h2><span data-inbox hidden></span><button class="close" id="close" aria-label="Close controls" autofocus><svg aria-hidden="true"><use href="#ic-x"/></svg></button></div>
  <p id="instructions"></p>
  <p id="lessonReminder" hidden></p>
  <dl id="answerHelp">
@@ -259,7 +262,7 @@
  <button id="reopen" class="pill">View instructions</button>
 </dialog>
 <dialog id="paused" aria-labelledby="pauseTitle">
- <div class="counter">Derm1M Review</div>
+ <div class="topline"><div class="counter">Derm1M Review</div><span data-inbox hidden></span></div>
  <h2 id="pauseTitle">Review <em>paused<span class="accent">.</span></em></h2>
  <p id="pauseMessage">Your photo is hidden. Resume to check the assignment.</p>
  <button class="action" id="resume" autofocus>Resume review</button>

@@ -18,7 +18,7 @@ Create an admin only through a trusted operator after matching a verified Fireba
 
 ## Direct messages
 
-Open **Messages** in the signed-in account or project navigation. Select **New message** to choose a project and another current member or admin. Contacts show a first name and last initial. Conversations are per project and pair. Each person can block contact from the other across all projects. Previous conversations remain readable by their participants when a project closes or a membership ends. Sending requires current access for both people.
+Open **Messages** from any signed-in page. The unread count appears in the header and browser tab, including within the review tutorial and pause screen. Public pages wait for an authorized Firestore signal before displaying the control. Opening Messages pauses the tutorial video and hides the photo while preserving the current review draft. Select **New message** to choose a project and another current member or admin. Contacts show a first name and last initial. Conversations are per project and pair. Each person can block contact from the other across all projects. Previous conversations remain readable by their participants when a project closes or a membership ends. Sending requires current access for both people.
 
 The review API verifies the presenting account for every POST to `/messages` and resolves membership in Firestore. There is no administrative inbox access. Text and receipts are stored server-side. Operators with database access can read them. Keep patient data out of messages. No message text goes into activity events, URLs, browser storage or emails.
 

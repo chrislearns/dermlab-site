@@ -9,7 +9,8 @@ import {
   getFirestore,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import { review } from './review.mjs?v=15';
+import { messages } from '../messages.mjs?v=2';
+import { review } from './review.mjs?v=16';
 import { management } from './admin.mjs?v=11';
 import { reviewPath, reviewTarget, signInPath } from '../review-link.mjs?v=3';
 
@@ -19,13 +20,14 @@ const admin = mode === 'admin' || mode === 'adjudicate';
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';
 const get = (id) => document.getElementById(id);
 const status = get('status');
-let dispose, unsubscribe;
+let dispose, unsubscribe, inbox;
 let started = false;
 let revoked = false;
 const controller = new AbortController();
 
 function lock(message, signIn = false) {
   revoked = true;
+  inbox?.bind(null);
   controller.abort();
   unsubscribe?.();
   dispose?.();
@@ -77,6 +79,8 @@ function start() {
       deny();
       return;
     }
+    inbox = messages(db);
+    inbox.bind(user, project);
     const call = async (action, fields = {}, signal) => {
       const token = await user.getIdToken();
       if (revoked || auth.currentUser?.uid !== user.uid) throw Error('Sign in again.');

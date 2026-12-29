@@ -1209,3 +1209,58 @@ test('batch announcement checks an interrupted send, never silently sends twice 
   await expect(page.locator('#batchMailTitle')).toHaveText('Announcement queued');
   expect(state.events.filter(e=>e.action==='sendBatchEmail')).toHaveLength(1);
 });
+
+test('message badge stays available through tutorial, review, pause and controls without changing the photo', async ({page}) => {
+  const state=await visit(page);
+  await expect(page.locator('#begin')).toBeVisible();
+  await page.route('**/messages', route => {
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if (route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+    return route.fulfill({headers,json:{threads:[],next:null}});
+  });
+  await page.evaluate(()=>{
+    window.fakeFirebase.signal={unread:107,version:1};
+    window.refreshMessages();
+  });
+  const check = async selector => {
+    const button = page.locator(selector+' #open-messages');
+    await expect(button).toHaveAccessibleName('Messages, 107 unread');
+    await expect(button.locator('#inbox-count')).toHaveText('99+');
+    await expect(button).toBeInViewport();
+    await checkLayout(page);
+    await button.click();
+    await expect(page.locator('#dm-list')).toContainText('No conversations');
+    await page.keyboard.press('y');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#messages')).toBeHidden();
+  };
+  await check('#onboard');
+  await page.locator('#begin').click();
+  await expect(page.locator('#yes')).toBeEnabled();
+  await page.locator('#reviewComment').fill('Keep this draft');
+  const src=await page.locator('#photo').getAttribute('src');
+  await check('header');
+  await expect(page.locator('#photo')).toHaveAttribute('src',src);
+  await expect(page.locator('#reviewComment')).toHaveValue('Keep this draft');
+  await page.locator('#help').click();
+  await check('#guide');
+  await page.locator('#close').click();
+  await page.locator('#pause').click();
+  await check('#paused');
+  await page.locator('#resume').click();
+  await expect(page.locator('header #inbox-count')).toBeVisible();
+  expect(state.votes).toEqual([]);
+});
+
+test('message badge is live on the admin and photo management page',async({page})=>{
+  await visit(page,'admin');
+  await expect(page.locator('#admin')).toBeVisible();
+  await page.evaluate(()=>{
+    window.fakeFirebase.signal={unread:8,version:1};
+    window.refreshMessages();
+  });
+  await expect(page.locator('header #inbox-count')).toBeInViewport();
+  await expect(page.locator('header #inbox-count')).toHaveText('8');
+  await checkLayout(page);
+});

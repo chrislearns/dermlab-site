@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/account/contributions.css?v=1">
   <link rel="stylesheet" href="/account/markdown.css?v=12">
   <link rel="stylesheet" href="/account/reviews.css?v=13">
-  <link rel="stylesheet" href="/account/messages.css?v=1">
+  <link rel="stylesheet" href="/account/messages.css?v=2">
   <link rel="stylesheet" href="/account/collaboration.css?v=1">
   <link rel="stylesheet" href="/account/profile-photo.css?v=2">
   <link rel="stylesheet" href="/account/leaderboard.css?v=8">
@@ -26,7 +26,7 @@
   <!-- Firebase Hosting supplies the public browser configuration at runtime. -->
   <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
   <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-  <script type="module" src="/account/account.js?v=41"></script>
+  <script type="module" src="/account/account.js?v=42"></script>
 </head>
 <body data-screen="loading">
 <div class="shell">
@@ -40,10 +40,7 @@
 <nav id="tabs" aria-label="Account" hidden>
   <a href="/account/#signin">Sign in</a><a href="/account/#signup">Sign up</a>
   <a id="my-projects" href="/projects/">My projects</a>
-  <button id="open-messages" type="button" aria-label="Messages" aria-haspopup="dialog" hidden>
-    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4.3 16.2 3 21l5.1-1.5a9 9 0 1 0-3.8-3.3Z"/><path d="M8 10h8m-8 4h5"/></svg>
-    <span>Messages</span><span id="inbox-count" aria-hidden="true" hidden></span>
-  </button>
+  <span data-inbox hidden></span>
   <a href="/account/#edit"><span class="avatar" id="account-face" aria-hidden="true"><img id="account-thumbnail" alt="" hidden></span><span id="profile-label">Edit profile</span></a>
 </nav>
 <a class="back" aria-label="Back to the main site" href="/">Main site <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
@@ -236,49 +233,6 @@
     <div class="proposal-tools">
       <button type="button" id="proposal-refresh" class="text">Refresh</button>
       <button type="button" id="proposal-more" class="text" hidden>Load more proposals</button>
-    </div>
-  </dialog>
-  <dialog id="messages" aria-labelledby="dm-title">
-    <div class="dm-heading">
-      <button id="dm-back" aria-label="Back to inbox"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
-      <h2 id="dm-title">Messages</h2>
-      <button id="dm-close" aria-label="Close messages"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
-    </div>
-    <div id="dm-alert" role="status" hidden></div>
-    <div class="dm-layout">
-      <div class="dm-people">
-        <button id="dm-new"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New message</button>
-        <div id="dm-picker" hidden>
-          <div class="dm-line"><strong>New message</strong><button id="dm-cancel">Cancel</button></div>
-          <select id="dm-project" aria-label="Choose a project"></select>
-          <input id="dm-search" type="search" aria-label="Find a member" placeholder="Find a member" autocomplete="off" maxlength="80">
-        </div>
-        <div id="dm-list" aria-label="Conversations"></div>
-      </div>
-      <div id="dm-start">
-        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4.3 16.2 3 21l5.1-1.5a9 9 0 1 0-3.8-3.3Z"/><path d="M8 10h8m-8 4h5"/></svg>
-        <strong>Your inbox</strong>
-        <span>Open a conversation or message someone who shares a project with you.</span>
-      </div>
-      <div id="dm-chat" hidden>
-        <div class="dm-peer">
-          <div id="dm-face" class="dm-face" aria-hidden="true"></div>
-          <div class="dm-description"><strong id="dm-name"></strong><span id="dm-study"></span></div>
-          <button id="dm-block" hidden>Block</button>
-        </div>
-        <div id="dm-history" role="region" aria-label="Conversation" tabindex="0">
-          <button id="dm-earlier" hidden>Earlier messages</button>
-          <div id="dm-entries"></div>
-        </div>
-        <div id="dm-status" role="status" hidden></div>
-        <div id="dm-compose" hidden>
-          <div class="dm-input">
-            <textarea id="dm-text" rows="2" aria-label="Message" placeholder="Write a message…" maxlength="1600" autocomplete="off" aria-describedby="dm-hint"></textarea>
-            <button id="dm-send" disabled>Send<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
-          </div>
-          <div id="dm-hint">Read receipts are on. Leave out patient information.</div>
-        </div>
-      </div>
     </div>
   </dialog>
 </body>

@@ -110,3 +110,37 @@ body:has(#messages[open]){overflow:hidden}
  #dm-text{height:30px}
  #messages .dm-people{padding-top:6px;gap:5px}
 }
+
+/* Shared defaults for the public site, agreement, project and review shells. */
+#messages,#open-messages{--ink:#f5f3ee;--muted:#c4bfba;--rule:#ffffff30;--accent:#ff7951}
+#messages{font:16px/1.5 DM,Arial,sans-serif;color:var(--ink);border:1px solid #ffffff28;border-radius:24px;box-shadow:0 24px 100px #0009}
+#messages::backdrop{background:#000b;backdrop-filter:blur(10px)}
+#messages [hidden],#open-messages[hidden],#inbox-count[hidden]{display:none!important}
+:where(#messages) button,:where(#open-messages){display:inline-flex;align-items:center;justify-content:center;font:inherit;cursor:pointer;color:inherit;background:none;border:0;padding:0;touch-action:manipulation}
+#messages button:disabled{opacity:.48;cursor:default}
+:where(#messages,#open-messages) svg{width:20px;height:20px;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;fill:none;flex:none}
+#open-messages{font-family:DM,Arial,sans-serif;flex:none}
+#home header:has(#open-messages:not([hidden])) .outline{display:none}
+#home #open-messages,.agreement-header #open-messages{border:1px solid #ffffff47;min-height:42px;padding-inline:14px}
+.agreement-header{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px}
+#review header #open-messages,#review .topline #open-messages,#guide #open-messages,#paused #open-messages{margin-left:auto;min-height:40px}
+#queueControl:not([hidden])~#open-messages{margin-left:0}
+#review .topline #open-messages,#guide #open-messages,#paused #open-messages{margin-right:10px}
+body:has(#messages[open]) #stage{visibility:hidden}
+@media(max-width:1000px){
+ #viewport #open-messages,#guide #open-messages,#paused #open-messages{width:38px;padding:0}
+ #viewport #open-messages span:first-of-type,#guide #open-messages span:first-of-type,#paused #open-messages span:first-of-type{display:none}
+ #viewport #inbox-count,#guide #inbox-count,#paused #inbox-count{position:absolute;top:-4px;right:-4px}
+}
+@media(max-width:760px),(max-aspect-ratio:4/5){
+ #home #open-messages{margin-left:auto}
+}
+@media(max-width:680px){
+ #messages{border:none;border-radius:0}
+}
+@media(max-width:450px){
+ #review header:has(#open-messages:not([hidden])) .logo{font-size:0;gap:0}
+ #home #open-messages,.agreement-header #open-messages{padding:0 10px}
+ #review header{gap:4px}
+}
+@media print{#open-messages,#messages{display:none!important}}
