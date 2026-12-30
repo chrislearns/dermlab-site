@@ -5,8 +5,6 @@ import { batchEmail } from './batch-email.mjs?v=1';
 import { inspector } from './inspector.mjs?v=2';
 
 const get = (id) => document.getElementById(id);
-const viewLabel = entry => entry.reviewView === 'three' ? 'Three photos · ' + entry.column :
-  entry.reviewView === 'single' ? 'Single photo' : '';
 const node = (tag, text, style) => {
   const result = document.createElement(tag);
   if (text) result.textContent = text;
@@ -312,7 +310,7 @@ export function management(call, memberLink) {
       const headline = '#' + action.sequence + ' · ' + (invalidated ? 'Admin · Invalidated vote' :
         reviewer(action) + ' · ' + (action.answer || 'Undo'));
       entry.append(node('strong', headline, active ? 'selected' : linked.has(action.id) ? 'linked' : ''));
-      entry.append(node('small', [date(action.at), viewLabel(action), action.uid].filter(Boolean).join(' · ')));
+      entry.append(node('small', date(action.at) + ' · ' + action.uid));
       entry.append(node('p', state(action.before) + ' → ' + state(action.after)));
       if (action.after.reason) entry.append(node('small', 'Reason · ' + action.after.reason));
       if (action.sampling)
@@ -395,7 +393,7 @@ export function management(call, memberLink) {
       );
       const facts = node('div');
       facts.append(
-        node('span', [row.answer, viewLabel(row), describe(row)].filter(Boolean).join(' · ')),
+        node('span', [row.answer, describe(row)].filter(Boolean).join(' · ')),
         node('small', row.batch.toUpperCase() + ' · ' + reviewer(row) + ' · ' + date(row.at)),
       );
       entry.append(identity, facts);
