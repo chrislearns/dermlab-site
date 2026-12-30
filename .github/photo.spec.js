@@ -11,6 +11,7 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
   const { batchNotice } = await import('./review/mail-template.mjs');
   const state = {
     status,
+    allTimeReviews: status === 'unreleased' ? 0 : 2485,
     votes: [],
     events: [],
     acknowledged: mode === 'tutorial',
@@ -297,7 +298,7 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
           const size = released.reduce((sum,b)=>sum+b.size,0);
           return json({batches, batchEmail:true, parallelReleases:true, browseEnabled:true, activeVersion:1, current:state.latest || '00',
             released:{count:released.length,size}, all:{count:3,size:4782}, openAdmin:0, canRelease:true,
-            queues:[700,size-784,81,3,0], extraTiers:[],
+            queues:[700,size-784,81,3,0], extraTiers:[], allTimeReviews:state.allTimeReviews,
             live:{size,reviewed:1526,throughFirst:784,alerts:released.length===1 ? ['firstReview'] : []}});
         }
         if (input.action === 'configure') {
@@ -309,6 +310,7 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
           batchEmail: true,
           batches: [{ id: '00', status: state.status, size: 1626, announcementQueued:state.announced==='00' }],
           browseEnabled: true, processMap:true,
+          allTimeReviews: state.allTimeReviews,
           personal: { count: 10, yes: 5, no: 2, unsure: 2, exclude: 1 },
           activeVersion: 1,
           current: state.status === 'unreleased' ? null : '00',
@@ -560,6 +562,7 @@ test('batch release requires confirmation, controls work and admins can verify o
 }) => {
   const state = await visit(page, 'admin', 'unreleased');
   await expect(page.locator('#batchTitle')).toHaveText('No batch released');
+  await expect(page.locator('#reviewCount')).toHaveText('0');
   await expect(page.locator('#prevent')).toHaveCount(0);
   await expect(page.locator('#admin')).not.toContainText(/prevent repeat|repeat prevention/i);
   await checkLayout(page);
@@ -960,6 +963,26 @@ test('source captions follow the displayed photo and clear on pause or return to
   await expect(caption).toBeVisible();
 });
 
+test('all-time reviews refresh independently of personal counts and hide during an older API rollout', async ({ page }) => {
+  const state = await visit(page, 'admin');
+  const total = page.locator('#reviewCount');
+  await expect(total).toHaveText('2,485');
+  await page.getByRole('button', { name: 'All-time reviews' }).click();
+  await expect(page.locator('#reviewCountHelp')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#reviewCountHelp')).toContainText('undone or invalidated');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#reviewCountHelp')).toBeHidden();
+  state.allTimeReviews = 1234567;
+  await page.locator('#refresh').click();
+  await expect(total).toHaveText('1,234,567');
+  await expect(page.locator('#adminContributions strong').first()).toHaveText('10');
+  await checkLayout(page);
+  delete state.allTimeReviews;
+  await page.locator('#refresh').click();
+  await expect(page.locator('#allTimeReviews')).toBeHidden();
+  await expect(total).toBeEmpty();
+});
+
 test('Review activity combines every release while pause and resume still target one batch',async({page})=>{
   const state=await visit(page,'admin');
   await expect(page.locator('#batchTitle')).toContainText('resolved');
@@ -998,6 +1021,7 @@ test('Review activity combines every release while pause and resume still target
   await page.getByRole('button',{name:'Pause batch'}).click();
   await expect(page.locator('#viewBatch option:checked')).toHaveText('Batch 00 · paused');
   await expect(page.locator('#batchTitle')).toHaveText('700 of 3,240 resolved');
+  await expect(page.locator('#reviewCount')).toHaveText('2,485');
   expect(state.events.some(e => e.focus)).toBe(false);
   expect(state.events.filter(e => e.action==='report').every(e=>!e.batch)).toBe(true);
   expect(state.multiple.map(b=>b.status)).toEqual(['paused','open','unreleased']);

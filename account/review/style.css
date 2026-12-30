@@ -209,7 +209,26 @@ h1{font-size:42px;margin:18px 0}
 #introNotes summary{font-size:15px;font-weight:520;cursor:pointer;padding:6px 0}
 #introNotes p{font-size:15px;margin-top:11px}
 #introNotes dl{margin:12px 0 0}
-#adminContributions{padding:19px 0 23px;border-top:1px solid var(--line)}
+.review-totals{display:flex;align-items:center;gap:clamp(22px,3.5cqw,42px);padding:19px 0 23px;border-top:1px solid var(--line)}
+.review-totals:not(:has(>div:not([hidden]),>section:not([hidden]))){display:none}
+#adminContributions{flex:1;min-width:0}
+#allTimeReviews{display:grid;gap:8px;font-variant-numeric:tabular-nums}
+#allTimeReviews:has(+section:not([hidden])){border-right:1px solid var(--line);padding-right:clamp(22px,3.5cqw,42px)}
+#allTimeReviews button{justify-self:start;font-size:14px;font-weight:480;line-height:1.2;gap:6px}
+#allTimeReviews svg{width:16px;height:16px;color:var(--dim)}
+#allTimeReviews button:hover svg,#allTimeReviews button:focus-visible svg{color:var(--accent)}
+#reviewCount{font-size:clamp(32px,5cqw,46px);letter-spacing:-.047em;line-height:1.1;font-weight:520;color:var(--mint)}
+#reviewCountHelp{margin:auto;width:min(310px,90vw);padding:15px 18px;border:1px solid #ffffff38;border-radius:15px;background:#262320;color:var(--ink);font-size:14px;line-height:1.5;box-shadow:0 12px 36px #0008}
+@supports (position-area:bottom span-right){
+  #reviewCountHelp{position-area:bottom span-right;position-try-fallbacks:flip-block;margin:9px 0}
+}
+@container app (max-width:820px){
+  .review-totals{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+  #allTimeReviews{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  #allTimeReviews:has(+section:not([hidden])){padding:0 0 14px;border-right:0;border-bottom:1px solid var(--line)}
+  #allTimeReviews button{font-size:17px}
+  #reviewCount{font-size:34px}
+}
 @media(max-width:500px){#onboard .action{padding:0 15px;font-size:15px}#introTotal{font-size:13px}.tutorial-credit{font-size:11px}#onboard .counter{font-size:11px}#onboard .card .row{gap:6px}}
 
 .card{padding:clamp(21px,4cqw,42px);border:1px solid #ffffff26;border-radius:26px;background:linear-gradient(135deg,#201c1a,#121212 74%)}
