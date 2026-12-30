@@ -2,7 +2,8 @@ import { answerButton, answerOptions, shortcut, showQuestion, swipeAnswer } from
 
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';
 const messagesEndpoint = new URL('/messages',endpoint).href;
-const labels = {yes:'Yes',no:'No',unsure:'Unsure',exclude:'Unreviewable'};
+const labels = {yes:'Yes',no:'No',unsure:'Unsure',exclude:'Unreviewable',pending:'Pending'};
+const decisionFilters = [['photos','All photos'],['yes','Marked Yes'],['no','Marked No'],['unsure','Marked Unsure']];
 const dates = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric'});
 function el(tag,text='',style='') {
   const node=document.createElement(tag);
@@ -41,7 +42,7 @@ export function feedbackSettings({settings,save,refresh,...options}) {
       if (!options.current()) return;
       settings=saved;
       toggle.setAttribute('aria-checked',String(saved.visible));
-      status.textContent=saved.visible ? 'Full history is on.' : 'Full history is off. Messages are managed separately.';
+      status.textContent=saved.visible ? 'Overturn history is on.' : 'Overturn history is off. Messages are managed separately.';
       toggle.disabled=false;
     } catch {
       if (!options.current()) return;
@@ -50,7 +51,7 @@ export function feedbackSettings({settings,save,refresh,...options}) {
   },'tier-switch');
   toggle.setAttribute('role','switch');
   toggle.setAttribute('aria-checked',String(settings.visible));
-  card.append(bar,task,el('p','Use View photos to message selected examples. The switch shares the full history.'),toggle,status);
+  card.append(bar,task,el('p','Browse all decisions or send selected examples. The switch shares finalized overturns only.'),toggle,status);
   return card;
 }
 
@@ -63,21 +64,37 @@ function decisions(row,admin,practice) {
     node.append(el('small',title),answer);
     return node;
   }
-  const other=row.sameTier && row.sameTier!==row.final;
+  const other=row.final && row.sameTier && row.sameTier!==row.final;
   group.append(choice(admin?'Their vote':practice?'Original vote':'Your vote',row.answer));
   if (practice) group.append(choice('This time',practice));
   else if (other) group.append(choice('Same tier',row.sameTier));
-  group.append(choice('Final decision',row.final));
+  group.append(choice('Final decision',row.final || 'pending'));
   return group;
 }
 
 function note(row) {
+  if (row.paused) return 'Sharing is unavailable while this batch is paused.';
+  if (!row.final) return 'You can share this photo once the review is final.';
+  if (row.creditOnly) return 'This vote earned credit and was outside the deciding sequence.';
   if (row.sameTier) {
     const result=row.answer===row.final ? ' The final decision later agreed with this vote.' :
       row.final==='exclude' ? ' The photo was later marked unreviewable.' : '';
     return 'Three reviewers in the same tier voted '+labels[row.sameTier]+'.'+result;
   }
-  return 'A higher tier decided '+labels[row.final]+'. This difference carries no point penalty.';
+  if (row.higherTier) return 'A higher tier decided '+labels[row.final]+'. This difference carries no point penalty.';
+  if (row.final==='exclude') return 'The photo was marked unreviewable.';
+  if (row.answer==='unsure') return 'The original vote was Unsure.';
+  return row.answer===row.final ? 'The original vote matched the final decision.' : '';
+}
+
+function category(row) {
+  if (row.creditOnly) return 'Credit only';
+  if (!row.final) return 'In review';
+  if (row.sameTier) return 'Same-tier overturn';
+  if (row.higherTier) return 'Higher-tier decision';
+  if (row.final==='exclude') return 'Unreviewable';
+  if (row.answer==='unsure') return 'Marked Unsure';
+  return row.answer===row.final ? 'Matched final decision' : 'Reviewed';
 }
 
 function pathOf(path) {
@@ -94,6 +111,11 @@ function pathOf(path) {
     const vote=el('span',labels[entry.answer],entry.selected?'selected':'');
     if (entry.selected) vote.title='Selected reviewer';
     group.append(vote);
+    if (entry.final) {
+      const result=el('strong','Final: '+labels[entry.final],'feedback-tier-final');
+      result.dataset.answer=entry.final;
+      group.append(result);
+    }
   }
   return wrap;
 }
@@ -137,7 +159,7 @@ function messageQueue({user,project,task,member,name,life,active,preview,compose
     toggle.textContent=picked?'✓ Selected':'+ Add to message';
     toggle.title=picked?'Remove from message':'Add to message';
     toggle.setAttribute('aria-pressed',String(picked));
-    toggle.disabled=!row || (!picked && selected.size>=20 && !selected.has(row.vote));
+    toggle.disabled=!row?.final || !!row.paused || (!picked && selected.size>=20 && !selected.has(row.vote));
     review.disabled=!selected.size;
     review.textContent='Message ('+selected.size+')';
     bar.hidden=!row && !selected.size;
@@ -249,6 +271,9 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
   filter.setAttribute('aria-label','Filter feedback');
   for (const [value,label] of [['all','All overturns'],['sameTier','Same tier'],['higherTier','Higher tier']])
     filter.add(new Option(label,value));
+  if (member && !message && !preview) {
+    for (const [value,label] of decisionFilters) filter.add(new Option(label,value));
+  }
   filter.hidden=!!(message || preview);
   toolbar.append(el('h2',preview?'Selected photos':message?'Shared feedback':'Review feedback'),filter);
   const stage=el('div','','feedback-image');
@@ -465,7 +490,10 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
         if (!after) break;
       }
       if (!rows.length) {
-        status.textContent=message?'These photos are no longer available.':filter.value==='all' ? 'No finalized overturns yet.' : 'No finalized overturns for this filter.';
+        status.textContent=message?'These photos are no longer available.':
+          filter.value==='photos'?'No active reviews yet.':
+          decisionFilters.some(([value])=>value===filter.value)?'No photos marked '+labels[filter.value]+'.':
+          filter.value==='all' ? 'No finalized overturns yet.' : 'No finalized overturns for this filter.';
         return;
       }
       index=Math.min(target,rows.length-1);
@@ -479,13 +507,15 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
       photo.src=url=URL.createObjectURL(bytes);
       await photo.decode();
       if (!valid()) return;
-      const tag=row.sameTier ? 'Same-tier overturn' : 'Higher-tier decision';
+      const tag=category(row);
       const meta=el('div','','feedback-meta');
       meta.append(el('span',tag),el('time',dates.format(row.at)));
       stage.append(photo);
       stage.hidden=false;
       if (!practice) {
-        body.append(meta,decisions(row,admin),el('p',note(row)));
+        body.append(meta,decisions(row,admin));
+        if (row.paused || !row.final || row.creditOnly || row.sameTier || row.higherTier)
+          body.append(el('p',note(row)));
         if (admin && row.path?.length) body.append(pathOf(row.path));
       }
       status.replaceChildren();

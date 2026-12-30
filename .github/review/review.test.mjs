@@ -3344,7 +3344,83 @@ test('sampled first-tier overturns wait for finalization and stay distinct from 
   assert.equal(upper.sameTier,null);
   assert.equal(upper.higherTier,true);
   assert.equal(upper.path.length,6);
+  assert.deepEqual(upper.path.map(entry=>entry.final || null),[null,null,null,'yes',null,'no']);
   assert.equal((await f.admin('feedback',{member:f.uid('resident')})).rows.length,0);
+});
+
+test('operator decision filters use the original answer, pin open paths and keep the member view scoped',async()=>{
+  const f=await fixture([100,100]);
+  await f.release();
+  const {admin,page,set}=await feedbackControl(f);
+  await set(true);
+  const member=f.uid('a');
+  const pick=row=>({vote:row.vote,revision:row.revision});
+  const image=row=>f.admin('feedbackImage',{member,...pick(row)});
+  for (const filter of ['photos','yes','no','unsure']) await rejects(f.call('a','feedback',{filter}));
+  await f.vote('a','yes');
+  const [open]=(await page({filter:'photos'})).rows;
+  assert.equal(open.final,null);
+  assert.deepEqual(open.path,[{tier:1,answer:'yes',selected:true}]);
+  assert.deepEqual((await page({filter:'yes'})).rows,[open]);
+  for (const filter of ['all','no','unsure']) assert.deepEqual((await page({filter})).rows,[]);
+  assert.equal((await image(open)).toString(),'fixture');
+  await rejects(f.call('a','feedbackImage',pick(open)),409);
+  await rejects(page({filter:'no',after:open.vote}),409);
+  await f.vote('b','yes');
+  await rejects(image(open),409);
+  const [sampled]=(await page({filter:'yes'})).rows;
+  assert.equal(sampled.final,null);
+  assert.equal(sampled.path[1].final,'yes');
+  await f.vote('resident','yes');
+  await f.vote('attending','yes');
+  const [agreed]=(await page({filter:'photos'})).rows;
+  assert.deepEqual(agreed.path.map(entry=>entry.final||null),[null,'yes','yes','yes']);
+  assert.equal(agreed.final,'yes');
+  assert.equal((await image(agreed)).toString(),'fixture');
+  assert.equal((await f.call('a','feedback')).rows.length,0);
+  await rejects(f.call('a','feedbackImage',pick(agreed)),409);
+  await admin.update({canBrowseSiteMembers:false});
+  await rejects(page({filter:'yes'}));
+  await rejects(image(agreed));
+});
+
+test('operator decision history separates credit-only answers from tier results and shares only final selections',async()=>{
+  const f=await fixture([0,0]);
+  await f.ref.parent.parent.update({name:'Feedback project'});
+  await f.release();
+  const {page}=await feedbackControl(f);
+  await f.vote('a','unsure');
+  const late=await f.lease('c');
+  await f.vote('b','unsure');
+  await f.vote('c','no',late);
+  const lateRows=async()=> (await f.admin('feedback',{member:f.uid('c'),filter:'no'})).rows;
+  const [waiting]=(await page({filter:'unsure'})).rows;
+  assert.equal(waiting.final,null);
+  assert.ok(waiting.path.every(v=>!v.final));
+  const chat=messaging(db,f.clock,{projects:f.projects,store:f.store});
+  const attach=({vote,revision})=>chat({uid:f.uid('admin'),email:'admin@example.test',email_verified:true},
+    {action:'sendFeedback',project:f.project,peer:f.uid('a'),requestId:randomUUID(),text:'Review',
+      feedback:{task:'relevance',items:[{vote,revision}]}});
+  await rejects(attach(waiting),409);
+  await f.vote('resident','yes');
+  const [credit]=await lateRows();
+  assert.equal(credit.answer,'no');
+  assert.equal(credit.creditOnly,true);
+  assert.equal(credit.final,'yes');
+  assert.ok(!credit.path.some(entry=>entry.selected));
+  const [completed]=(await page({filter:'unsure'})).rows;
+  assert.equal(completed.path.at(-1).final,'yes');
+  await rejects(attach(waiting),409);
+  const {entry}=await attach(completed);
+  const message={peer:f.uid('admin'),entry:entry.id};
+  const [personal]=(await f.call('a','feedback',{message})).rows;
+  assert.equal(personal.answer,'unsure');
+  assert.equal(personal.final,'yes');
+  assert.equal(personal.path,undefined);
+  const fields={vote:personal.vote,revision:personal.revision};
+  assert.equal((await f.call('a','feedbackImage',{message,...fields})).toString(),'fixture');
+  await rejects(f.call('a','feedbackImage',fields));
+  await rejects(f.call('a','feedback',{message,filter:'photos'}),400);
 });
 
 test('feedback pages break timestamp ties and skip non-decisions and paused work without changing the queue',async()=>{
@@ -3375,6 +3451,10 @@ test('feedback pages break timestamp ties and skip non-decisions and paused work
   assert(a.next);
   assert.equal(b.next,null);
   assert.deepEqual([...a.rows,...b.rows].map(v=>v.vote),ids.sort().reverse());
+  const first=await page({filter:'no'}),second=await page({filter:'no',after:first.next});
+  assert.equal(first.rows.length+second.rows.length,15);
+  assert.equal(new Set([...first.rows,...second.rows].map(row=>row.vote)).size,15);
+  assert.equal(second.next,null);
   const {vote,revision:rev}=a.rows[0];
   await f.admin('pause',{batch:'00'});
   assert.deepEqual((await f.call('a','feedback')).rows,[]);

@@ -1,4 +1,4 @@
-import { openFeedback } from './feedback.mjs?v=3';
+import { openFeedback } from './feedback.mjs?v=4';
 import { composeAnnouncement } from './announcements.mjs?v=1';
 import { composeGroup } from './group-chat.mjs?v=1';
 import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';

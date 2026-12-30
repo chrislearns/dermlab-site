@@ -2,7 +2,7 @@ import { conversationRefs } from './activity.mjs';
 import { FieldPath } from 'firebase-admin/firestore';
 import { authorize, batchRef, guardInput, requireThat, conflict, versionRef } from './batches.mjs';
 import { evaluateRequirements } from './requirements.mjs';
-import { hash } from './policy.mjs';
+import { advance, hash, initial } from './policy.mjs';
 
 export const feedbackRef = (root, member) => root.collection('memberFeedback').doc(member);
 export function feedbackSummary(ref, record, decision) {
@@ -38,63 +38,97 @@ async function access(ctx,tx,input) {
 
 const binary = answer => answer === 'yes' || answer === 'no';
 const identifier = id => guardInput(id,/^[a-f0-9]{64}$/);
-function eligible(v,uid) {
-  return v?.uid === uid && v.active === true && v.counted !== false &&
+function eligible(v,uid,expanded=false) {
+  if (v?.uid !== uid || v.active !== true) return false;
+  if (expanded) return ['yes','no','unsure','exclude'].includes(v.answer) &&
+    (v.counted !== false || (v.outcome === 'credit-only' && (v.route === 'late' || !!v.detachedBy)));
+  return v.counted !== false &&
     v.outcome === 'overturned' && binary(v.answer) && (binary(v.final) || v.final === 'exclude') &&
     (v.sameTier || (v.higherTier && binary(v.final) && v.answer !== v.final));
 }
 
-function matches(item,v) {
-  return item?.tier === 0 && item.id === v.photo && item.state?.final === v.final &&
-    item.votes?.length === v.decisionActions?.length && item.votes.every((entry,i)=>entry.id === v.decisionActions[i]) &&
-    item.votes.some(entry=>entry.id === v.id && entry.uid === v.uid && entry.answer === v.answer);
+function matches(item,v,allowOpen) {
+  if (!item || item.id !== v.photo || !Array.isArray(item.votes)) return false;
+  const final=item.state?.final;
+  if (item.tier === 0 ? !(binary(final) || final === 'exclude')
+    : !allowOpen || ![1,2,3,4].includes(item.tier) || final) return false;
+  // Late and detached receipts belong to the reviewer but never to the deciding path.
+  if (v.counted === false) return !item.votes.some(entry=>entry.id === v.id);
+  if (!item.votes.some(entry=>entry.id === v.id && entry.uid === v.uid && entry.answer === v.answer &&
+      entry.tier === v.tier)) return false;
+  if (item.tier !== 0) return !v.final;
+  return final === v.final && item.votes.length === v.decisionActions?.length &&
+    item.votes.every((entry,i)=>entry.id === v.decisionActions[i]);
 }
 
 // A correction or re-finalization invalidates an open comparison, even if
 // it arrived at the same final answer via a different sequence of votes.
-const revision = v => hash(JSON.stringify([v.id,v.answer,v.final,v.decisionActions]));
+// Retain existing finalized attachment keys. Open and credit-only receipts
+// have no decisionActions of their own, so bind them to the current path.
+const revision = (v,item) => hash(JSON.stringify(v.counted !== false && item.tier === 0
+  ? [v.id,v.answer,v.final,v.decisionActions]
+  : [v.id,v.answer,v.counted !== false,item.tier,item.state?.final,item.votes.map(entry=>entry.id)]));
 const released = (batch,v,admin) => batch?.openedAt && batch.version === v.version &&
   batch.revision === v.revision && (batch.status === 'open' || batch.status === 'complete' ||
     (admin && batch.status === 'paused'));
 
-function comparison(item,v,admin) {
-  const same = v.overturns.find(reason=>reason.kind === 'same-tier');
+// Replay the pinned policy. A sample preserves that tier's decision even
+// when a later tier changes the outcome. An escalation alone has no verdict.
+function votePath(item,v,batch,definition) {
+  let state={...initial,step:definition.first.initial};
+  return item.votes.map(entry=>{
+    state=advance({...state,id:item.id},entry.answer,batch,definition);
+    const final=state.final || (state.route==='sample' && state.target);
+    return {tier:entry.tier,answer:entry.answer,selected:entry.id===v.id,...(final ? {final} : {})};
+  });
+}
+
+function comparison(item,v,batch,definition) {
+  const same = v.overturns?.find(reason=>reason.kind === 'same-tier');
   return {
-    vote:v.id, revision:revision(v), at:v.at.toMillis(), answer:v.answer, final:v.final,
+    vote:v.id, revision:revision(v,item), at:v.at.toMillis(), answer:v.answer, final:item.state?.final || null,
     sameTier:same?.decision || null, higherTier:!!v.higherTier,
+    ...(v.counted===false ? {creditOnly:true} : {}),
     // Only the operator can inspect the ordered anonymous vote path.
-    ...(admin ? {path:item.votes.map(entry=>({
-      tier:entry.tier,answer:entry.answer,selected:entry.id === v.id,
-    }))} : {}),
+    ...(definition ? {path:votePath(item,v,batch,definition),paused:batch.status==='paused'} : {}),
   };
 }
 
 const pageSize = 12;
 async function list(ctx,tx,input,uid) {
   const {filter = 'all',after} = input;
-  requireThat(['all','sameTier','higherTier'].includes(filter),400,'Invalid filter');
+  const expanded=['photos','yes','no','unsure'].includes(filter);
+  if (expanded) requireThat(input.admin===true);
+  else requireThat(['all','sameTier','higherTier'].includes(filter),400,'Invalid filter');
   const votes = ctx.ref.collection('votes');
-  let query = votes.where('uid','==',uid).where('active','==',true)
-    .where('outcome','==','overturned');
-  if (filter !== 'all') query = query.where(filter,'==',true);
+  let query = votes.where('uid','==',uid).where('active','==',true);
+  if (expanded) {
+    if (filter!=='photos') query=query.where('answer','==',filter);
+  } else {
+    query=query.where('outcome','==','overturned');
+    if (filter !== 'all') query = query.where(filter,'==',true);
+  }
   query = query.orderBy('at','desc').orderBy(FieldPath.documentId(),'desc');
   if (after !== undefined) {
     const anchor = await tx.get(votes.doc(identifier(after)));
     const v = anchor.data();
-    conflict(v?.uid === uid && v.at?.toMillis && (filter === 'all' || v[filter] === true));
+    conflict(v?.uid === uid && v.active === true && v.at?.toMillis && (expanded
+      ? filter==='photos' || v.answer===filter
+      : v.outcome==='overturned' && (filter==='all' || v[filter]===true)));
     query = query.startAfter(anchor);
   }
   // Keep scans bounded even when many sampled first-round decisions are pending.
   const docs = (await tx.get(query.limit(pageSize+1))).docs;
   const page = docs.slice(0,pageSize);
-  const candidates = page.filter(doc=>eligible(doc.data(),uid)).map(doc=>({...doc.data(),id:doc.id}));
+  const candidates = page.filter(doc=>eligible(doc.data(),uid,expanded) && doc.get('id')===doc.id)
+    .map(doc=>doc.data());
   return {
     rows:await comparisons(ctx,tx,candidates,input.admin),
     next:docs.length > pageSize ? page.at(-1).id : null,
   };
 }
 
-async function comparisons(ctx,tx,candidates,admin,allowPaused=admin) {
+async function comparisons(ctx,tx,candidates,admin,allowOpen=admin) {
   const batches = new Map();
   const items = candidates.map(v=>{
     const ref = batchRef(ctx,v.batch);
@@ -103,15 +137,19 @@ async function comparisons(ctx,tx,candidates,admin,allowPaused=admin) {
   });
   const rows = [];
   if (items.length) {
-    const [records,images] = await Promise.all([
-      tx.getAll(...batches.values(),{fieldMask:['status','version','revision','openedAt']}),
+    const versions = admin ? [...new Set(candidates.map(v=>v.version))].map(n=>versionRef(ctx.ref,n)) : [];
+    const [records,images,policies] = await Promise.all([
+      tx.getAll(...batches.values(),{fieldMask:['status','version','revision','openedAt','seed','samplePercent']}),
       tx.getAll(...items,{fieldMask:['tier','id','votes','state.final']}),
+      versions.length ? tx.getAll(...versions,{fieldMask:['first']}) : [],
     ]);
+    const definitions=new Map(policies.map(doc=>[doc.id,doc.data()]));
     for (const record of records) batches.set(record.id,record.data());
     for (const [i,v] of candidates.entries()) {
       const item = images[i].data();
-      if (released(batches.get(v.batch),v,allowPaused) && matches(item,v))
-        rows.push(comparison(item,v,admin));
+      const batch=batches.get(v.batch);
+      if (released(batch,v,allowOpen) && matches(item,v,allowOpen))
+        rows.push(comparison(item,v,batch,definitions.get(String(v.version))));
     }
   }
   return rows;
@@ -128,10 +166,12 @@ async function selectedRows(ctx,tx,uid,items,admin) {
   const live=[];
   for (const [i,doc] of docs.entries()) {
     const v=doc.data();
-    if (eligible(v,uid) && v.id===doc.id && revision(v)===items[i].revision) live.push(v);
+    if (eligible(v,uid,true) && v.id===doc.id) live.push(v);
   }
   // Paused work is never shared, even if the sender can inspect it.
-  return comparisons(ctx,tx,live,admin,false);
+  const expected=new Map(items.map(item=>[item.vote,item.revision]));
+  const rows=await comparisons(ctx,tx,live,admin,false);
+  return rows.filter(row=>expected.get(row.vote)===row.revision);
 }
 
 export async function prepareAttachment(ctx,tx,peer,input) {
@@ -192,17 +232,18 @@ async function shared(ctx,tx,input,page) {
     return {rows,next:null,practice:{question,choices}};
   }
   requireThat(data.items.some(item=>item.vote===input.vote && item.revision===input.revision));
-  return selected(ctx,tx,{...input,admin:false},recipient);
+  return selected(ctx,tx,{...input,admin:false},recipient,true);
 }
 
-async function selected(ctx,tx,input,uid) {
+async function selected(ctx,tx,input,uid,attachment=false) {
   const doc = await tx.get(ctx.ref.collection('votes').doc(identifier(input.vote)));
   const v = doc.data();
-  conflict(eligible(v,uid) && v.id === doc.id && revision(v) === identifier(input.revision));
+  conflict(eligible(v,uid,input.admin===true || attachment) && v.id === doc.id);
   const ref = batchRef(ctx,v.batch);
   const [batch,photo] = await tx.getAll(ref,ref.collection('items').doc(v.photo));
   const item = photo.data();
-  conflict(released(batch.data(),v,input.admin) && matches(item,v));
+  conflict(released(batch.data(),v,input.admin) && matches(item,v,input.admin) &&
+    revision(v,item) === identifier(input.revision));
   return {batch:ref.id,item};
 }
 

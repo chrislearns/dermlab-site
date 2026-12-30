@@ -24,13 +24,16 @@
 .feedback-decisions div+div{border-left:1px solid var(--rule)}
 .feedback-decisions small{color:var(--muted);font-size:14px}
 .feedback-decisions strong{font-size:25px;font-weight:540;letter-spacing:-.03em;line-height:1.15;overflow-wrap:anywhere}
-.feedback-decisions [data-answer="yes"]{color:#9fe9c9}
-.feedback-decisions [data-answer="no"]{color:#ffae95}
+.feedback-decisions [data-answer="yes"],.feedback-tier-final[data-answer="yes"]{color:#9fe9c9}
+.feedback-decisions [data-answer="no"],.feedback-tier-final[data-answer="no"]{color:#ffae95}
+.feedback-decisions [data-answer="unsure"]{color:#ffdb9c}
+.feedback-decisions [data-answer="pending"]{color:var(--muted)}
 .feedback-decisions [data-answer="exclude"]{font-size:16px;align-self:center}
 .feedback-body p{font-size:15px;line-height:1.45;color:#d4d0ca;margin:13px 0 0}
-.feedback-path,.feedback-path>div{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.feedback-path{margin-top:12px;gap:6px 16px}
-.feedback-path small{font-size:13px;color:var(--muted);padding-right:3px}
+.feedback-path{margin-top:12px;display:grid;gap:6px}
+.feedback-path>div{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.feedback-path small{font-size:13px;color:var(--muted);min-width:49px}
+.feedback-tier-final{font-size:13px;font-weight:560;white-space:nowrap;margin-left:5px}
 .feedback-path span{font-size:13px;line-height:1.35;background:#ffffff0b;border:1px solid transparent;border-radius:20px;padding:3px 9px}
 .feedback-path .selected{border-color:#ffad86;color:#ffbe9d;background:#ff986f0d}
 .feedback-nav{border-top:1px solid var(--rule);padding-top:16px;margin-top:18px;font:500 14px/1.2 DM,Arial,sans-serif}
@@ -50,8 +53,16 @@
  .feedback-body p{font-size:14px;margin-top:10px}
  .feedback-path{gap:8px;margin-top:9px}
  .feedback-path span{font-size:12px;padding:3px 7px}
+ .feedback-tier-final{font-size:12px;margin-left:2px}
+ .feedback-path small{min-width:41px}
  .feedback-nav{gap:5px;margin-top:13px;padding-top:13px;font-size:13px}
  .feedback-nav button{padding:0 12px}
+}
+@media(max-width:365px){
+ .feedback-path>div{gap:3px}
+ .feedback-path small{font-size:12px;min-width:37px}
+ .feedback-path span{padding-inline:4px}
+ .feedback-tier-final{margin-left:1px}
 }
 
 .feedback-dialog{--ink:#f5f3ee;--muted:#c4bfba;--rule:#ffffff30;box-sizing:border-box;color:var(--ink);border-radius:24px;border:1px solid var(--rule);font:400 16px/1.45 DM,Arial,sans-serif}
