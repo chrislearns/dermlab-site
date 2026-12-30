@@ -81,7 +81,8 @@ async function open(page) {
       case 'inbox':
         return ok({
           canAnnounce: state.canAnnounce,
-          threads: state.notice ? [state.notice] : state.empty
+          canCreateGroup: state.canCreateGroup,
+          threads: state.chat ? [state.chat] : state.notice ? [state.notice] : state.empty
             ? []
             : [
                 {
@@ -94,6 +95,41 @@ async function open(page) {
               ],
           next: null,
         });
+      case 'groupContacts':
+        return ok({limit:240,people:[
+          {id:'ana',firstName:'Ana',lastName:'Ríos',role:'resident'},
+          {id:'bea',firstName:'Bea',lastName:'Chang',role:'resident'},
+          {id:'cole',firstName:'Cole',lastName:'Raí',role:'attending'},
+        ]});
+      case 'createGroup': {
+        state.creations.push(data);
+        const entry = {id:'start',seq:1,mine:true,text:data.text,sentAt:Date.now(),readCount:0};
+        state.chat = {id:'group',project:'derm',projectName:'Derm1M Review',group:true,
+          size:3,firstName:data.title,lastName:'',preview:data.text,at:Date.now(),unread:0,mine:true};
+        state.groupEntries = [entry];
+        if (state.creations.length === 1) return route.abort('failed');
+        return ok({id:'group',entry});
+      }
+      case 'groupThread':
+        expect(data).not.toHaveProperty('peer');
+        expect(data.id).toBe('group');
+        return ok({...state.chat,allowed:true,exists:true,entries:state.groupEntries,before:null,
+          participants:[{name:'Alex Lee',me:true},{name:'Ana Ríos'},{name:'Cole Raí'}]});
+      case 'sendGroup': {
+        expect(data).not.toHaveProperty('peer');
+        const entry = {id:'reply',seq:3,mine:true,text:data.text,sentAt:Date.now(),readCount:0};
+        state.groupEntries.push(entry);
+        state.reply = data;
+        return ok({entry});
+      }
+      case 'readGroup':
+        state.groupRead = data;
+        for (const entry of state.groupEntries) if (data.ids.includes(entry.id)) entry.seen = true;
+        return ok({read:data.ids.length});
+      case 'leaveGroup':
+        state.departure = data;
+        delete state.chat;
+        return ok({left:true});
       case 'previewAnnouncement':
         state.preview = data;
         return ok({total:18,confirm:'verified'});
@@ -649,5 +685,80 @@ test('message presence, private shared examples and sender revocation are bound 
   state.online=true;
   await page.locator('#dm-search').fill('sam');
   await expect(page.locator('#dm-list .dm-online')).toBeVisible();
+  await checkLayout(page);
+});
+
+test('admin starts a group chat from a role plus individual picks, previews and safely retries', async ({page}) => {
+  const state = await open(page);
+  state.canCreateGroup = state.canAnnounce = true;
+  state.creations = [];
+  const check = async () => {
+    await checkLayout(page);
+    expect(await page.locator('#messages').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  };
+  await page.locator('#open-messages').click();
+  await page.getByRole('button',{name:'New group chat'}).click();
+  await expect(page.locator('#dm-group-next')).toBeDisabled();
+  await page.locator('#dm-group-role').selectOption('resident');
+  await expect(page.locator('#dm-group-count')).toContainText('2 selected');
+  await expect(page.getByLabel('Ana Ríos')).toBeChecked();
+  await expect(page.locator('#dm-group-next')).toBeInViewport({ratio:1});
+  await check();
+  await page.getByLabel('Bea Chang').uncheck();
+  await expect(page.locator('#dm-group-next')).toBeDisabled();
+  await page.locator('#dm-group-search').fill('rai');
+  await page.getByLabel('Cole Raí').check();
+  await page.locator('#dm-group-next').click();
+  await expect(page.locator('#dm-group-names')).toHaveText('You, Ana Ríos, Cole Raí');
+  await page.getByLabel('Group name').fill('Review team <img>');
+  await page.getByLabel('First message').fill('Ready to begin?');
+  await page.locator('#dm-edit-people').click();
+  await page.locator('#dm-group-next').click();
+  await check();
+  expect(state.creations).toEqual([]);
+  await page.locator('#dm-group-send').click();
+  await page.getByRole('button',{name:'Retry'}).click();
+  await expect(page.locator('#dm-name')).toHaveText('Review team <img>');
+  await expect(page.locator('#dm-entries .dm-bubble')).toHaveText('Ready to begin?');
+  await expect(page.locator('#messages img')).toHaveCount(0);
+  expect(state.creations).toHaveLength(2);
+  expect(state.creations[0]).toEqual(state.creations[1]);
+  expect(state.creations[0].members).toEqual(['ana','cole']);
+  await expect(page.locator('#dm-block')).toBeHidden();
+  await page.locator('#dm-people').click();
+  await expect(page.locator('#dm-participants li')).toHaveText(['Alex Lee (You)','Ana Ríos','Cole Raí']);
+  await check();
+});
+
+test('invited members can reply to a group chat, read visible entries and confirm leaving', async ({page}) => {
+  const state = await open(page);
+  state.chat = {id:'group',project:'derm',projectName:'Derm1M Review',group:true,
+    size:3,firstName:'Research group',lastName:'',preview:'Hello',at:Date.now(),unread:1,mine:false};
+  state.groupEntries = [
+    {id:'prev',seq:1,mine:true,text:'Good morning',sentAt:Date.now()-60000,readCount:2},
+    {id:'current',seq:2,mine:false,text:'Hello',sentAt:Date.now(),author:'Ana Ríos',seen:false},
+  ];
+  await page.locator('#open-messages').click();
+  const conversation = page.locator('#dm-list .dm-row').filter({hasText:'Research group'});
+  await expect(conversation).toBeVisible();
+  await expect(page.locator('#dm-group')).toBeHidden();
+  expect(state.groupRead).toBeUndefined();
+  await conversation.click();
+  await expect(page.locator('#dm-entries .dm-author')).toHaveText('Ana Ríos');
+  await expect(page.locator('#dm-entries .dm-read')).toHaveText('Read by 2');
+  await expect.poll(() => state.groupRead?.ids).toEqual(['current']);
+  await page.locator('#dm-text').fill('Can we meet tomorrow?');
+  await page.locator('#dm-send').click();
+  await expect(page.locator('#dm-entries .dm-bubble').last()).toHaveText('Can we meet tomorrow?');
+  expect(state.reply).toMatchObject({id:'group',project:'derm',text:'Can we meet tomorrow?'});
+  await page.locator('#dm-people').click();
+  await page.locator('#dm-leave').click();
+  await page.locator('#dm-stay').click();
+  expect(state.departure).toBeUndefined();
+  await page.locator('#dm-leave').click();
+  await page.locator('#dm-confirm-leave').click();
+  await expect(page.locator('#dm-chat')).toBeHidden();
+  expect(state.departure).toEqual({action:'leaveGroup',project:'derm',id:'group'});
+  await expect(conversation).toHaveCount(0);
   await checkLayout(page);
 });

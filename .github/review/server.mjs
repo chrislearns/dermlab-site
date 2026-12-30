@@ -96,13 +96,13 @@ export function authentication(auth, request = fetch) {
   };
 }
 
-async function parse(req, plainObject = false, members = false) {
+async function parse(req, plainObject = false, members = false, messages = false) {
   requireThat(req.headers['content-type']?.split(';')[0] === 'application/json', 415, 'JSON required');
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    requireThat(size <= (members ? 416 * 1024 : 8192), 413, 'Request too large');
+    requireThat(size <= (members ? 416 * 1024 : messages ? 40960 : 8192), 413, 'Request too large');
     chunks.push(chunk);
   }
   let input;
@@ -113,7 +113,7 @@ async function parse(req, plainObject = false, members = false) {
   }
   if (plainObject) {
     requireThat(input && typeof input === 'object' && !Array.isArray(input), 400, 'Invalid request');
-    requireThat(size <= 8192 || (members && ['previewMemberEmail', 'sendMemberEmail'].includes(input.action)),
+    requireThat(size <= 8192 || (messages && input.action === 'createGroup') || (members && ['previewMemberEmail', 'sendMemberEmail'].includes(input.action)),
       413, 'Request too large');
     return input;
   }
@@ -209,10 +209,10 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
           await log(req.method === 'POST' ? 'profilePhotoSaved' : 'profilePhotoRemoved');
         return;
       }
-      const input = await parse(req, members || directory || record || messages, members);
+      const input = await parse(req, members || directory || record || messages, members, messages);
       if (messages) {
         const result=await extras.messaging(user,input);
-        if (['sendFeedback','stopFeedback'].includes(input.action)) await log(input.action,input.project);
+        if (['sendFeedback','stopFeedback','createGroup','sendGroup','leaveGroup'].includes(input.action)) await log(input.action,input.project);
         res.end(JSON.stringify(result));
         return;
       }

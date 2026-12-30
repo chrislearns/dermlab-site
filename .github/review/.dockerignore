@@ -17,6 +17,8 @@
 !profile-photos.mjs
 !members.mjs
 !messages.mjs
+!message-common.mjs
+!group-messages.mjs
 !project-notices.mjs
 !moderation.mjs
 !leaderboards.mjs

@@ -500,3 +500,141 @@ test('reader pages are private, newest first, and preserve ties without exposing
   await ref.parent.parent.update({status:'archived'});
   await assert.rejects(page(top.next),{status:403});
 });
+
+test('a group chat belongs to the selected project participants only, with independent receipts and retries', async () => {
+  const project = 'group-chat';
+  const members = ['olive', 'owen'];
+  await db.doc('projectAdmins/groupfounder').set({createdAt:new Date()});
+  await seed(project,'groupfounder', ...members, 'uninvited', 'pendingchat', 'otheradmin');
+  await application(project, 'pendingchat').update({status:'pending'});
+  await application(project, 'olive').update({qualification:{type:'resident'}});
+  await db.doc('projectAdmins/otheradmin').set({createdAt:new Date()});
+  const args = {project, title:'Peer review', members, text:'Hello group', requestId:randomUUID()};
+  const create = (changes = {}) => call('groupfounder', 'createGroup', {...args, ...changes});
+  assert.equal((await call('groupfounder','inbox')).canCreateGroup, true);
+  assert.equal((await call('olive','inbox')).canCreateGroup, undefined);
+  await assert.rejects(call('olive','groupContacts',{project}), {status:403});
+  const options = await call('groupfounder','groupContacts',{project});
+  assert.equal(options.people.find(p => p.id === 'olive').role, 'resident');
+  assert.ok(!options.people.some(p => ['groupfounder','pendingchat'].includes(p.id)));
+  assert.doesNotMatch(JSON.stringify(options), /phone|email|agreement|decidedAt/);
+  await assert.rejects(call('uninvited','createGroup',args), {status:403});
+  for (const changes of [{members:['olive']},{members:['olive','olive']},{members:['olive','groupfounder']},
+    {members:['olive','../bad']},{title:' '},{title:'Hi\nthere'},{title:'t'.repeat(81)},
+    {members:Array.from({length:240},(_,i)=>'p'+i)},{text:' '},{sender:'otheradmin'}])
+    await assert.rejects(create(changes), {status:400});
+  for (const other of ['pendingchat','stranger'])
+    await assert.rejects(create({members:['olive',other]}), {status:409});
+  const sent = await create();
+  assert.deepEqual(await create({members:[...members].reverse()}), sent);
+  await assert.rejects(create({title:'Something else'}), {status:409});
+  await assert.rejects(create({members:['olive','uninvited']}), {status:409});
+  const target = {project,id:sent.id};
+  const inspect = uid => call(uid,'groupThread',target);
+  const reply = (uid, text, requestId = randomUUID()) => call(uid,'sendGroup',{...target,text,requestId});
+  const read = uid => call(uid,'readGroup',{...target,ids:[sent.entry.id]});
+  for (const outsider of ['uninvited','otheradmin']) {
+    await assert.rejects(inspect(outsider), {status:403});
+    await assert.rejects(reply(outsider,'Hi'), {status:403});
+    await assert.rejects(read(outsider), {status:403});
+  }
+  await assert.rejects(call('olive','groupThread',{...target,project:'staff'}), {status:403});
+  await assert.rejects(call('olive','sendGroup',{...target,text:'Hi',requestId:randomUUID(),members}), {status:400});
+  const box = (await call('olive','inbox')).threads[0];
+  assert.equal(box.group,true);
+  assert.equal(box.firstName,args.title);
+  assert.equal(box.unread,1);
+  assert.equal(box.size,3);
+  const page = await inspect('olive');
+  assert.equal(page.entries[0].author, 'groupfounder Private');
+  assert.equal(page.participants.filter(p => p.me).length,1);
+  assert.doesNotMatch(JSON.stringify([page,box]), /grant|decidedAt|phone|email|readBy|sender|uid|audience/);
+  assert.equal((await signal('olive')).unread,1);
+  assert.deepEqual(await read('olive'),{read:1});
+  assert.deepEqual(await read('olive'),{read:0});
+  assert.equal((await signal('olive')).unread,0);
+  assert.equal((await signal('owen')).unread,1);
+  assert.equal((await inspect('owen')).entries[0].seen,false);
+  assert.equal((await inspect('groupfounder')).entries[0].readCount,1);
+  await assert.rejects(read('groupfounder'), {status:409});
+  const request = randomUUID();
+  const [a,b] = await Promise.all([reply('olive','One',request),reply('owen','Two')]);
+  assert.deepEqual(await reply('olive','One',request), a);
+  assert.deepEqual([a.entry.seq,b.entry.seq].sort(),[2,3]);
+  assert.equal((await inspect('groupfounder')).entries.length,3);
+  assert.equal((await signal('owen')).unread,2);
+  await call('owen','leaveGroup',target);
+  await call('owen','leaveGroup',target);
+  assert.equal((await signal('owen')).unread,0);
+  await assert.rejects(inspect('owen'), {status:403});
+  await assert.rejects(reply('owen','I left'), {status:403});
+  await reply('olive','Third');
+  assert.equal((await call('owen','inbox')).threads.length,0);
+  assert.equal((await inspect('olive')).participants.length,2);
+  assert.equal((await call('olive','groupThread',{...target,before:3})).entries.length,2);
+});
+
+test('group chats honor blocks, current approvals and revoked access even after readmission', async () => {
+  const project = 'group-privacy';
+  const members = ['rose','rio'];
+  await db.doc('projectAdmins/privatefounder').set({createdAt:new Date()});
+  await seed(project,'privatefounder',...members);
+  const args = {project, title:'Private title', members, text:'Private body', requestId:randomUUID()};
+  await post('rose','rio',project,'DM');
+  const block = blocked => call('rose','block',{project,peer:'rio',blocked});
+  await block(true);
+  await assert.rejects(call('privatefounder','createGroup',args), {status:409});
+  await block(false);
+  const {id} = await call('privatefounder','createGroup',args);
+  const target = {project,id};
+  const reply = uid => call(uid,'sendGroup',{...target,text:'Reply',requestId:randomUUID()});
+  await block(true);
+  await assert.rejects(reply('rio'), {status:409});
+  await assert.rejects(reply('rose'), {status:409});
+  await block(false);
+  await application(project,'rio').update({revokedAt:new Date()});
+  await assert.rejects(reply('rio'), {status:403});
+  await application(project,'rio').update({revokedAt:null,decidedAt:new Date(123456789)});
+  await assert.rejects(call('rio','groupThread',target), {status:403});
+  const row = (await call('rio','inbox')).threads.find(t => t.group);
+  assert.equal(row.unavailable,true);
+  assert.doesNotMatch(JSON.stringify(row),/Private title|Private body/);
+  await reply('rose');
+  assert.ok(!(await call('rio','inbox')).threads.some(t => t.group));
+  assert.equal((await signal('rio')).unread,1); // The direct message remains unread.
+  assert.equal((await call('rose','groupThread',target)).participants.length,2);
+  await db.doc('projects/'+project).update({status:'archived'});
+  await assert.rejects(reply('rose'), {status:409});
+  await assert.rejects(call('privatefounder','groupThread',target), {status:409});
+});
+
+test('a full group chat is delivered as one roster without copying its content into activity logs', async t => {
+  const project = 'large-group';
+  const owner = 'largeowner';
+  const members = Array.from({length:239}, (_,i) => 'participant' + String(i).padStart(26, '0'));
+  await seed(project,owner,...members.slice(0,120));
+  await seed(project,...members.slice(120));
+  await db.doc('projectAdmins/'+owner).set({createdAt:new Date()});
+  const logs = [];
+  const http = server(async () => user(owner), null, null, null, null, {
+    messaging:run, activity:{service:(_user, ...args) => logs.push(args)},
+  });
+  await new Promise(resolve => http.listen(0, '127.0.0.1', resolve));
+  t.after(() => http.close());
+  const post = data => fetch('http://127.0.0.1:' + http.address().port + '/messages', {
+    method:'POST', headers:{'Content-Type':'application/json',Authorization:'Bearer fixture'}, body:JSON.stringify(data),
+  });
+  const args = {action:'createGroup',project,members,requestId:randomUUID(),title:'Private group',text:'Private text'};
+  assert.ok(JSON.stringify(args).length > 8192);
+  assert.equal((await post({...args,action:'sendGroup'})).status,413);
+  const response = await post(args);
+  assert.equal(response.status,200);
+  const {id} = await response.json();
+  assert.deepEqual(logs,[['createGroup',project]]);
+  assert.equal((await call(members.at(-1),'groupThread',{project,id})).participants.length,240);
+  await call(members[0],'sendGroup',{project,id,text:'Reply',requestId:randomUUID()});
+  assert.equal((await signal(members.at(-1))).unread,2);
+  const row = (await call(members.at(-1),'inbox')).threads[0];
+  assert.equal(row.preview,'Reply');
+  assert.equal(row.size,240);
+});

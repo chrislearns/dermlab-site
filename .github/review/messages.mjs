@@ -5,17 +5,13 @@ import { conversationRefs, visibleOnline } from './activity.mjs';
 import { calendar } from './competitions.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { hash } from './policy.mjs';
+import { approved, idOK, invalid, keyOK, notify, sendTimes, unavailable, validateSend } from './message-common.mjs';
+import { groupChat, groupFields, groupLimit, visibleGroups } from './group-messages.mjs';
 import { projectNotice } from './project-notices.mjs';
 
-const idOK = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
 const projectOK = (id) => typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(id);
-const keyOK = (id) => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
 const pageSize = 40;
 const order = FieldPath.documentId();
-const invalid = (ok) => requireThat(ok, 400, 'Check the message and try again.');
-const unavailable = (ok) => requireThat(ok, 409, 'This conversation is unavailable.');
-const approved = (snap) =>
-  snap.get('status') === 'accepted' && !snap.get('revokedAt') && !!snap.get('decidedAt');
 const alphabet = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
 const byName = (a, b) =>
   alphabet.compare(a.firstName, b.firstName) ||
@@ -41,6 +37,8 @@ const publicMessage = (doc, uid) => ({
   ...(doc.get('sender') === uid && doc.get('nudgeId') ? { nudged: true } : {}),
 });
 const fields = {
+  ...groupFields,
+  groupContacts: ['project'],
   projects: ['after'],
   contacts: ['project', 'after', 'query'],
   inbox: ['after'],
@@ -58,12 +56,6 @@ const fields = {
   block: ['project', 'peer', 'blocked'],
   nudge: ['project', 'peer', 'entry'],
 };
-
-// The client watches only its aggregate signal. Content, receipts, and
-// per-conversation indexes are served through the authenticated API.
-function notify(tx, ref, delta) {
-  tx.set(ref, { version: FieldValue.increment(1), unread: FieldValue.increment(delta) }, { merge: true });
-}
 
 export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog,store=archive}={}) {
   const profiles = db.collection('profiles');
@@ -115,22 +107,24 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
     return { projects: rows.filter(Boolean), next: result.size > pageSize ? page.at(-1).id : null };
   }
 
-  async function contacts(tx, root, uid, after, query = '') {
+  async function contacts(tx, root, uid, after, query = '', group = false) {
     invalid((after === undefined || idOK(after)) && typeof query === 'string' && query.length <= 80);
     const grant = await access(tx, root, uid);
     unavailable(grant.allowed);
+    if (group) requireThat(grant.admin);
     const [accepted, staff] = await Promise.all([
       tx.get(
         root
           .collection('applications')
           .where('status', '==', 'accepted')
-          .select('status', 'revokedAt', 'decidedAt'),
+          .select('status', 'revokedAt', 'decidedAt', ...(group ? ['qualification.type'] : [])),
       ),
       tx.get(admins.select()),
     ]);
     const staffIds = new Set(staff.docs.map((doc) => doc.id));
     const ids = new Set([...staffIds, ...accepted.docs.filter(approved).map((doc) => doc.id)]);
     ids.delete(uid);
+    const roles = group && new Map(accepted.docs.filter(approved).map(doc => [doc.id,doc.get('qualification.type')]));
     // Resolve current display names within this authorized project snapshot.
     // Filtering and paging both follow the same global sort, including staff.
     const needle = searchKey(query);
@@ -143,10 +137,12 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         const firstName = doc.get('firstName')?.trim() || 'Member';
         const lastName = doc.get('lastName')?.trim() || '';
         if (needle && !searchKey(firstName + ' ' + lastName).includes(needle)) continue;
-        people.push({ id: doc.id, firstName, lastName, admin: staffIds.has(doc.id) });
+        people.push({ id: doc.id, firstName, lastName, admin: staffIds.has(doc.id),
+          ...(group && { role: roles.get(doc.id) || null }) });
       }
     }
     people.sort(byName);
+    if (group) return { people, limit: groupLimit };
     const start = after === undefined ? 0 : people.findIndex((person) => person.id === after) + 1;
     invalid(after === undefined || start > 0);
     const page = people.slice(start, start + pageSize);
@@ -198,14 +194,20 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
     const query = list.orderBy('updatedAt', 'desc');
     const snapshot = await tx.get((after ? query.startAfter(cursor) : query).limit(pageSize + 1));
     const page = snapshot.docs.slice(0, pageSize);
+    const visible = await visibleGroups(tx, db, uid, page);
     return {
       threads: page.map((doc) => {
         const { project, projectName, peer, person, preview, mine, unread, updatedAt } = doc.data();
+        if (doc.get('group') && !visible.has(doc.id)) return {
+          id: doc.id, project, projectName: '', group: true, unavailable: true, firstName: 'Group unavailable',
+          lastName: '', preview: '', mine: false, unread, at: updatedAt.toMillis(),
+        };
         return {
           id: doc.id,
           project,
           projectName,
-          ...(doc.get('announcement') === true ? { announcement: true } : { peer }),
+          ...(doc.get('announcement') === true ? { announcement: true } :
+            doc.get('group') === true ? { group: true, size: doc.get('size') } : { peer }),
           ...person,
           preview,
           mine,
@@ -226,7 +228,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         Object.hasOwn(fields, action) &&
         Object.keys(input).every((key) => key === 'action' || fields[action].includes(key)),
     );
-    const writes = ['send', 'sendFeedback', 'stopFeedback', 'read', 'block', 'nudge', 'sendAnnouncement', 'readAnnouncement'].includes(action);
+    const writes = ['createGroup', 'sendGroup', 'readGroup', 'leaveGroup', 'send', 'sendFeedback', 'stopFeedback', 'read', 'block', 'nudge', 'sendAnnouncement', 'readAnnouncement'].includes(action);
     const run = () => db.runTransaction(
       async (tx) => {
         const profile = await tx.get(profiles.doc(uid));
@@ -234,12 +236,14 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         if (action === 'online') return online(tx,uid,input.targets);
         if (action === 'inbox') {
           const [admin, list] = await Promise.all([tx.get(admins.doc(uid)), conversations(tx, uid, after)]);
-          if (admin.exists) list.canAnnounce = true;
+          if (admin.exists) list.canAnnounce = list.canCreateGroup = true;
           return list;
         }
         if (action === 'projects') return projectList(tx, uid, after);
         invalid(projectOK(project));
         const root = projects.doc(project);
+        if (action === 'groupContacts') return contacts(tx, root, uid, undefined, '', true);
+        if (Object.hasOwn(groupFields, action)) return groupChat(tx, db, root, uid, input, clock);
         if (action === 'contacts') return contacts(tx, root, uid, after, input.query);
         if (['previewAnnouncement', 'sendAnnouncement', 'announcement', 'readAnnouncement', 'announcementReaders'].includes(action))
           return projectNotice(tx, db, root, uid, input, notify);
@@ -368,15 +372,8 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
           };
         }
         const { text, requestId } = input;
-        invalid(
-          (action === 'send' || action === 'sendFeedback') &&
-            typeof requestId === 'string' &&
-            /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId) &&
-            typeof text === 'string' &&
-            text.trim().length > 0 &&
-            text.length <= 1600 &&
-            !/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text),
-        );
+        invalid(action === 'send' || action === 'sendFeedback');
+        validateSend(input);
         const attached = action==='sendFeedback';
         if (attached) invalid(!!input.feedback && text.length<=1200);
         const entry = messages.doc(hash(JSON.stringify([uid, requestId])));
@@ -391,8 +388,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         }
         unavailable(allowed);
         const now = clock();
-        const recent = (limit.get('times') || []).filter((at) => at > now - 60000);
-        requireThat(recent.length < 30, 429, 'Please wait a minute before sending more messages.');
+        const times = sendTimes(limit, now);
         const feedback=attached ? await prepareAttachment({db,user,root,projects:reviewProjects,store},tx,peer,input.feedback) : null;
         const seq = (current.get('seq') || 0) + 1;
         const sentAt = Timestamp.fromMillis(now);
@@ -404,7 +400,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
           preview,
           updatedAt: FieldValue.serverTimestamp(),
         };
-        tx.set(rate, { times: [...recent, now] });
+        tx.set(rate, { times });
         tx.set(ref, { members: pair, seq });
         tx.create(entry, { seq, text: body, sender: uid, sentAt, ...(attached ? {feedback} : {}) });
         tx.set(mine, { ...summary, peer, person: name(other), mine: true, unread: self.get('unread') || 0 });
@@ -426,7 +422,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
       // Firestore may report a closed transaction instead of ABORTED.
       // Only retry an idempotent send or receipt with its original key.
       if (error.code !== 3 || error.details !== 'Transaction is invalid or closed.' ||
-          !['send', 'sendFeedback', 'stopFeedback', 'read', 'sendAnnouncement', 'readAnnouncement'].includes(action)) throw error;
+          !['createGroup', 'sendGroup', 'readGroup', 'leaveGroup', 'send', 'sendFeedback', 'stopFeedback', 'read', 'sendAnnouncement', 'readAnnouncement'].includes(action)) throw error;
       return run();
     }
   };

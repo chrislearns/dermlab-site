@@ -66,6 +66,9 @@ const serverActions = new Set([
   'memberProfile',
   'feedback',
   'feedbackImage',
+  'createGroup',
+  'sendGroup',
+  'leaveGroup',
   'sendFeedback',
   'stopFeedback',
 ]);
@@ -226,6 +229,7 @@ const groups = {
   reviews: {
     reviewPage: 'Opened photo review', tutorialPage: 'Opened the tutorial page',
     tutorial: 'Loaded the tutorial', acknowledge: 'Accepted review instructions',
+    createGroup: 'Started a group chat', sendGroup: 'Sent a group message', leaveGroup: 'Left a group chat',
     sendFeedback: 'Sent selected feedback', stopFeedback: 'Stopped sharing selected feedback',
     feedback: 'Opened review feedback', feedbackImage: 'Viewed a feedback photo',
     vote: 'Reviewed a photo', lateVote: 'Reviewed a photo after the decision', undo: 'Undid a review',
