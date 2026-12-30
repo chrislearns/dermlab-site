@@ -62,15 +62,16 @@ async function checkBlocks(tx, db, root, ids, uid, creating) {
   }
 }
 
-function displayEntry(data, id, uid) {
+function displayEntry(data, id, uid, admin) {
   const mine = data.sender === uid;
   return {
     id, mine, seq: data.seq, text: data.text, sentAt: data.sentAt.toMillis(),
-    ...(mine ? { readCount: data.readBy.length } : { author: data.author, seen: data.readBy.includes(uid) }),
+    ...(!mine ? { author: data.author, seen: data.readBy.includes(uid) } :
+      admin ? { readCount: data.readBy.length } : {}),
   };
 }
 
-async function acknowledge(tx, db, entries, self, uid, ids) {
+async function acknowledge(tx, db, entries, self, uid, ids, participants) {
   invalid(Array.isArray(ids) && ids.length > 0 && ids.length <= 40 &&
     new Set(ids).size === ids.length && ids.every(keyOK));
   const rows = await tx.getAll(...ids.map(id => entries.doc(id)));
@@ -78,11 +79,14 @@ async function acknowledge(tx, db, entries, self, uid, ids) {
   const unseen = rows.filter(row => !row.get('readBy').includes(uid));
   if (unseen.length) {
     unavailable(self.get('unread') >= unseen.length);
+    const senders = new Set(unseen.map(row => row.get('sender')));
+    const eligible = participants.filter(p => senders.has(p.uid) && p.grant.startsWith('admin-'));
+    const admins = eligible.length ? await tx.getAll(...eligible.map(p=>db.doc('projectAdmins/'+p.uid))) : [];
     for (const row of unseen) tx.update(row.ref, { readBy: FieldValue.arrayUnion(uid) });
     tx.update(self.ref, { unread: FieldValue.increment(-unseen.length) });
     notify(tx, db.doc('messageSignals/' + uid), -unseen.length);
-    for (const sender of new Set(unseen.map(row => row.get('sender'))))
-      notify(tx, db.doc('messageSignals/' + sender), 0);
+    for (const [i, admin] of admins.entries()) if (admin.exists && eligible[i].grant==='admin-'+admin.createTime.valueOf())
+      notify(tx, db.doc('messageSignals/' + admin.id), 0);
   }
   return { read: unseen.length };
 }
@@ -128,7 +132,7 @@ export async function groupChat(tx, db, root, uid, input, clock) {
     requireThat(me.grant === grant(admin, member) && self.get('grant') === me.grant);
   }
   unavailable(study.get('status') === 'active');
-  if (action === 'readGroup') return acknowledge(tx, db, entries, self, uid, input.ids);
+  if (action === 'readGroup') return acknowledge(tx, db, entries, self, uid, input.ids, participants);
   if (action === 'groupThread') {
     invalid(before === undefined || (Number.isSafeInteger(before) && before > 0));
     const query = entries.orderBy('seq', 'desc');
@@ -138,7 +142,8 @@ export async function groupChat(tx, db, root, uid, input, clock) {
       id: key, group: true, projectName: study.get('name'), firstName: thread.get('title'), lastName: '',
       participants: participants.map(p => ({ name: p.name, me: p.uid === uid })),
       allowed: participants.length > 1, exists: true, before: result.size > 40 ? rows.at(-1).get('seq') : null,
-      entries: rows.reverse().map(row => displayEntry(row.data(), row.id, uid)),
+      ...(admin.exists ? {canSeeReceipts:true} : {}),
+      entries: rows.reverse().map(row => displayEntry(row.data(), row.id, uid, admin.exists)),
     };
   }
 
@@ -152,7 +157,7 @@ export async function groupChat(tx, db, root, uid, input, clock) {
   if (prior.exists) {
     unavailable(prior.get('sender') === uid && prior.get('text') === text.trim() &&
       prior.get('audience') === audience);
-    return { id: key, entry: displayEntry(prior.data(), prior.id, uid) };
+    return { id: key, entry: displayEntry(prior.data(), prior.id, uid, admin.exists) };
   }
   unavailable(!creating || !thread.exists);
   const now = clock();
@@ -197,5 +202,5 @@ export async function groupChat(tx, db, root, uid, input, clock) {
       { merge: true });
     notify(tx, db.doc('messageSignals/' + p.uid), delta);
   }
-  return { id: key, entry: displayEntry(body, entry.id, uid) };
+  return { id: key, entry: displayEntry(body, entry.id, uid, admin.exists) };
 }

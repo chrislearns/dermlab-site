@@ -86,7 +86,7 @@ test('two-way messaging, lost acknowledgements, concurrent sends and per-message
   );
   assert.deepEqual(first, retry.entry);
   assert.equal(first.text, 'First\n🙂');
-  assert.equal(first.readAt, null);
+  assert.equal(first.readAt, undefined);
   assert.deepEqual(await signal('b'), { unread: 1, version: 1 });
   await assert.rejects(post('a', 'b', 'trials', 'Modified', key), { status: 409 });
   const [{ entry: second }, { entry: reply }] = await Promise.all([
@@ -105,7 +105,7 @@ test('two-way messaging, lost acknowledgements, concurrent sends and per-message
   );
   assert.equal(initial.entries[0].mine, false);
   assert.equal(initial.entries.find((row) => row.id === reply.id).mine, true);
-  assert.ok(initial.entries.every((row) => row.readAt === null));
+  assert.ok(initial.entries.every((row) => !Object.hasOwn(row,'readAt')));
   for (const uid of ['c', 'admin']) {
     const outside = await call(uid, 'thread', fromB);
     assert.deepEqual(outside.entries, []);
@@ -117,16 +117,39 @@ test('two-way messaging, lost acknowledgements, concurrent sends and per-message
   await assert.rejects(call('b', 'read', { ...fromB, ids: [first.id, reply.id] }), { status: 409 });
   await assert.rejects(call('b', 'read', { ...fromB, ids: [first.id, first.id] }), { status: 400 });
   const ack = () => call('b', 'read', { ...fromB, ids: [first.id] });
+  const originalSignal=await signal('a');
   const [one, two] = await Promise.all([ack(), ack()]);
   assert.equal(one.read + two.read, 1);
   assert.equal((await signal('b')).unread, 1);
   const { entries } = await call('a', 'thread', fromA);
-  assert.ok(entries[0].readAt > 0);
-  assert.equal(entries.find((row) => row.id === second.id).readAt, null);
-  assert.equal((await post('a', 'b', 'trials', first.text, key)).entry.readAt, entries[0].readAt);
+  assert.deepEqual(await signal('a'),originalSignal);
+  assert.deepEqual(entries[0],first);
+  assert.equal(entries.find((row) => row.id === second.id).readAt, undefined);
+  assert.deepEqual((await post('a', 'b', 'trials', first.text, key)).entry,first);
+  assert.equal((await call('b','thread',fromB)).entries[0].seen,true);
   await call('b', 'read', { ...fromB, ids: [second.id] });
   assert.equal((await signal('b')).unread, 0);
   assert.equal((await signal('a')).unread, 1);
+});
+
+test('only a current admin sender receives read timestamps on thread loads and retries',async()=>{
+  const project='admin-reads';
+  await seed(project,'manager','reader');
+  const grant=db.doc('projectAdmins/manager');
+  await grant.set({createdAt:new Date()});
+  const key=randomUUID();
+  const send=()=>post('manager','reader',project,'Hello',key);
+  const {entry}=await send();
+  const inspect=()=>call('manager','thread',{peer:'reader',project});
+  await call('reader','read',{peer:'manager',project,ids:[entry.id]});
+  const page=await inspect();
+  assert.equal(page.canSeeReceipts,true);
+  assert.ok(page.entries[0].readAt>0);
+  assert.deepEqual((await send()).entry,page.entries[0]);
+  await grant.delete();
+  assert.equal((await inspect()).canSeeReceipts,undefined);
+  assert.equal((await inspect()).entries[0].readAt,undefined);
+  assert.equal((await send()).entry.readAt,undefined);
 });
 
 test('mutual block spans projects, removal closes sending, histories remain private', async () => {
@@ -423,6 +446,9 @@ test('one-way announcements require a live admin, exact recipient preview and a 
   assert.equal(await signal('removednotice'),undefined);
   const item = (await call('two','inbox')).threads[0];
   assert.equal(item.announcement,true);
+  assert.equal(item.preview,'Project update');
+  await db.doc('messageSignals/two/inbox/'+item.id).update({preview:'Project update · Read receipts on'});
+  assert.equal((await call('two','inbox')).threads[0].preview,'Project update');
   assert.equal(item.peer,undefined);
   assert.equal(item.id,result.id);
   const target = { project, id:item.id };
@@ -556,11 +582,18 @@ test('a group chat belongs to the selected project participants only, with indep
   assert.equal((await signal('owen')).unread,1);
   assert.equal((await inspect('owen')).entries[0].seen,false);
   assert.equal((await inspect('groupfounder')).entries[0].readCount,1);
+  assert.equal((await inspect('groupfounder')).canSeeReceipts,true);
   await assert.rejects(read('groupfounder'), {status:409});
   const request = randomUUID();
   const [a,b] = await Promise.all([reply('olive','One',request),reply('owen','Two')]);
   assert.deepEqual(await reply('olive','One',request), a);
   assert.deepEqual([a.entry.seq,b.entry.seq].sort(),[2,3]);
+  const senderSignal=await signal('olive');
+  await call('groupfounder','readGroup',{...target,ids:[a.entry.id]});
+  assert.deepEqual(await signal('olive'),senderSignal);
+  assert.equal((await inspect('olive')).canSeeReceipts,undefined);
+  assert.equal((await inspect('olive')).entries.find(e=>e.mine).readCount,undefined);
+  assert.equal((await reply('olive','One',request)).entry.readCount,undefined);
   assert.equal((await inspect('groupfounder')).entries.length,3);
   assert.equal((await signal('owen')).unread,2);
   await call('owen','leaveGroup',target);
