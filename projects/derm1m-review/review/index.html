@@ -26,14 +26,14 @@
   <meta name="twitter:image" content="https://dermlab.ai/assets/derm1m-review-v1.jpg">
   <meta name="twitter:image:alt" content="Derm1M Review at DermLab">
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="/account/review/style.css?v=20">
+<link rel="stylesheet" href="/account/review/style.css?v=19">
 <link rel="stylesheet" href="/account/contributions.css?v=1">
 <link rel="stylesheet" href="/account/feedback.css?v=4">
 <link rel="stylesheet" href="/account/messages.css?v=7">
 <link rel="stylesheet" href="/account/review/process-map.css?v=1">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="/account/review/main.mjs?v=40"></script>
+<script type="module" src="/account/review/main.mjs?v=39"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -109,18 +109,6 @@
   </div>
  </article>
 </dialog>
-<div id="viewBar" hidden>
- <div role="group" aria-label="Review layout">
-  <button id="singleView" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>Single photo</button>
-  <button id="threeView" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="1" y="4" width="5" height="16" rx="1.5"/><rect x="9.5" y="4" width="5" height="16" rx="1.5"/><rect x="18" y="4" width="5" height="16" rx="1.5"/></svg>Three photos <small>Beta</small></button>
- </div>
- <button id="compareViews" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19v-5m7 5V5m7 14v-9" stroke-width="3"/></svg>Compare accuracy</button>
-</div>
-<dialog id="viewScores" aria-labelledby="scoresTitle">
- <div class="topline"><h2 id="scoresTitle">Your accuracy</h2><button class="close" id="closeScores" aria-label="Close accuracy" autofocus><svg aria-hidden="true"><use href="#ic-x"/></svg></button></div>
- <div id="scoreList" role="status"></div>
- <p>Since the beta launched, how often your Yes or No matched the final Yes or No across all tiers. Pending, Unsure, late and withdrawn votes are excluded.</p>
-</dialog>
 <section hidden id="workspace" aria-labelledby="question">
  <figure id="stage" class="stage" aria-label="Assigned photo" aria-description="Swipe right for Yes or left for No.">
   <img id="photo" alt="Photo for review" draggable="false">
@@ -148,28 +136,7 @@
     <p class="feedback" id="feedback" aria-live="polite"><span class="mobile">Swipe left for No · right for Yes</span><span class="desktop">← for No · → for Yes</span></p>
    </div>
  </div>
- <div id="rowReview" hidden>
-  <div id="rowCards"></div>
-  <div id="rowActions">
-   <button id="rowUndo" aria-keyshortcuts="Control+Z Meta+Z"><svg aria-hidden="true"><use href="#ic-back"/></svg>Undo<kbd class="undo-key">Ctrl Z</kbd></button>
-   <span id="rowHint" role="status"></span>
-   <button id="rowCancel" hidden>Cancel</button>
-   <button id="rowSubmit" class="pill" aria-keyshortcuts="ArrowRight"><span>Submit</span><kbd>→</kbd></button>
-  </div>
- </div>
 </section>
-<template id="rowCard">
- <article class="review-card">
-  <div class="row-image">
-   <img draggable="false" alt="">
-   <div class="watermark" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4.5" y="10" width="15" height="11.5" rx="2.5"/><path d="M8 10V6a4 4 0 0 1 8 0v4M12 15v2"/></svg></div>
-  </div>
-  <button class="cycle"><kbd></kbd><strong></strong><span></span></button>
-  <p class="row-caption" dir="auto" hidden></p>
-  <details hidden><summary>Earlier comments</summary></details>
-  <textarea rows="1" maxlength="500" autocomplete="off" placeholder="Add a comment" spellcheck="false"></textarea>
- </article>
-</template>
 <section id="finished" class="finish" hidden aria-labelledby="finishedTitle">
  <div id="last-result"><div class="counter">My contributions</div></div>
  <h2 id="finishedTitle" tabindex="-1">Loading…</h2>
@@ -321,7 +288,6 @@
   <div id="undoHelp" class="row"><dt>Undo &amp; go back</dt><dd><kbd>Ctrl Z</kbd> or <kbd>⌘ Z</kbd></dd></div>
  </dl>
  <p>Tap No or swipe left for No. Tap Yes or swipe right for Yes. For Unsure, tap the button or press U or the down arrow. Undo steps back through your last 10 reviews, newest first. It skips photos someone else reviewed after you.</p>
- <p id="rowHelp" hidden>Photos start at Yes. Press 1, 2 or 3 to cycle that photo through Yes, No and Unsure. Press → to submit the row. Ctrl Z or ⌘ Z reopens recent rows within your last 10 photos. A gray border and lock mark answers you can no longer change.</p>
  <button id="reopen" class="pill">View instructions</button>
 </dialog>
 <dialog id="paused" aria-labelledby="pauseTitle">

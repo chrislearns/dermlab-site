@@ -414,9 +414,7 @@ function activityHistory(panel, read, signal, current, denied, unavailable) {
       time.dateTime = at.toISOString();
       const text = el('div');
       const project = event.project === 'derm1m-review' ? 'Derm1M Review' : event.project;
-      const view = event.reviewView === 'three' ? 'Three photos · ' + event.column :
-        event.reviewView === 'single' ? 'Single photo' : '';
-      const meta = [project, view, event.commented && 'With comment', sources[event.source]].filter(Boolean);
+      const meta = [project, event.commented && 'With comment', sources[event.source]].filter(Boolean);
       text.append(el('strong',event.label), el('small',meta.join(' · ')));
       const stampGroup = el('div','','history-stamp');
       const label = devices.get(event.device);

@@ -118,8 +118,6 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
           tutorialAvailable: mode === 'tutorial' || hash === '#intro' || ['#watch', '#first'].includes(hash),
           requirements: { ready: state.watched || (hash !== '#intro' && !['#watch', '#first'].includes(hash)) },
           commentsEnabled: true,
-          ...(state.beta ? { threePhoto:true, rows:state.recentRows || [],
-            accuracy:{singleJudged:20,singleMatches:18,threeJudged:5,threeMatches:4} } : {}),
           adminQueues:state.adminQueues,
           bufferSize: state.preview ? 5 : undefined,
           acknowledged: state.acknowledged,
@@ -180,28 +178,13 @@ async function visit(page, mode = '', status = 'open', hash = '', guidance = fal
           rows.unshift({ tier: 4, kind: 'admin', at: 2, text: state.saved.comment });
         return json({ rows, after: null });
       }
-      case 'openRow':
-        return json({extras:['def','ghi'].map(token=>({...lease,token,rowToken:lease.token}))});
-      case 'voteRow':
-        state.submission = input.cards;
-        state.recentRows = [{historyRow:'row',batch:'00'}];
-        return json({rows:state.recentRows});
-      case 'reopenRow':
-        return json({until:lease.until,cards:state.submission.map((card,i)=>({
-          answer:card.answer,comment:card.comment,column:i+1,available:true,locked:i===1,
-        }))});
-      case 'editRow':
-        state.changed = input.cards;
-        return json({});
       case 'browseImage':
-      case 'image': {
-        const asset = state.beta ? input.column - 1 || ({def:1,ghi:2})[input.token] || 0 : 0;
+      case 'image':
         return route.fulfill({
           headers,
           contentType: 'image/webp',
-          path: path.join(__dirname, '../assets/' + asset + '.webp'),
+          path: path.join(__dirname, '../assets/0.webp'),
         });
-      }
       case 'vote':
         if (state.voteGate) await state.voteGate;
         state.votes.push(input);
@@ -1385,74 +1368,4 @@ test('the process map is absent from ordinary photo review',async({page})=>{
   await expect(page.locator('#yes')).toBeEnabled();
   await expect(page.locator('#viewProcess')).toBeHidden();
   expect(state.events.some(e=>e.action==='processMap')).toBe(false);
-});
-
-test('three photos beta is desktop only, cycles independently and reopens locked answers', async ({page}, testInfo) => {
-  const state = await visit(page);
-  await expect(page.locator('#onboard')).toBeVisible();
-  state.beta = true;
-  state.adminQueues = ['tier1','tier2','tier3'];
-  await page.locator('#begin').click();
-  await expect(page.locator('#yes')).toBeEnabled();
-  if (testInfo.project.name !== 'desktop') {
-    await expect(page.locator('#viewBar')).toBeHidden();
-    await page.keyboard.press('1');
-    expect(state.events.some(e=>e.action==='openRow')).toBe(false);
-    return;
-  }
-  const cards = page.locator('.review-card');
-  const answers = cards.locator('strong');
-  const submit = page.locator('#rowSubmit');
-  await page.locator('#threeView').click();
-  await expect(submit).toBeEnabled();
-  await expect(answers).toHaveText(['Yes','Yes','Yes']);
-  const bounds = await cards.evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().top));
-  expect(new Set(bounds).size).toBe(1);
-  await checkLayout(page);
-  await page.keyboard.press('1');
-  await page.keyboard.press('1');
-  await page.keyboard.press('1');
-  await page.keyboard.press('2');
-  await page.keyboard.press('3');
-  await page.keyboard.press('3');
-  for (const key of ['y','n','u','ArrowLeft','ArrowDown','ArrowUp']) await page.keyboard.press(key);
-  await expect(answers).toHaveText(['Yes','No','Unsure']);
-  await cards.nth(1).locator('textarea').fill('Example ');
-  await page.keyboard.press('1');
-  await page.keyboard.press('ArrowRight');
-  expect(state.submission).toBeUndefined();
-  await page.locator('#reviewed').click();
-  await page.keyboard.press('ArrowRight');
-  await expect(answers).toHaveText(['Yes','Yes','Yes']);
-  await expect(page.locator('#rowUndo')).toBeEnabled();
-  expect(state.submission.map(c=>c.answer)).toEqual(['yes','no','unsure']);
-  expect(state.submission[1].comment).toBe('Example 1');
-  await page.keyboard.press('Control+z');
-  await expect(answers).toHaveText(['Yes','No','Unsure']);
-  await expect(cards.nth(1).locator('.watermark')).toBeVisible();
-  await expect(cards.nth(1).locator('button')).toBeDisabled();
-  await expect(cards.nth(1).locator('textarea')).toBeDisabled();
-  await page.keyboard.press('2');
-  await page.keyboard.press('3');
-  await expect(answers).toHaveText(['Yes','No','Yes']);
-  await page.keyboard.press('ArrowRight');
-  await expect.poll(()=>state.changed).toEqual([{column:3,answer:'yes',comment:''}]);
-  await expect(submit).toBeEnabled();
-  await page.locator('#compareViews').click();
-  await expect(page.locator('#scoreList strong')).toHaveText(['90.0%','80.0%']);
-  await page.keyboard.press('ArrowRight');
-  await page.locator('#closeScores').click();
-  await page.locator('#singleView').click();
-  await expect(page.locator('#yes')).toBeEnabled();
-  await expect(cards).toHaveCount(0);
-  await page.locator('#threeView').click();
-  await expect(submit).toBeEnabled();
-  await page.setViewportSize({width:800,height:900});
-  await expect(page.locator('#viewBar')).toBeHidden();
-  await expect(page.locator('#paused')).toBeVisible();
-  await expect(cards).toHaveCount(0);
-  await page.locator('#resume').click();
-  await expect(page.locator('#yes')).toBeEnabled();
-  expect(state.events.filter(e=>e.action==='voteRow')).toHaveLength(1);
-  expect(state.votes).toEqual([]);
 });
