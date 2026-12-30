@@ -42,6 +42,8 @@ test('only verified owners get their own message signal and no client can access
     await setDoc(doc(db,'messageSignals/reader'), {unread:2,version:1});
     await setDoc(doc(db,'messageSignals/reader/inbox/thread'), {preview:'Private'});
     await setDoc(doc(db,'directThreads/thread/entries/id'), {text:'Private'});
+    await setDoc(doc(db,'projects/lab/groupThreads/thread'), {participants:['reader']});
+    await setDoc(doc(db,'projects/lab/groupThreads/thread/entries/id'), {text:'Private'});
   });
   const owner = user('reader');
   await assertSucceeds(getDoc(doc(owner,'messageSignals/reader')));
@@ -50,6 +52,7 @@ test('only verified owners get their own message signal and no client can access
     await assertFails(getDocs(collection(db,'messageSignals')));
     await assertFails(setDoc(doc(db,'messageSignals/reader'),{unread:0}));
     for (const path of ['messageSignals/reader/inbox/thread','directThreads/thread','directThreads/thread/entries/id',
+      'projects/lab/groupThreads/thread','projects/lab/groupThreads/thread/entries/id',
         'projects/project/projectAnnouncements/id','projects/project/projectAnnouncements/id/readers/key',
         'projects/project/memberFeedback/reader','projects/project/memberFeedback/reader/changes/change',
         'projects/project/memberTierAccess/reader','projects/project/memberTierAccess/reader/changes/change','announcementLimits/reader',

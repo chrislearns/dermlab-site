@@ -38,6 +38,31 @@ export const validNonnegativePoints = value => Number.isSafeInteger(value) && va
 
 export const validPenalty = validNonnegativePoints;
 export const indexRef = ref => ref.collection('leaderboardIndex').doc('finalized-v1');
+export const pending = (ctx, uid) => indexRef(ctx.ref).collection('pending').doc(uid);
+
+// Both admin views and the reviewer's own estimate use the same rates,
+// including while the Unsure index is still being prepared.
+export async function scoring(tx, ctx, period) {
+  const state = (await tx.get(indexRef(ctx.ref))).data();
+  const ready = !state?.created || state.metricsReady === true;
+  const indexed = !state?.created || state.unsureReady === true;
+  return { ...period, ready, sameTierPenalty: ready ? period.sameTierPenalty || 0 : 0,
+    unsurePoints: indexed ? period.unsurePoints ?? period.pointsPerPhoto : period.pointsPerPhoto };
+}
+
+export function earnings(doc, period) {
+  const total = doc.get('score') || 0;
+  const unsure = doc.get('unsure') || 0;
+  return (total - unsure) * period.pointsPerPhoto + unsure * period.unsurePoints;
+}
+
+// Open credits follow the task across periods. Only attach estimates to
+// the active competition, for the authorized page of accounts.
+export async function adminPending(tx, ctx, period, ids) {
+  if (!ids.length || phase(period, ctx.clock()) !== 'current') return [];
+  const docs = await tx.getAll(...ids.map(id => pending(ctx, id)), { fieldMask: ['score', 'unsure'] });
+  return docs.map(doc => earnings(doc, period));
+}
 
 export async function calendar(tx, ref, defaults) {
   const record = (await tx.get(settingsRef(ref))).data();
@@ -213,8 +238,7 @@ export function saveCompetition(ctx, input) {
   });
 }
 
-// A paginated eligibility list never returns phone numbers, application answers,
-// contact fields or pending contributions.
+// Include unranked members here without adding them to the ranked standings.
 export function competitionMembers(ctx, input) {
   const { period, after } = input;
   requireThat(input.admin === true);
@@ -242,15 +266,19 @@ export function competitionMembers(ctx, input) {
       if (after) query = query.startAfter(after);
       const docs = (await tx.get(query.limit(41))).docs;
       const page = docs.slice(0, 40).filter((doc) => doc.get('decidedAt') && !doc.get('revokedAt'));
-      const rows = page.length
-        ? await tx.getAll(...page.map((doc) => board(ctx, period).collection('participants').doc(doc.id)), {
-            fieldMask: ['revision', 'excluded'],
-          })
-        : [];
+      const ids = page.map(doc => doc.id);
+      const [rows, estimates] = await Promise.all([
+        ids.length ? tx.getAll(...ids.map(id => board(ctx, period).collection('participants').doc(id)), {
+          fieldMask: ['revision', 'excluded'],
+        }) : [],
+        ids.length && phase(selected, ctx.clock()) === 'current'
+          ? scoring(tx, ctx, selected).then(p => adminPending(tx, ctx, p, ids)) : [],
+      ]);
       return {
         members: page.map((doc, i) => ({
           id: doc.id,
           name: [doc.get('firstName'), doc.get('lastName')].filter(Boolean).join(' ') || 'Project member',
+          ...(estimates.length ? { pending: estimates[i] } : {}),
           excluded: !!rows[i].get('excluded'),
           revision: rows[i].get('revision') || 0,
         })),

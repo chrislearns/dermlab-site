@@ -1488,8 +1488,13 @@ test('leaderboard periods include the entire final Eastern day and switch withou
   // A January Unsure and a later credit are both validated by February's decision.
   const wait=await fetch();
   assert.deepEqual(wait.leaderboard.personal,{score:20,pending:10,excluded:false});
+  const adminBoard=async period=>(await run({email:'test@example.test',uid:f.uid('admin'),email_verified:true},
+    {project:f.project,task:'relevance',action:'leaderboard',admin:true,period})).leaderboard;
+  assert.equal((await adminBoard(schedule[0].id)).leaders[0].pending,10);
   now=winter.until;
   assert.equal((await fetch()).leaderboard.leaders[0].score,3);
+  assert.equal((await adminBoard(schedule[1].id)).leaders[0].pending,3);
+  assert.equal((await adminBoard(schedule[0].id)).leaders[0].pending,undefined);
   const end={final:'yes',decisionActions:['zearly','close']};
   const done=db.batch();
   done.update(votes.doc('zearly'),end);
@@ -1504,6 +1509,7 @@ test('leaderboard periods include the entire final Eastern day and switch withou
     {project:f.project,task:'relevance',action:'leaderboard',admin:true,period:schedule[0].id});
   assert.equal(past.leaderboard.ended,true);
   assert.equal(past.leaderboard.leaders[0].score,20);
+  assert(!('pending' in past.leaderboard.leaders[0]));
   assert.equal(past.leaderboard.periods.length,2);
 });
 
@@ -1537,6 +1543,9 @@ test('leaderboard backfills identical timestamps once, limits disclosure and rep
     score:369,rank:1,you:true});
   assert.deepEqual(list.slice(1).map(r=>r.rank),Array(24).fill(2));
   assert.doesNotMatch(JSON.stringify(list),/Smith|Marie|@|hidden|phone|institution|uid|answer|email/);
+  const full = (await f.admin('leaderboard')).leaderboard.leaders[0];
+  assert.equal(full.firstName,'Anna Marie');
+  assert.equal(full.lastName,'Smith');
   const state=()=>db.runTransaction(tx=>memberContests(tx,root,f.uid('a'),Date.now(),f.schedule));
   const [p]=await state();
   const request={member:f.uid('a'),period:p.id,revision:0,excluded:true};
@@ -2034,6 +2043,10 @@ test('leaderboard pages keep ties, private comparisons, vacancies and authorized
   setup.set(participant('a'),{score:960,excluded:true});
   setup.set(participant('b'),{score:966,excluded:true});
   setup.set(participant('c'),{score:962});
+  const pending = f.ref.collection('leaderboardIndex').doc('finalized-v1').collection('pending');
+  setup.set(pending.doc(f.uid('r26')),{score:1490});
+  setup.set(pending.doc(f.uid('r27')),{score:130});
+  setup.set(pending.doc(f.uid('r53')),{score:1});
   setup.update(f.application('c'),{revokedAt:new Date()});
   await setup.commit();
   const read=async(name,after)=>(await f.call(name,'leaderboard',after?{after}:{})).leaderboard;
@@ -2060,6 +2073,11 @@ test('leaderboard pages keep ties, private comparisons, vacancies and authorized
   const admin=await read('admin');
   const adminNext=await read('admin',admin.next);
   assert(adminNext.leaders.every(p=>p.member === f.uid('r'+p.firstName.slice(3))));
+  assert(adminNext.leaders.every(p=>p.lastName === 'Family'));
+  // A tie spans the page boundary. Match estimates to accounts, never ranks.
+  for (const row of [...admin.leaders,...adminNext.leaders])
+    assert.equal(row.pending, row.member===f.uid('r26') ? 1490 : row.member===f.uid('r27') ? 130 : 0);
+  assert.equal((await read('admin',adminNext.next)).leaders.at(-1).pending,1);
   assert(!adminNext.comparison);
   await rejects(read('a',admin.next),409);
   await rejects(read('a',first.next.replace(/^25[.]/,'9999975.')),409);
@@ -2519,12 +2537,14 @@ test('private comparisons leave all prizes and tie ranks untouched for both memb
   assert.deepEqual(admin.leaders.map(p => p.rank),[1,2,2,4]);
   assert.equal(admin.comparison.offset,1);
   assert.equal(admin.comparison.member, f.uid('admin'));
+  assert.equal(admin.comparison.pending, 0);
   assert.equal(admin.comparison.you, true);
   assert(!('rank' in admin.comparison));
   const viewer = (await f.call('admin','leaderboard',{admin:false})).leaderboard;
   assert.equal(viewer.comparison.score, viewer.personal.score);
   assert.equal(viewer.comparison.offset,1);
   assert(!('member' in viewer.comparison));
+  assert(!('pending' in viewer.comparison));
   const other = (await f.call('a','leaderboard')).leaderboard;
   assert.equal(other.comparison, undefined);
   assert.deepEqual(other.leaders.map(p => p.score), [100,80,80,70]);
@@ -2910,6 +2930,7 @@ test('net scores determine guest and member ranks, only admins get final Yes/No 
   add('abstain','a',{ answer:'unsure' });
   add('late','a',{ photo:'sample', final:null, counted:false, decisionActions:[] });
   add('pending','a',{ final:null });
+  add('only-pending','d',{ final:null });
   add('withdrawn','a',{ active:false, sameTier:true });
   for (let i = 0; i < 4; i++) add('a'+i,'a');
   for (let i = 0; i < 3; i++) add('b'+i,'b');
@@ -2920,8 +2941,15 @@ test('net scores determine guest and member ranks, only admins get final Yes/No 
   assert.deepEqual(member.breakdown,{ earned:70, lost:50 });
   assert.deepEqual(member.personal,{ score:20, pending:10, excluded:false });
   assert.deepEqual(member.leaders.map(row => [row.rank,row.score]), [[1,30],[2,20],[2,20]]);
-  assert.doesNotMatch(JSON.stringify(member.leaders), /accuracy|judged|matches|earned|lost|member/);
+  assert.doesNotMatch(JSON.stringify(member.leaders), /accuracy|judged|matches|earned|lost|member|pending/);
   const admin = (await f.admin('leaderboard')).leaderboard;
+  assert.equal(admin.leaders.find(row=>row.member===f.uid('a')).pending,member.personal.pending);
+  assert.equal(admin.leaders.find(row=>row.member===f.uid('b')).pending,0);
+  assert(!admin.leaders.some(row=>row.member===f.uid('d')));
+  const eligibility=await f.admin('competitionMembers',{period:p.id});
+  assert.equal(eligibility.members.find(row=>row.id===f.uid('d')).pending,10);
+  assert.equal(eligibility.members.find(row=>row.id===f.uid('b')).pending,0);
+  await rejects(f.call('a','competitionMembers',{period:p.id,admin:true}));
   const stats = name => admin.leaders.find(row => row.member === f.uid(name)).accuracy;
   assert.deepEqual(stats('a'), { matches:4, total:6 });
   assert.deepEqual(stats('c'), { matches:0, total:0 });
@@ -2929,7 +2957,7 @@ test('net scores determine guest and member ranks, only admins get final Yes/No 
   const fields = { project:f.project, task:'relevance' };
   const guest = await leaderboardPreview(db, { ...fields, schedule:f.schedule })(fields);
   assert.deepEqual(guest.leaderboard.leaders.map(row => row.score),[30,20,20]);
-  assert.doesNotMatch(JSON.stringify(guest), /accuracy|earned|lost|uid|member|matches/);
+  assert.doesNotMatch(JSON.stringify(guest), /accuracy|earned|lost|uid|member|matches|pending/);
   await rejects(f.call('b','leaderboard',{admin:true}));
 });
 
@@ -3398,10 +3426,14 @@ test('Unsure can be zero, restored or priced independently for a whole contest w
   assert.deepEqual(guest.leaderboard.leaders.map(x=>[x.rank,x.score]),[[1,10],[1,10]]);
   assert.doesNotMatch(JSON.stringify(guest),/unsure|member|firstName/);
   assert.deepEqual((await board('admin')).leaders.find(r=>r.member===f.uid('a')).accuracy,{total:1,matches:1});
+  const adminEstimate=async()=> (await board('admin')).leaders.find(r=>r.member===f.uid('a')).pending;
+  assert.equal(await adminEstimate(),10);
   await edit();
   assert.equal((await board('a')).unsurePoints,0);
   await edit(5);
   assert.deepEqual((await board('a')).personal,{score:20,pending:15,excluded:false});
+  assert.equal(await adminEstimate(),15);
+  assert.equal((await f.admin('competitionMembers',{period:p.id})).members.find(r=>r.id===f.uid('a')).pending,15);
   await edit(10);
   assert.deepEqual((await board('a')).personal,{score:30,pending:20,excluded:false});
   await edit(25);

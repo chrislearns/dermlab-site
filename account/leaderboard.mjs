@@ -1,4 +1,4 @@
-import { manageCompetitions } from './competitions.mjs?v=4';
+import { manageCompetitions } from './competitions.mjs?v=5';
 import { inviteFriend, inviteReport, pendingHelp } from './invites.mjs?v=5';
 import { portrait } from './members.mjs?v=4';
 
@@ -72,7 +72,78 @@ function prizeTitle(prize, notice) {
   return title;
 }
 
-function heading(board, notice) {
+const chipOptions = [
+  ['pending', 'Pending points'], ['accuracy', 'Accuracy'], ['online', 'Online status'],
+  ['awards', 'Prize icons'], ['you', '“You” label'], ['earned', 'My points earned'], ['deducted', 'My deductions'],
+];
+
+// Presentation only. Never persist standings or put these preferences in
+// the shared competition settings. Both sizes of the admin board share them.
+function adminChips(user, target, card, signal) {
+  const key = ['dermlab', 'chips', user.uid, target.project, target.task].join('.');
+  const hidden = new Set();
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (Array.isArray(saved)) for (const [id] of chipOptions) if (saved.includes(id)) hidden.add(id);
+  } catch { /* Private browsing can disable storage. */ }
+  const visible = id => !hidden.has(id);
+  const closeOutside = event => {
+    for (const menu of card.querySelectorAll('.chip-settings[open]')) {
+      if (!menu.contains(event.target)) menu.open = false;
+    }
+  };
+  document.addEventListener('pointerdown', closeOutside, {capture:true, signal});
+  document.addEventListener('focusin', closeOutside, {signal});
+  document.addEventListener('keydown', event => {
+    const menu = card.querySelector('.chip-settings[open]');
+    if (event.key !== 'Escape' || !menu) return;
+    event.preventDefault();
+    event.stopPropagation();
+    menu.open = false;
+    menu.querySelector('summary').focus({preventScroll:true});
+  }, {capture:true, signal});
+  function controls(refresh) {
+    const menu = el('details', 'chip-settings');
+    const toggle = el('summary', '', 'Chips');
+    toggle.setAttribute('aria-label', 'Leaderboard chips');
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('viewBox', '0 0 18 18');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = '<path d="M2 5h4m4 0h6M2 13h7m4 0h3"/><circle cx="8" cy="5" r="2"/><circle cx="11" cy="13" r="2"/>';
+    toggle.prepend(icon);
+    const options = el('div', 'chip-options');
+    function change(ids, checked) {
+      for (const id of ids) checked ? hidden.delete(id) : hidden.add(id);
+      for (const input of card.querySelectorAll('.chip-options input')) input.checked = visible(input.value);
+      try { localStorage.setItem(key, JSON.stringify([...hidden])); } catch { /* Keep the in-memory choice. */ }
+      dismissExplanation?.();
+      refresh();
+    }
+    const actions = el('div', 'chip-actions');
+    for (const [text, checked] of [['Show all', true], ['Hide all', false]]) {
+      const button = el('button', '', text);
+      button.type = 'button';
+      button.onclick = () => change(chipOptions.map(([id]) => id), checked);
+      actions.append(button);
+    }
+    options.append(actions);
+    for (const [id, text] of chipOptions) {
+      const label = el('label', '', text);
+      const input = el('input');
+      input.type = 'checkbox';
+      input.value = id;
+      input.checked = visible(id);
+      input.onchange = () => change([id], input.checked);
+      label.append(input);
+      options.append(label);
+    }
+    menu.append(toggle, options);
+    return menu;
+  }
+  return {visible, controls};
+}
+
+function heading(board, notice, controls) {
   const box = el('div', 'contest-heading');
   const title = el('h2', '', 'Monthly Leaderboard');
   const period = el('div', 'contest-end', board.ended ? 'Ended on ' : 'Ends on ');
@@ -98,22 +169,33 @@ function heading(board, notice) {
     prizeTitle(board.prize, notice),
   );
   prize.append(copy, gift);
-  box.append(title, period, prize);
+  if (controls) {
+    const line = el('div', 'contest-title');
+    line.append(title, controls);
+    box.append(line);
+  } else box.append(title);
+  box.append(period, prize);
   return box;
 }
 
-function pendingScore(personal, help) {
+function pendingScore({ pending }, help) {
   const wrap = el('div', 'pending-wrap');
-  const description = 'How do I get these (tap for info)';
-  const hint = el('span', 'points-tooltip', description);
-  hint.setAttribute('role', 'tooltip');
   const points = el('button', 'pending-chip');
   points.type = 'button';
-  points.setAttribute('aria-label', personal.pending.toLocaleString() + ' pending points. ' + description);
-  points.setAttribute('aria-haspopup', 'dialog');
-  points.append(el('span', '', '+' + personal.pending.toLocaleString()), el('span', 'help-icon', '?'));
-  points.onclick = () => help(personal.pending);
-  wrap.append(points, hint);
+  const label = pending.toLocaleString() + (pending === 1 ? ' pending point' : ' pending points');
+  points.append(el('span', '', '+' + pending.toLocaleString()), el('span', 'help-icon', '?'));
+  wrap.append(points);
+  if (help) {
+    const description = 'How do I get these (tap for info)';
+    const hint = el('span', 'points-tooltip', description);
+    hint.setAttribute('role', 'tooltip');
+    points.setAttribute('aria-label', label + '. ' + description);
+    points.setAttribute('aria-haspopup', 'dialog');
+    points.onclick = () => help(pending);
+    wrap.append(hint);
+  } else {
+    explain(points, label, 'Estimated points for this reviewer’s unfinished photos. Only validated points count toward rank.');
+  }
   return wrap;
 }
 
@@ -128,6 +210,10 @@ function infoChip(style, label, explanation) {
   icon.setAttribute('aria-hidden', 'true');
   icon.innerHTML = '<circle cx="8" cy="8" r="6.5"/><path d="M8 7.25v4M8 4.7v.2"/>';
   button.append(icon);
+  return explain(button, label, explanation);
+}
+
+function explain(button, label, explanation) {
   button.setAttribute('aria-label', label + '. ' + explanation);
   button.setAttribute('aria-expanded', 'false');
   let listeners;
@@ -204,13 +290,14 @@ function infoChip(style, label, explanation) {
   return button;
 }
 
-function scoreDetails(board) {
+function scoreDetails(board, visible = () => true) {
   const { earned, lost } = board.breakdown;
   const rate = board.pointsPerPhoto, penalty = board.sameTierPenalty;
   const details = el('div', 'point-details');
   const format = n => n.toLocaleString();
-  const chip = (style, label, explanation) =>
-    details.append(infoChip('point-change ' + style, label, explanation));
+  const chip = (style, label, explanation) => {
+    if (visible(style)) details.append(infoChip('point-change ' + style, label, explanation));
+  };
   const credits = earned / rate, deductions = penalty ? lost / penalty : 0;
   const split = board.unsurePoints != null && board.unsurePoints !== rate;
   const explanation = split
@@ -250,10 +337,11 @@ function publicPortrait(blurred) {
   return face;
 }
 
-function ranking(board, openMember, help, expanded = false, guest = false, loadMore) {
+function ranking(board, openMember, help, expanded = false, guest = false, loadMore, visible = () => true) {
   const { leaders, trophyRanks = [1, 2] } = board;
 
   const box = el('div', 'ranking');
+  box.classList.toggle('plain-ranks', !visible('awards'));
   const labels = el('div', 'ranking-labels');
   labels.setAttribute('aria-hidden', 'true');
   labels.append(el('span', '', 'Reviewer'), el('span', '', 'Validated points'));
@@ -299,18 +387,20 @@ function ranking(board, openMember, help, expanded = false, guest = false, loadM
     }
     if (comparison ? index < 3 : preview.includes(person)) row.classList.add('ranking-preview');
     const label = el('div', 'ranking-name');
+    const extras = openMember && !guest ? el('div', 'ranking-extras') : null;
+    if (extras) row.classList.add('admin-ranked');
     if (guest) {
       const placeholder = el('span', 'guest-name');
       placeholder.setAttribute('aria-hidden', 'true');
       label.append(placeholder);
     } else label.append(el('span', '', name));
-    if (!comparison && person.rank === 1) label.append(crown());
+    if (visible('awards') && !comparison && person.rank === 1) label.append(crown());
     const place = el('span', 'ranking-position');
     if (comparison) {
       place.setAttribute('role', 'img');
       place.setAttribute('aria-label', 'Unranked');
     } else {
-      if (trophyRanks.includes(person.rank)) place.append(trophy(person.rank));
+      if (visible('awards') && trophyRanks.includes(person.rank)) place.append(trophy(person.rank));
       place.append(el('span', 'rank-number', person.rank));
     }
     if (openMember && person.member) {
@@ -320,17 +410,17 @@ function ranking(board, openMember, help, expanded = false, guest = false, loadM
       open.onclick = () => openMember(person.member);
       label.append(open);
     }
-    if (!guest && person.you) {
+    if (!guest && person.you && visible('you')) {
       row.classList.add('ranking-self');
-      label.append(el('small', 'you-chip', 'You'));
+      (extras || label).append(el('small', 'you-chip', 'You'));
     }
     const score = el('strong', 'ranking-score', person.score.toLocaleString());
     const group = el('div', 'score-pair');
-    if (!comparison && person.rank >= 1 && person.rank <= 3) group.append(gift());
+    if (visible('awards') && !comparison && person.rank >= 1 && person.rank <= 3) group.append(gift());
     group.append(score);
     if (!guest && person.you && board.personal && !openMember) group.append(pendingScore(board.personal, help));
     const face=guest ? publicPortrait(person.blurred) : portrait(person);
-    if (!guest && person.online===true) {
+    if (!guest && person.online===true && visible('online')) {
       const wrap=el('span','ranking-online');
       wrap.title='Online · Active in the last 2 minutes';
       wrap.setAttribute('role','img');
@@ -338,8 +428,12 @@ function ranking(board, openMember, help, expanded = false, guest = false, loadM
       wrap.append(face);
       row.append(place,wrap,label,group);
     } else row.append(place,face,label,group);
-    if (openMember && person.member && person.accuracy) label.append(accuracyChip(person.accuracy));
-    if (!guest && person.you && board.breakdown) row.append(scoreDetails(board));
+    if (extras && person.member && person.accuracy && visible('accuracy')) extras.append(accuracyChip(person.accuracy));
+    if (!guest && person.you && board.breakdown && (visible('earned') || visible('deducted')))
+      (extras || row).append(scoreDetails(board, visible));
+    if (extras && person.member && !board.ended && visible('pending') && Number.isFinite(person.pending))
+      extras.append(pendingScore(person));
+    if (extras?.childElementCount) row.append(extras);
     list.append(row);
   }
   if (!nearby.length) continuation();
@@ -444,6 +538,7 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
   }
   const controller = new AbortController();
   const { signal } = controller;
+  const chips = admin ? adminChips(user, target, card, signal) : null;
   const active = () => current() && !signal.aborted;
   function hide() {
     dismissExplanation?.();
@@ -484,12 +579,21 @@ export function showLeaderboard(host, user, target, current, watch, openMember) 
     const paged = board.next || board.leaders.length > 25;
     modal.setAttribute('aria-label', paged ? 'Leaderboard' : 'Top 25 reviewers');
     expand.textContent = !paged && board.leaders.length === 25 ? 'View top 25' : 'View leaderboard';
+    const rows = full => ranking(board, openMember, help, full, false, loadMore, chips?.visible);
+    function refreshChips() {
+      for (const container of modal.open ? [panel, body] : [panel]) {
+        const scroll = container.querySelector('.ranking-list')?.scrollTop || 0;
+        container.querySelector('.ranking')?.replaceWith(rows(container === body));
+        const list = container.querySelector('.ranking-list');
+        if (list) list.scrollTop = scroll;
+      }
+    }
     function render(container, full = false) {
       const old = container.querySelector('.ranking-list');
       const scroll = same && old ? old.scrollTop : 0;
       const appendHere = adding && same && old?.contains(adding);
       const offset = appendHere ? (adding.parentElement.previousElementSibling?.offsetTop ?? scroll) : scroll;
-      container.replaceChildren(heading(board, notice), ranking(board, openMember, help, full, false, loadMore));
+      container.replaceChildren(heading(board, notice, chips?.controls(refreshChips)), rows(full));
       const list = container.querySelector('.ranking-list');
       if (list) list.scrollTop = Math.max(0, offset);
       if (appendHere && list && board.leaders.length > previous) {

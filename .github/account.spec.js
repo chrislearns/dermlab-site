@@ -1555,7 +1555,7 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await expect(panel.locator('.ranking-gift + .ranking-score')).toHaveCount(3);
   await expect(panel.locator('.ranking-name')).toHaveText(Array(8).fill(''));
   await expect(panel.locator('.guest-portrait img')).toHaveCount(1);
-  await expect(panel.locator('[data-uid],.open-ranked-member,.pending-chip')).toHaveCount(0);
+  await expect(panel.locator('[data-uid],.open-ranked-member,.pending-chip,.chip-settings')).toHaveCount(0);
   expect(new Set(requests)).toEqual(new Set([previewURL]));
   if(isMobile){
     await panel.getByRole('button',{name:'View leaderboard'}).tap();
@@ -1973,6 +1973,7 @@ test('the private leaderboard shows 25 on desktop or three with an expandable ph
   expect(await completion.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
   const chip=card.locator('.pending-chip');
   await expect(chip).toHaveCount(1);
+  await expect(card.locator('.chip-settings')).toHaveCount(0);
   await expect(chip).toContainText('+77');
   if (isMobile) {
     const original=page.viewportSize();
@@ -2250,7 +2251,7 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
     if(input.action==='progress')return send({personal:{count:0},resolved:3,released:{size:10,count:1},all:{size:20,count:2},live:{alerts:[]}});
     if(input.action==='leaderboard')return send({leaderboard:{...current,leaders:[{firstName:'Alex',lastName:'L.',rank:1,score:193,online:true}]}});
     if(input.action==='contestCalendar')return send(calendar);
-    if(input.action==='competitionMembers')return send({members:[member],next:null});
+    if(input.action==='competitionMembers')return send({members:[input.period===current.id ? {...member,pending:1490} : member],next:null});
     if(input.action==='setLeaderboardExclusion'){
       expect(input.period).toBe('spring');
       expect(input.revision).toBe(member.revision);
@@ -2268,6 +2269,9 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
   const click=label=>dialog.getByRole('button',{name:label,exact:true}).click();
   await page.getByRole('button',{name:'Manage leaderboard'}).click();
   await expect(page.locator('.ranking-online').first()).toHaveAttribute('aria-label','Online');
+  await click('Eligibility');
+  await expect(dialog.locator('.competition-member .pending-chip')).toHaveText('+1,490 pending');
+  await click('← Competitions');
   await click('Edit settings');
   const presence=dialog.getByLabel('Show online status to project members');
   await expect(presence).not.toBeChecked();
@@ -2306,6 +2310,7 @@ test('admins manage competition dates, winner counts, scheduled eligibility and 
   await click('Schedule competition');
   const next=dialog.locator('.competition-group').filter({hasText:'Upcoming'});
   await next.getByRole('button',{name:'Eligibility'}).click();
+  await expect(dialog.locator('.competition-member .pending-chip')).toHaveCount(0);
   await click('Exclude');
   await click('Confirm exclusion');
   await expect(dialog.locator('.competition-member')).toContainText('Excluded');
@@ -2489,10 +2494,10 @@ test('a changing 27-person admin board refreshes stale pages and keeps the unnum
   const calls=[];
   const shared={id:'winter',endDate:'2027-01-31',prize:'Dermatology Surprise Gift Box',
     periods:[{id:'winter',endDate:'2027-01-31'},{id:'past',endDate:'2026-11-30'}]};
-  const rows=Array.from({length:27},(_,i)=>({rank:i+1,member:'id-'+i,firstName:'Reviewer'+(i+1),lastName:'A.',score:1000-i*10}));
+  const rows=Array.from({length:27},(_,i)=>({rank:i+1,member:'id-'+i,firstName:'Reviewer'+(i+1),lastName:'A.',score:1000-i*10,pending:i*10}));
   rows[0].accuracy={matches:39,total:40};
   rows[1].accuracy={matches:0,total:0};
-  const comparison={firstName:'Me',lastName:'A.',score:735,you:true,member:'self'};
+  const comparison={firstName:'Me',lastName:'A.',score:735,you:true,member:'self',pending:1490};
   await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
     const req=route.request();
     const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
@@ -2550,15 +2555,100 @@ test('a changing 27-person admin board refreshes stale pages and keeps the unnum
   await expect(list.locator('.ranking-score').first()).toHaveText('1,200');
   await expect(list.locator('.ranking-row[data-rank]')).toHaveCount(27);
   await expect(list.locator('.ranking-self')).toHaveCount(1);
-  await expect(list.locator('.ranking-self .rank-number,.pending-chip')).toHaveCount(0);
+  await expect(list.locator('.ranking-self .rank-number')).toHaveCount(0);
+  await expect(list.locator('.pending-chip')).toHaveCount(28);
+  await expect(list.locator('.ranking-self .pending-chip')).toContainText('+1,490');
+  await expect(list.locator('[data-rank="27"] .pending-chip')).toContainText('+260');
   await expect(list.getByRole('button',{name:'Open profile for Reviewer27 A.'})).toHaveCount(1);
   expect(calls).toHaveLength(3);
   if(isMobile)await board.getByRole('button',{name:'Close',exact:true}).tap();
   await panel.getByLabel('Leaderboard period').selectOption('past');
   await expect(panel.locator('.ranking-row')).toHaveCount(4);
-  await expect(panel.locator('.ranking-self,.ranking-more')).toHaveCount(0);
+  await expect(panel.locator('.ranking-self,.ranking-more,.pending-chip')).toHaveCount(0);
   expect(calls.at(-1).after).toBeUndefined();
   await checkLayout(page);
+});
+
+test('admin chip controls show pending estimates for everyone and stay local to the admin view',async({page,isMobile})=>{
+  const study={...webStudy,id:'derm1m-review',name:'Derm1M Review'};
+  await page.addInitScript(({profile,study})=>Object.assign(window.fakeFirebase,{
+    profile,projects:[study],signedIn:true,initialSession:true,admin:true,
+  }),{profile,study});
+  const leaders=['Avery','Brooke','Cameron','Drew','Elena'].map((firstName,i)=>({
+    firstName,lastName:['Richardson','Walker','Anderson-Brown','Foster','Martinez'][i],
+    member:'id-'+i,you:i===1,rank:i+1,score:23450-i*1230,pending:[1490,0,13760,930,1510][i],
+    accuracy:{matches:100-i,total:100},online:i<2,
+  }));
+  const leaderboard={id:'winter',leaders,endDate:'2027-01-31',pointsPerPhoto:10,prize:'Dermatology Surprise Gift Box',
+    sameTierPenalty:100,breakdown:{earned:22420,lost:200}};
+  const calls=[];
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/review',route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const input=req.postDataJSON();
+    expect(input.admin).toBe(true);
+    if(input.action==='progress')return route.fulfill({headers,json:{personal:{count:0},resolved:3,released:{size:10,count:1},all:{size:20,count:2},live:{alerts:[]}}});
+    calls.push(input.action);
+    return route.fulfill({headers,json:{leaderboard}});
+  });
+  await page.goto('/account/?view=admin#project/derm1m-review');
+  const panel=page.locator('.contest>.contest-content');
+  const modal=page.locator('.contest-modal');
+  const select=container=>container.locator('.chip-settings summary');
+  await expect(panel.locator('.pending-chip:visible')).toHaveCount(isMobile?3:5);
+  await expect(panel.locator('.ranking-name').first()).toContainText('Avery Richardson');
+  await expect(panel.locator('.ranking-name').nth(2)).toContainText('Cameron Anderson-Brown');
+  expect(await panel.locator('.admin-ranked').first().evaluate(row=>
+    row.querySelector('.ranking-extras').getBoundingClientRect().top >= row.querySelector('.ranking-name').getBoundingClientRect().bottom)).toBe(true);
+  const pending=panel.locator('.pending-chip').first();
+  await expect(pending).toContainText('+1,490');
+  await expect(panel.locator('.pending-chip').nth(1)).toContainText('+0');
+  await settleBoard(page);
+  if(isMobile)await pending.tap();else await pending.hover();
+  await expect(panel.locator('.point-explanation')).toContainText('Only validated points count toward rank');
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await select(panel).click();
+  await expect(panel.locator('.chip-options')).toBeVisible();
+  await panel.getByRole('button',{name:'Hide all'}).click();
+  await expect(panel.locator('.pending-chip,.ranking-online,.accuracy-chip,.ranking-gift,.point-change,.you-chip,.leader-crown,.ranking-cup')).toHaveCount(0);
+  await expect(panel.locator('.rank-number')).toHaveText(['1','2','3','4','5']);
+  await expect(panel.locator('.ranking-score').first()).toHaveText('23,450');
+  await panel.getByLabel('Pending points',{exact:true}).check();
+  await expect(panel.locator('.pending-chip')).toHaveCount(5);
+  await page.keyboard.press('Escape');
+  await expect(panel.locator('.chip-options')).toBeHidden();
+  if(isMobile)await panel.locator('.contest-expand').tap();
+  const board=isMobile?modal:panel;
+  await expect(board.locator('.pending-chip')).toHaveCount(5);
+  await select(board).click();
+  await expect(board.getByLabel('Accuracy',{exact:true})).not.toBeChecked();
+  await expect(board.getByLabel('Pending points',{exact:true})).toBeChecked();
+  await board.getByRole('button',{name:'Show all'}).click();
+  await expect(board.locator('.ranking-online')).toHaveCount(2);
+  await expect(board.locator('.you-chip')).toHaveCount(1);
+  await expect(board.locator('.accuracy-chip')).toHaveCount(5);
+  await board.getByLabel('My points earned').uncheck();
+  await expect(board.locator('.earned')).toHaveCount(0);
+  await expect(board.locator('.deducted')).toHaveCount(1);
+  await board.getByLabel('Pending points',{exact:true}).uncheck();
+  await page.keyboard.press('Escape');
+  if(isMobile)await modal.getByRole('button',{name:'Close',exact:true}).tap();
+  await expect(panel.locator('.pending-chip')).toHaveCount(0);
+  await expect(panel.locator('.accuracy-chip')).toHaveCount(5);
+  expect(calls).toEqual(['leaderboard']);
+  await page.reload();
+  await expect(panel.locator('.accuracy-chip')).toHaveCount(5);
+  await expect(panel.locator('.pending-chip,.earned')).toHaveCount(0);
+  await select(panel).click();
+  await panel.getByRole('button',{name:'Show all'}).click();
+  await select(panel).click();
+  await expect(panel.locator('.pending-chip')).toHaveCount(5);
+  await expect(panel.locator('.point-change')).toHaveCount(2);
+  expect(await panel.locator('.ranking-list').evaluate(el=>el.scrollWidth===el.clientWidth)).toBe(true);
+  await checkLayout(page);
+  expect(calls).toEqual(['leaderboard','leaderboard']);
 });
 
 test('a viewer outside the first 25 sees the gap and only their local standings in the expanded list',async({page,isMobile})=>{

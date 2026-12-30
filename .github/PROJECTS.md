@@ -26,6 +26,12 @@ The client watches its own `messageSignals/{uid}` for unread totals and a refres
 
 **Sent** confirms storage. **Read** records the first time the recipient's client acknowledged that specific incoming message in a focused, visible conversation. Inbox previews do not trigger receipts. The server verifies message ownership and prevents duplicate acknowledgements from changing counts. A receipt confirms that the recipient had the message on screen.
 
+### Group chats
+
+Project admins can open **Messages → New group chat**, choose one project, and select people by name or add groups such as **Residents**. Each selection adds people once. Uncheck anyone to remove them. **Next** shows the exact names for review. Enter a group name and first message, then choose **Create group and send**. The chat includes 3 to 240 people counting the creator. Everyone included can see the participants’ names and reply. Open the people count to see the list or leave the conversation. To change the audience, start a new chat. New members never inherit a previous conversation. Announcements remain one-way.
+
+The API checks project access, current membership and blocks before sending. It binds an invitation to the participant’s approval or admin appointment. Only participants can read a group via the app, including admins. Each person has an independent unread count. **Read by** counts recipients who displayed that message in a focused conversation. Leaving removes the inbox entry and its unread count. Group messages stay in the app. Activity events record the action and project without message content or the roster.
+
 ### Admin email nudges
 
 Choose **Email nudge** beside your latest unread outgoing message, then confirm **Send email nudge**. Only project admins have this control. Template 4 sends a generic reminder with an **Open messages** button linked to `https://dermlab.ai/messages/`. Signing in returns to the inbox. Opening the inbox leaves individual messages unread.
@@ -99,7 +105,11 @@ Each photo ledger stores the subset of credited reviewers who chose Unsure. Olde
 
 The initial server schedule supplies the first period until the first calendar edit. Authorized reads advance transactional cursors through new votes and undo events. They recalculate only affected photos from the ledger.
 
-A member's + count covers their own pending credits across contests. Only the validated score is shared. The pending count follows open photos into the next period and is never added to a closed period simply because of the vote date.
+Members see their own pending points. Other members and visitors see only validated scores. The pending count follows open photos into the next period and is never added to a closed period simply because of the vote date.
+
+The Admin leaderboard shows full names with chips below them. The current competition shows pending estimates for each displayed reviewer. For approved members who have yet to rank or are excluded, use **Manage leaderboard → Current → Eligibility**. The API checks admin access and reads just the pending counts for that page. Past results and scheduled competitions omit pending estimates.
+
+Use **Chips** next to **Monthly Leaderboard** to show or hide pending points, accuracy, online status, prize icons, the You label and your own earned and deducted points. The compact and expanded views share preferences for the signed-in admin and project on this browser. Display changes leave scoring, eligibility and member views unchanged.
 
 ### Personal invite links
 

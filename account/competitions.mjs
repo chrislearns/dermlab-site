@@ -395,7 +395,10 @@ export function manageCompetitions(host, send, refresh, initialId) {
         save.focus({ preventScroll: true });
       }
       reset();
-      card.append(name, state, ctrls);
+      card.append(name);
+      if (p.status === 'current' && Number.isFinite(member.pending))
+        card.append(el('span', '+' + member.pending.toLocaleString() + ' pending', 'pending-chip'));
+      card.append(state, ctrls);
       list.append(card);
     }
     async function load() {

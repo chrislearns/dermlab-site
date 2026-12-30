@@ -1,5 +1,6 @@
 import { openFeedback } from './feedback.mjs?v=3';
 import { composeAnnouncement } from './announcements.mjs?v=1';
+import { composeGroup } from './group-chat.mjs?v=1';
 import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 // One launcher, one listener and one inbox per page. Only fixed markup
@@ -21,6 +22,7 @@ function mount() {
     <div class="dm-layout">
       <div class="dm-people">
         <button id="dm-new"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New message</button>
+        <button id="dm-group" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 5 0 0 1 14 0v1M16 5a3 3 0 0 1 0 6m2 3q4 1 4 6"/></svg>New group chat</button>
         <button id="dm-announce" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9v6h5l12 5V4L8 9H3Zm5 0v6m-3 0 2 6h3l-2-6"/></svg>New announcement</button>
         <div id="dm-picker" hidden>
           <div class="dm-line"><strong>New message</strong><button id="dm-cancel">Cancel</button></div>
@@ -40,6 +42,15 @@ function mount() {
           <div id="dm-face" class="dm-face" aria-hidden="true"></div>
           <div class="dm-description"><strong id="dm-name"></strong><span id="dm-study"></span></div>
           <button id="dm-block" hidden>Block</button>
+          <button id="dm-people" aria-expanded="false" aria-controls="dm-roster" hidden>People</button>
+        </div>
+        <div id="dm-roster" hidden>
+          <ul id="dm-participants"></ul>
+          <button class="dm-action" id="dm-leave">Leave group</button>
+          <div id="dm-leave-check" hidden>Leave and lose access to this chat?
+            <button class="dm-action" id="dm-stay">Cancel</button>
+            <button class="dm-action" id="dm-confirm-leave">Yes, leave</button>
+          </div>
         </div>
         <div id="dm-history" role="region" aria-label="Conversation" tabindex="0">
           <button id="dm-earlier" hidden>Earlier messages</button>
@@ -236,6 +247,10 @@ export function messages(database, { publicPage = false } = {}) {
     text.disabled = false;
     send.disabled = true;
     block.hidden = true;
+    byId('people').hidden = byId('roster').hidden = byId('leave-check').hidden = true;
+    byId('people').setAttribute('aria-expanded', 'false');
+    byId('participants').replaceChildren();
+    byId('leave').hidden = byId('confirm-leave').disabled = false;
     entries.replaceChildren();
     for (const id of ['face', 'name', 'study']) byId(id).textContent = '';
     notice(status);
@@ -245,6 +260,7 @@ export function messages(database, { publicPage = false } = {}) {
     clearTimeout(refreshTimer);
     clearInterval(pollTimer);
     session = null;
+    byId('group').hidden = true;
     byId('announce').hidden = true;
     directory = null;
     clearChat();
@@ -259,7 +275,7 @@ export function messages(database, { publicPage = false } = {}) {
   function refresh() {
     if (!session || document.hidden) return;
     if (!directory) loadInbox();
-    if (chat && !chat.announcement) loadThread(chat);
+    if (chat && !chat.announcement && !chat.leaving) loadThread(chat);
   }
   function schedule() {
     clearTimeout(refreshTimer);
@@ -306,16 +322,17 @@ export function messages(database, { publicPage = false } = {}) {
 
   function row(person, item) {
     const button = node('button', 'dm-row');
-    const face = node('span', 'dm-face', initials(person));
+    const face = node('span', 'dm-face', person.group ? '#' : initials(person));
     face.setAttribute('aria-hidden', 'true');
-    if (!person.announcement) contacts.set(face,item || {peer:person.id,project:select.value});
+    if (!person.announcement && !person.group) contacts.set(face,item || {peer:person.id,project:select.value});
     const description = node('span', 'dm-description');
     const heading = node('span', 'dm-line');
     heading.append(node('strong', '', item ? label(person) : fullName(person)));
     if (item) heading.append(node('time', '', when(item.at)));
     description.append(
       heading,
-      node('span', 'dm-project', item ? item.projectName : person.admin ? 'Project admin' : 'Member'),
+      node('span', 'dm-project', item ? (item.size ? 'Group · ' + item.size + ' · ' : '') + item.projectName
+        : person.admin ? 'Project admin' : 'Member'),
     );
     if (item) {
       description.append(node('span', 'dm-preview', (item.mine ? 'You · ' : '') + item.preview));
@@ -344,6 +361,7 @@ export function messages(database, { publicPage = false } = {}) {
     if (directory || !session) return;
     const { threads, next } = session;
     byId('announce').hidden = !session.canAnnounce;
+    byId('group').hidden = !session.canCreateGroup;
     const sorted = [...threads.values()].sort((a, b) => b.at - a.at);
     list.replaceChildren(...sorted.map((item) => row(item, item)));
     updateDots();
@@ -357,10 +375,16 @@ export function messages(database, { publicPage = false } = {}) {
     if (!active || directory) return;
     const revision = ++active.revision;
     try {
-      const { threads, next, canAnnounce } = await api('inbox', { after });
+      const { threads, next, canAnnounce, canCreateGroup } = await api('inbox', { after });
       if (session !== active || directory || active.revision !== revision) return;
       active.canAnnounce = canAnnounce === true;
+      active.canCreateGroup = canCreateGroup === true;
+      if (!active.canCreateGroup && byId('group-project')) clearChat();
       if (!active.canAnnounce && chat?.receipts) clearChat();
+      if (!after && (!active.extended || !next)) {
+        active.threads.clear();
+        active.extended = false;
+      }
       for (const item of threads) active.threads.set(item.id, item);
       if (after || !active.extended) active.next = next;
       if (after) active.extended = true;
@@ -437,6 +461,7 @@ export function messages(database, { publicPage = false } = {}) {
     const current = (directory = { people: [] });
     picker.hidden = false;
     byId('new').hidden = true;
+    byId('group').hidden = true;
     byId('announce').hidden = true;
     list.setAttribute('aria-label', 'Project members');
     list.textContent = 'Loading projects…';
@@ -487,7 +512,7 @@ export function messages(database, { publicPage = false } = {}) {
     let retry = false;
     try {
       if (current.announcement) await api('readAnnouncement', current.target);
-      else await api('read', { ...current.target, ids });
+      else await api(current.group ? 'readGroup' : 'read', { ...current.target, ids });
       if (chat !== current) return;
       for (const id of ids) current.rows.get(id).acknowledged = true;
       for (const el of entries.querySelectorAll('[data-unread]'))
@@ -662,15 +687,19 @@ export function messages(database, { publicPage = false } = {}) {
       const bubble = node('div', 'dm-bubble', entry.text);
       bubble.dir = 'auto';
       const stamp = node('div', 'dm-stamp', time(entry.sentAt));
+      if (current.group && !entry.mine) line.append(node('strong', 'dm-author', entry.author));
       if (entry.mine) {
         const receipt = node('span', entry.readAt ? 'dm-read' : '', entry.readAt ? 'Read' : 'Sent');
-        if (entry.readAt) {
+        if (current.group && entry.readCount) {
+          receipt.className = 'dm-read';
+          receipt.textContent = 'Read by ' + entry.readCount;
+        } else if (entry.readAt) {
           receipt.title = 'Read ' + date(entry.readAt) + ' at ' + time(entry.readAt);
           receipt.setAttribute('aria-label', receipt.title);
           receipt.textContent = 'Read ' + when(entry.readAt);
         }
         stamp.append(receipt);
-      } else if (!entry.readAt && !entry.acknowledged) bubble.dataset.unread = entry.id;
+      } else if (!entry.readAt && !entry.seen && !entry.acknowledged) bubble.dataset.unread = entry.id;
       if (entry.feedback && !current.announcement) bubble.append(messagePhotos(current,entry,stamp));
       line.append(bubble, stamp);
       if (entry === latest && current.allowed && current.canNudge && entry.mine && !entry.readAt) {
@@ -720,7 +749,9 @@ export function messages(database, { publicPage = false } = {}) {
   function controls(current) {
     if (!current.allowed || current.rows.get(current.photoEntry)?.feedback?.stopped) current.photos?.abort();
     updateDots();
-    block.hidden = !current.exists;
+    block.hidden = !current.exists || current.group;
+    byId('people').hidden = !current.group;
+    byId('leave').disabled = !!current.pending;
     block.disabled = !!current.pending;
     block.textContent = current.blocked ? 'Unblock' : 'Block';
     block.title = current.blocked
@@ -749,8 +780,8 @@ export function messages(database, { publicPage = false } = {}) {
     byId('earlier').disabled = true;
     try {
       const result = current.announcement ? await api('announcement', current.target)
-        : await api('thread', { ...current.target, before });
-      if (chat !== current) return;
+        : await api(current.group ? 'groupThread' : 'thread', { ...current.target, before });
+      if (chat !== current || current.leaving) return;
       const first = !current.id;
       // A sleeping device can miss an entire page of messages. Restore a
       // contiguous history and a working earlier-page cursor after reconnect.
@@ -770,8 +801,13 @@ export function messages(database, { publicPage = false } = {}) {
       if (before) current.extended = true;
       byId('name').textContent = result.fullName ? fullName(result) : label(result);
       clearDots();
-      byId('face').textContent = initials(result);
+      byId('face').textContent = current.group ? '#' : initials(result);
       byId('study').textContent = result.projectName;
+      if (current.group) {
+        byId('people').textContent = result.participants.length + ' people';
+        byId('participants').replaceChildren(...result.participants.map(p =>
+          node('li', '', p.name + (p.me ? ' (You)' : ''))));
+      }
       for (const entry of result.entries) {
         const old = current.rows.get(entry.id);
         current.rows.set(entry.id, {
@@ -792,6 +828,7 @@ export function messages(database, { publicPage = false } = {}) {
     } catch (error) {
       if (chat !== current) return;
       if ([401, 403, 409].includes(error.status)) {
+        if (current.group) clearGroupContent(current);
         current.allowed = false;
         controls(current);
         notice(status, 'This conversation is unavailable.');
@@ -810,16 +847,16 @@ export function messages(database, { publicPage = false } = {}) {
   }
 
   function openChat(person) {
-    const target = person.announcement ? { project: person.project, id: person.id }
+    const target = person.announcement || person.group ? { project: person.project, id: person.id }
       : { project: person.project, peer: person.peer };
     clearChat();
     const chosen = !!directory;
     if (directory) leavePicker();
-    chat = { target, rows: new Map(), announcement: !!person.announcement };
+    chat = { target, rows: new Map(), announcement: !!person.announcement, group: !!person.group };
     byId('start').hidden = true;
     byId('chat').hidden = false;
     dialog.classList.add('dm-active');
-    byId('face').textContent = initials(person);
+    byId('face').textContent = person.group ? '#' : initials(person);
     byId('name').textContent = chosen ? fullName(person) : label(person);
     byId('study').textContent = person.projectName;
     notice(status, 'Loading messages…');
@@ -828,13 +865,13 @@ export function messages(database, { publicPage = false } = {}) {
   }
 
   async function deliver(current, pending) {
-    if (chat !== current || current.busy || !current.allowed) return;
+    if (chat !== current || current.busy || !current.allowed || current.leaving) return;
     current.busy = true;
     current.pending = pending;
     controls(current);
     notice(status, 'Sending…');
     try {
-      const { entry } = await api('send', { ...current.target, ...pending });
+      const { entry } = await api(current.group ? 'sendGroup' : 'send', { ...current.target, ...pending });
       if (chat !== current) return;
       current.pending = null;
       current.exists = true;
@@ -854,7 +891,10 @@ export function messages(database, { publicPage = false } = {}) {
         if (error.status === 429) notice(status, 'Please wait a minute before sending another message.');
         else if ([400, 413].includes(error.status))
           notice(status, 'Check your message for unsupported characters.');
-        else {
+        else if (current.group && error.status === 409) {
+          notice(status, 'Message not sent. Check that this group can still message each other.');
+        } else {
+          if (current.group) clearGroupContent(current);
           current.allowed = false;
           controls(current);
           notice(status, 'Message not sent. This conversation is unavailable.');
@@ -869,6 +909,56 @@ export function messages(database, { publicPage = false } = {}) {
     }
   }
 
+  function clearGroupContent(current) {
+    current.rows.clear();
+    current.before = null;
+    entries.replaceChildren();
+    byId('earlier').hidden = true;
+    byId('participants').replaceChildren();
+    byId('people').textContent = 'Options';
+    byId('name').textContent = 'Group unavailable';
+    byId('study').textContent = '';
+    session.threads.delete(current.target.id);
+    showInbox();
+  }
+  byId('people').onclick = () => {
+    const panel = byId('roster');
+    panel.hidden = !panel.hidden;
+    byId('people').setAttribute('aria-expanded', String(!panel.hidden));
+    byId('leave').hidden = false;
+    byId('leave-check').hidden = true;
+    checkRead();
+  };
+  byId('leave').onclick = () => {
+    byId('leave').hidden = true;
+    byId('leave-check').hidden = false;
+    byId('stay').focus();
+  };
+  byId('stay').onclick = () => {
+    byId('leave-check').hidden = true;
+    byId('leave').hidden = false;
+    byId('leave').focus();
+  };
+  byId('confirm-leave').onclick = async () => {
+    const current = chat;
+    if (!current?.group || current.pending || current.leaving) return;
+    current.leaving = true;
+    byId('confirm-leave').disabled = text.disabled = send.disabled = true;
+    try {
+      await api('leaveGroup', current.target);
+      if (chat !== current) return;
+      session.threads.delete(current.target.id);
+      clearChat();
+      showInbox();
+      loadInbox();
+      byId('new').focus();
+    } catch {
+      if (chat !== current) return;
+      current.leaving = byId('confirm-leave').disabled = false;
+      controls(current);
+      notice(status, 'Couldn’t confirm you left. Try again.');
+    }
+  };
   block.onclick = async () => {
     const current = chat;
     if (!current?.exists || current.pending) return;
@@ -904,6 +994,21 @@ export function messages(database, { publicPage = false } = {}) {
     byId('new').focus();
   };
   byId('new').onclick = choose;
+  byId('group').onclick = () => {
+    if (!session?.canCreateGroup || directory) return;
+    clearChat();
+    const host = byId('announcement');
+    host.hidden = false;
+    byId('start').hidden = true;
+    dialog.classList.add('dm-active');
+    composeGroup(host, api, project, () => {
+      clearChat();
+      byId('group').focus();
+    }, group => {
+      openChat(group);
+      loadInbox();
+    });
+  };
   byId('announce').onclick = () => {
     if (!session?.canAnnounce || directory) return;
     clearChat();
