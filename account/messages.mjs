@@ -62,7 +62,7 @@ function mount() {
             <textarea id="dm-text" rows="2" aria-label="Message" placeholder="Write a message…" maxlength="1600" autocomplete="off" aria-describedby="dm-hint"></textarea>
             <button id="dm-send" disabled>Send<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
           </div>
-          <div id="dm-hint">Read receipts are on. Leave out patient information.</div>
+          <div id="dm-hint">Leave out patient information.</div>
         </div>
       </div>
     </div>
@@ -335,7 +335,8 @@ export function messages(database, { publicPage = false } = {}) {
         : person.admin ? 'Project admin' : 'Member'),
     );
     if (item) {
-      description.append(node('span', 'dm-preview', (item.mine ? 'You · ' : '') + item.preview));
+      const preview = item.announcement && !item.mine ? 'Project update' : item.preview;
+      description.append(node('span', 'dm-preview', (item.mine ? 'You · ' : '') + preview));
       if (item.unread) {
         const unread = node('span', 'dm-unread', item.unread);
         unread.setAttribute('aria-label', item.unread + ' unread');
@@ -380,7 +381,7 @@ export function messages(database, { publicPage = false } = {}) {
       active.canAnnounce = canAnnounce === true;
       active.canCreateGroup = canCreateGroup === true;
       if (!active.canCreateGroup && byId('group-project')) clearChat();
-      if (!active.canAnnounce && chat?.receipts) clearChat();
+      if (!active.canAnnounce && (chat?.receipts || chat?.canSeeReceipts)) clearChat();
       if (!after && (!active.extended || !next)) {
         active.threads.clear();
         active.extended = false;
@@ -689,11 +690,12 @@ export function messages(database, { publicPage = false } = {}) {
       const stamp = node('div', 'dm-stamp', time(entry.sentAt));
       if (current.group && !entry.mine) line.append(node('strong', 'dm-author', entry.author));
       if (entry.mine) {
-        const receipt = node('span', entry.readAt ? 'dm-read' : '', entry.readAt ? 'Read' : 'Sent');
-        if (current.group && entry.readCount) {
+        const receipt = node('span', '', 'Sent');
+        if (current.canSeeReceipts && current.group && entry.readCount) {
           receipt.className = 'dm-read';
           receipt.textContent = 'Read by ' + entry.readCount;
-        } else if (entry.readAt) {
+        } else if (current.canSeeReceipts && entry.readAt) {
+          receipt.className = 'dm-read';
           receipt.title = 'Read ' + date(entry.readAt) + ' at ' + time(entry.readAt);
           receipt.setAttribute('aria-label', receipt.title);
           receipt.textContent = 'Read ' + when(entry.readAt);
@@ -796,6 +798,7 @@ export function messages(database, { publicPage = false } = {}) {
       current.exists = result.exists || current.rows.size > 0;
       current.blocked = result.blocked;
       current.canNudge = result.canNudge === true;
+      current.canSeeReceipts = result.canSeeReceipts === true;
       current.receipts = current.announcement && result.receipts;
       if (first || before || !current.extended) current.before = result.before;
       if (before) current.extended = true;
@@ -819,9 +822,7 @@ export function messages(database, { publicPage = false } = {}) {
         });
       }
       controls(current);
-      if (current.announcement) notice(status, result.entries[0]?.mine
-        ? 'Project announcement · Replies are off.'
-        : 'Replies are off. The sender can see when you open this announcement.');
+      if (current.announcement) notice(status, 'Project announcement · Replies are off.');
       render(current, first || gap ? 'first' : before ? 'earlier' : 'update');
       if (current.announcement) history.scrollTop = 0;
       showInbox();

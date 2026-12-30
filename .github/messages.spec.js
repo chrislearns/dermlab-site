@@ -80,7 +80,7 @@ async function open(page) {
         return ok({stopped:true});
       case 'inbox':
         return ok({
-          canAnnounce: state.canAnnounce,
+          canAnnounce: state.canAnnounce || state.admin,
           canCreateGroup: state.canCreateGroup,
           threads: state.chat ? [state.chat] : state.notice ? [state.notice] : state.empty
             ? []
@@ -113,7 +113,7 @@ async function open(page) {
       case 'groupThread':
         expect(data).not.toHaveProperty('peer');
         expect(data.id).toBe('group');
-        return ok({...state.chat,allowed:true,exists:true,entries:state.groupEntries,before:null,
+        return ok({...state.chat,allowed:true,exists:true,entries:state.groupEntries,before:null,canSeeReceipts:state.admin,
           participants:[{name:'Alex Lee',me:true},{name:'Ana Ríos'},{name:'Cole Raí'}]});
       case 'sendGroup': {
         expect(data).not.toHaveProperty('peer');
@@ -169,6 +169,7 @@ async function open(page) {
           fullName:true,lastName:'Lawrence',
           allowed: !state.blocked,
           canNudge:state.admin===true,
+          canSeeReceipts:state.admin===true,
           blocked: state.blocked,
           exists: !!rows.length,
           unread: unread(),
@@ -230,7 +231,7 @@ async function open(page) {
   return state;
 }
 
-test('direct messages show sent and read, preserve a draft during updates and clear on sign-out', async ({
+test('direct messages show only Sent for members, preserve a draft during updates and clear on sign-out', async ({
   page,
   isMobile,
 }) => {
@@ -260,7 +261,9 @@ test('direct messages show sent and read, preserve a draft during updates and cl
   await field.fill('A private draft');
   state.rows.at(-1).readAt = Date.now();
   await state.refresh();
-  await expect(stamps.last()).toContainText('Read');
+  await expect(stamps.last()).toContainText('Sent');
+  await expect(page.locator('#dm-entries .dm-read')).toHaveCount(0);
+  await expect(page.locator('#dm-hint')).toHaveText('Leave out patient information.');
   await expect(field).toHaveValue('A private draft');
   await expect(dialog).toBeVisible();
   expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
@@ -451,6 +454,7 @@ test('admin nudge requires a separate confirmation after sending and never inclu
   state.admin=true;
   await page.locator('#open-messages').click();
   await page.locator('#dm-list .dm-row').click();
+  await expect(page.locator('#dm-entries .dm-read')).toContainText('Read');
   await page.locator('#dm-text').fill('Yes, I’ll be there!');
   await page.locator('#dm-send').click();
   const button=page.getByRole('button',{name:'Email nudge',exact:true});
@@ -525,8 +529,9 @@ test('project announcements need a deliberate preview and send and never open a 
   await page.locator('#dm-close').click();
   state.canAnnounce=false;
   state.notice={project:'derm',projectName:'Derm1M Review',announcement:true,firstName:'Announcement',
-    lastName:'',id:'unique',at:Date.now(),preview:'Project update',unread:1};
+    lastName:'',id:'unique',at:Date.now(),preview:'Project update · Read receipts on',unread:1};
   await page.locator('#open-messages').click();
+  await expect(page.locator('#dm-list .dm-preview')).toHaveText('Project update');
   await page.locator('#dm-list .dm-row').click();
   await expect(page.locator('#dm-announce')).toBeHidden();
   await expect(page.locator('#dm-entries .dm-bubble')).toHaveText('Update <img src=x> for reviewers');
@@ -534,7 +539,8 @@ test('project announcements need a deliberate preview and send and never open a 
   await expect(page.locator('#dm-compose')).toBeHidden();
   await expect(page.locator('#dm-block')).toBeHidden();
   await expect(page.locator('#dm-status')).toContainText('Replies are off');
-  await expect(page.locator('#dm-status')).toContainText('sender can see');
+  await expect(page.locator('#dm-status')).toHaveText('Project announcement · Replies are off.');
+  await expect(page.locator('#messages')).not.toContainText(/read receipts|sender can see/i);
   await expect(page.locator('.dm-readers')).toHaveCount(0);
   await expect.poll(()=>state.readNotice).toEqual({action:'readAnnouncement',project:'derm',id:'unique'});
   await checkLayout(page);
@@ -750,7 +756,8 @@ test('invited members can reply to a group chat, read visible entries and confir
   expect(state.groupRead).toBeUndefined();
   await conversation.click();
   await expect(page.locator('#dm-entries .dm-author')).toHaveText('Ana Ríos');
-  await expect(page.locator('#dm-entries .dm-read')).toHaveText('Read by 2');
+  await expect(page.locator('#dm-entries .dm-read')).toHaveCount(0);
+  await expect(page.locator('#dm-entries .dm-mine .dm-stamp')).toContainText('Sent');
   await expect.poll(() => state.groupRead?.ids).toEqual(['current']);
   await page.locator('#dm-text').fill('Can we meet tomorrow?');
   await page.locator('#dm-send').click();

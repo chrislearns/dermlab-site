@@ -24,13 +24,13 @@ The review API verifies the presenting account for every POST to `/messages` and
 
 The client watches its own `messageSignals/{uid}` for unread totals and a refresh version. Only the service accesses its inbox subcollection, `directThreads` and entries, `directBlocks` and `messageLimits`. Each send commits the entry, both inbox rows and notifications together. Retrying an unconfirmed send reuses the same request ID. The service caps text at 1,600 UTF-16 code units and 30 sends per minute per sender.
 
-**Sent** confirms storage. **Read** records the first time the recipient's client acknowledged that specific incoming message in a focused, visible conversation. Inbox previews do not trigger receipts. The server verifies message ownership and prevents duplicate acknowledgements from changing counts. A receipt confirms that the recipient had the message on screen.
+**Sent** confirms storage. Only a current admin can see **Read** on their own outgoing messages in an active conversation. Regular senders receive no timestamps, counts or refresh signals when someone opens a message. Each recipient can still clear their own unread badge. Inbox previews do not mark messages as read. The service checks sender privileges again on each page and send retry.
 
 ### Group chats
 
 Project admins can open **Messages → New group chat**, choose one project, and select people by name or add groups such as **Residents**. Each selection adds people once. Uncheck anyone to remove them. **Next** shows the exact names for review. Enter a group name and first message, then choose **Create group and send**. The chat includes 3 to 240 people counting the creator. Everyone included can see the participants’ names and reply. Open the people count to see the list or leave the conversation. To change the audience, start a new chat. New members never inherit a previous conversation. Announcements remain one-way.
 
-The API checks project access, current membership and blocks before sending. It binds an invitation to the participant’s approval or admin appointment. Only participants can read a group via the app, including admins. Each person has an independent unread count. **Read by** counts recipients who displayed that message in a focused conversation. Leaving removes the inbox entry and its unread count. Group messages stay in the app. Activity events record the action and project without message content or the roster.
+The API checks project access, current membership and blocks before sending. It binds an invitation to the participant’s approval or admin appointment. Only participants can read a group via the app, including admins. Each person has an independent unread count. Admin senders alone see **Read by** counts for their own messages. Leaving removes the inbox entry and its unread count. Group messages stay in the app. Activity events record the action and project without message content or the roster.
 
 ### Admin email nudges
 

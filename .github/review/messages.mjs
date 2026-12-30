@@ -23,7 +23,7 @@ const name = (doc) => ({
   firstName: doc.get('firstName')?.trim() || 'Member',
   lastName: Array.from(doc.get('lastName')?.trim() || '')[0] || '',
 });
-const publicMessage = (doc, uid) => ({
+const publicMessage = (doc, uid, receipts) => ({
   id: doc.id,
   seq: doc.get('seq'),
   mine: doc.get('sender') === uid,
@@ -33,7 +33,8 @@ const publicMessage = (doc, uid) => ({
     stopped:!!doc.get('feedbackStoppedAt'),
   } } : {}),
   sentAt: doc.get('sentAt').toMillis(),
-  readAt: doc.get('readAt')?.toMillis() ?? null,
+  ...(doc.get('sender')!==uid ? {seen:!!doc.get('readAt')} :
+    receipts ? {readAt:doc.get('readAt')?.toMillis() ?? null} : {}),
   ...(doc.get('sender') === uid && doc.get('nudgeId') ? { nudged: true } : {}),
 });
 const fields = {
@@ -209,7 +210,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
           ...(doc.get('announcement') === true ? { announcement: true } :
             doc.get('group') === true ? { group: true, size: doc.get('size') } : { peer }),
           ...person,
-          preview,
+          preview: doc.get('announcement') && !mine ? 'Project update' : preview,
           mine,
           unread,
           at: updatedAt.toMillis(),
@@ -271,10 +272,11 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
           const unseen = rows.filter((row) => !row.get('readAt'));
           if (unseen.length) {
             unavailable(self.get('unread') >= unseen.length);
+            const senderAdmin = await tx.get(admins.doc(peer));
             for (const row of unseen) tx.update(row.ref, { readAt: FieldValue.serverTimestamp() });
             tx.update(mine, { unread: FieldValue.increment(-unseen.length) });
             notify(tx, signals.doc(uid), -unseen.length);
-            notify(tx, signals.doc(peer), 0);
+            if (senderAdmin.exists && !deny.length) notify(tx, signals.doc(peer), 0);
           }
           return { read: unseen.length };
         }
@@ -310,6 +312,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         const [other] = await getProfiles(tx, [peer]);
         unavailable(current.exists || other.exists);
         const allowed = grant.allowed && other.exists && !deny.length;
+        const receipts = grant.admin && allowed;
         if (action === 'nudge') {
           requireThat(grant.admin);
           invalid(keyOK(input.entry));
@@ -368,7 +371,8 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
             exists: current.exists,
             unread: self.get('unread') || 0,
             before: snapshot.size > pageSize ? page.at(-1).get('seq') : null,
-            entries: page.reverse().map((row) => publicMessage(row, uid)),
+            ...(receipts ? {canSeeReceipts:true} : {}),
+            entries: page.reverse().map((row) => publicMessage(row, uid, receipts)),
           };
         }
         const { text, requestId } = input;
@@ -384,7 +388,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
           unavailable(prior.get('sender') === uid && prior.get('text') === text.trim() &&
             (attached ? priorSelection && isDeepStrictEqual(input.feedback,
               {task:priorSelection.task,items:priorSelection.items}) : !priorSelection));
-          return { entry: publicMessage(prior, uid) };
+          return { entry: publicMessage(prior, uid, receipts) };
         }
         unavailable(allowed);
         const now = clock();
@@ -411,7 +415,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         );
         notify(tx, signals.doc(uid), 0);
         notify(tx, signals.doc(peer), 1);
-        return { entry: { id: entry.id, seq, mine: true, text: body, sentAt: now, readAt: null,
+        return { entry: { id: entry.id, seq, mine: true, text: body, sentAt: now, ...(receipts ? {readAt:null} : {}),
           ...(attached ? {feedback:{task:feedback.task,count:feedback.items.length,stopped:false}} : {}) } };
       },
       { readOnly: !writes },

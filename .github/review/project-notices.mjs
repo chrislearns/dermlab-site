@@ -95,7 +95,7 @@ export async function projectNotice(tx, db, root, uid, input, notify) {
       id, project: root.id, projectName: own.get('projectName'), firstName: 'Announcement', lastName: '',
       allowed: false, exists: false, before: null,
       entries: [{ id, seq: 1, mine, sentAt: own.get('updatedAt').toMillis(),
-        readAt: own.get('readAt')?.toMillis() ?? null,
+        ...(!mine ? {seen:!!own.get('readAt')} : {}),
         text: allowed ? notice.get('text') : 'This announcement is no longer available.' }],
     };
   }
@@ -133,7 +133,7 @@ export async function projectNotice(tx, db, root, uid, input, notify) {
     tx.create(pointer(who, ref.id), {
       announcement: true, project: root.id, projectName, mine, updatedAt: at, unread: mine ? 0 : 1,
       person: { firstName: 'Announcement', lastName: '' },
-      preview: mine ? 'Sent to ' + total + (total === 1 ? ' person' : ' people') : 'Project update · Read receipts on',
+      preview: mine ? 'Sent to ' + total + (total === 1 ? ' person' : ' people') : 'Project update',
     });
     notify(tx, signals.doc(who), mine ? 0 : 1);
   }
