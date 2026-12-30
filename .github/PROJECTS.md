@@ -99,7 +99,11 @@ Each photo ledger stores the subset of credited reviewers who chose Unsure. Olde
 
 The initial server schedule supplies the first period until the first calendar edit. Authorized reads advance transactional cursors through new votes and undo events. They recalculate only affected photos from the ledger.
 
-A member's + count covers their own pending credits across contests. Only the validated score is shared. The pending count follows open photos into the next period and is never added to a closed period simply because of the vote date.
+Members see their own pending points. Other members and visitors see only validated scores. The pending count follows open photos into the next period and is never added to a closed period simply because of the vote date.
+
+The Admin leaderboard shows full names with chips below them. The current competition shows pending estimates for each displayed reviewer. For approved members who have yet to rank or are excluded, use **Manage leaderboard → Current → Eligibility**. The API checks admin access and reads just the pending counts for that page. Past results and scheduled competitions omit pending estimates.
+
+Use **Chips** next to **Monthly Leaderboard** to show or hide pending points, accuracy, online status, prize icons, the You label and your own earned and deducted points. The compact and expanded views share preferences for the signed-in admin and project on this browser. Display changes leave scoring, eligibility and member views unchanged.
 
 ### Personal invite links
 

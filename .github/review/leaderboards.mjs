@@ -1,7 +1,9 @@
 import sharp from 'sharp';
 import { hash } from './policy.mjs';
 import { visibleOnline } from './activity.mjs';
-import { calendar, indexRef, validNonnegativePoints, validPenalty, validPoints } from './competitions.mjs';
+import {
+  adminPending, calendar, earnings, indexRef, pending, scoring, validNonnegativePoints, validPenalty, validPoints,
+} from './competitions.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { authorize, requireThat, timestamp } from './batches.mjs';
@@ -169,7 +171,6 @@ function currentPeriod(ctx) {
 // Read the two existing append-only timestamps. A new decision, a late
 // receipt and a reversal are all visible without slowing down the voting path.
 const projection = ctx => indexRef(ctx.ref);
-const pending = (ctx, uid) => projection(ctx).collection('pending').doc(uid);
 const photoKey = (data) => data.batch + '-' + data.photo;
 const counts = (vote) =>
   vote.active === true && !vote.sameTier && !vote.overturns?.some((reason) => reason.kind === 'same-tier');
@@ -403,20 +404,6 @@ async function advance(ctx, admin, prepare) {
   });
 }
 
-async function scoring(tx, ctx, period) {
-  const state = (await tx.get(projection(ctx))).data();
-  const ready = !state?.created || state.metricsReady === true;
-  const indexed = !state?.created || state.unsureReady === true;
-  return { ...period, ready, sameTierPenalty: ready ? period.sameTierPenalty || 0 : 0,
-    unsurePoints: indexed ? period.unsurePoints ?? period.pointsPerPhoto : period.pointsPerPhoto };
-}
-
-function earnings(doc, period) {
-  const total = doc.get('score') || 0;
-  const unsure = doc.get('unsure') || 0;
-  return (total - unsure) * period.pointsPerPhoto + unsure * period.unsurePoints;
-}
-
 function breakdown(doc, period) {
   const earned = earnings(doc,period);
   const lost = (doc.get('penalties') || 0) * period.sameTierPenalty;
@@ -543,28 +530,33 @@ async function standings(ctx, board, p, admin, after) {
       const leaders = [];
       if (rows.length) {
         const profiles = rows.map(({doc}) => ctx.db.collection('profiles').doc(doc.id));
-        const [people, photos, online] = await Promise.all([
+        const ids = profiles.map(doc => doc.id);
+        const [people, photos, online, estimates] = await Promise.all([
           tx.getAll(...profiles, { fieldMask: ['firstName', 'lastName'] }),
           tx.getAll(...profiles.map((doc) => doc.collection('media').doc('avatar')), {
             fieldMask: ['thumbnail'],
           }),
           admin || p.showOnline === true
-            ? visibleOnline(tx,ctx.db,ctx.user.uid,profiles.map(doc=>doc.id),ctx.clock()) : new Set(),
+            ? visibleOnline(tx, ctx.db, ctx.user.uid, ids, ctx.clock()) : new Set(),
+          admin ? adminPending(tx, ctx, p, ids) : [],
         ]);
         for (const [i, {doc:row, rank}] of rows.entries()) {
           const person = people[i].data();
-          const first = person?.firstName?.trim().split(/\s+/)[0] || 'Reviewer';
-          const initial = Array.from(person?.lastName?.trim() || '')[0];
+          const given = person?.firstName?.trim() || 'Reviewer';
+          const family = person?.lastName?.trim() || '';
+          const first = admin ? given : given.split(/\s+/)[0];
+          const initial = Array.from(family)[0];
           const photo = photos[i].get('thumbnail');
           const score = points(row, p);
           const entryData = {
             ...(admin ? { member: row.id } : {}),
+            ...(admin && estimates.length ? { pending: estimates[i] } : {}),
             ...(online.has(row.id) ? {online:true} : {}),
             ...(admin && p.ready ? { accuracy: {
               matches: row.get('matches') || 0, total: row.get('judged') || 0,
             } } : {}),
             firstName: first.includes('@') ? 'Reviewer' : first,
-            lastName: initial ? initial.toUpperCase() + '.' : '',
+            lastName: admin ? (family.includes('@') ? '' : family) : initial ? initial.toUpperCase() + '.' : '',
             thumbnail: Buffer.isBuffer(photo) ? photo.toString('base64') : null,
             score,
             you: row.id === ctx.user.uid,
