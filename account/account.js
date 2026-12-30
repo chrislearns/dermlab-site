@@ -3,15 +3,15 @@ import { directoryPath, inAppPath, projectId, routeKey, routePath } from './proj
 import { dermLabApp } from './firebase-app.mjs?v=1';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
-import { messages } from './messages.mjs?v=8';
+import { messages } from './messages.mjs?v=9';
 import { approvalBadges } from './approval-badges.mjs?v=4';
 import { projects } from './projects.mjs?v=23';
 import { profilePhoto } from './profile-photo.mjs?v=1';
 import { collaboration } from './collaboration.mjs?v=3';
-import { discovery } from './discovery.mjs?v=43';
+import { discovery } from './discovery.mjs?v=44';
 import { overview } from './overview.mjs?v=21';
 import { applicationReview } from './reviews.mjs?v=24';
-import { memberDirectory } from './members.mjs?v=17';
+import { memberDirectory } from './members.mjs?v=18';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);

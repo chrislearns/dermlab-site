@@ -3297,7 +3297,18 @@ async function mockFeedback(page,shared,requests) {
     if(input.action==='feedbackCheck')return json({current:shared()});
     expect(input.action).toBe('feedback');
     const row = {vote:'one',revision:'first',answer:'no',sameTier:'yes',higherTier:false,final:'yes',at:Date.UTC(2026,11,28,15)};
-    if(input.admin) row.path=['no','yes','yes','yes'].map((answer,i)=>({tier:1,answer,selected:i===0}));
+    if(input.admin) row.path=['no','yes','yes','yes'].map((answer,i)=>({tier:1,answer,selected:i===0,
+      ...(i===3?{final:'yes'}:{})}));
+    if(input.admin && ['photos','yes','no','unsure'].includes(input.filter)) {
+      const result = (vote,answer,final,path)=>({vote,revision:vote+'-revision',answer,final,path,at:row.at});
+      const rows=[
+        result('waiting','no',null,[{tier:1,answer:'no',selected:true}]),
+        result('agreement','yes','yes',[{tier:1,answer:'yes',selected:true},{tier:1,answer:'yes',final:'yes'}]),
+        result('unsure','unsure','no',[{tier:1,answer:'unsure',selected:true},{tier:1,answer:'yes'},
+          {tier:1,answer:'yes',final:'yes'},{tier:2,answer:'no'},{tier:3,answer:'no',final:'no'}]),
+      ];
+      return json({rows:rows.filter(r=>input.filter==='photos'||r.answer===input.filter),next:null});
+    }
     if(input.filter==='higherTier')return json({rows:[],next:null});
     if(input.after==='one')return json({rows:[{vote:'two',revision:'second',answer:'yes',final:'no',sameTier:null,
       higherTier:true,at:Date.UTC(2026,11,25,18)}],next:null});
@@ -3353,6 +3364,7 @@ test('online filter refreshes across membership pages and the operator shares fi
   const view=page.getByRole('dialog',{name:'Review feedback'});
   await expect(view.locator('img')).toBeVisible();
   await expect(view.locator('.feedback-path .selected')).toHaveText('No');
+  await expect(view.locator('.feedback-tier-final')).toHaveText('Final: Yes');
   await expect(view.locator('.feedback-decisions strong')).toHaveText(['No','Yes']);
   expect(requests[0]).toMatchObject({project:'signed',admin:true,member:'sam',filter:'all'});
   expect(await view.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
@@ -3402,6 +3414,7 @@ test('private review feedback opens only when shared, pages through photos and c
   await view.getByRole('button',{name:'← Previous'}).click();
   await expect(view).toContainText('Three reviewers');
   const filter=view.getByLabel('Filter feedback');
+  await expect(filter.locator('option')).toHaveText(['All overturns','Same tier','Higher tier']);
   await filter.selectOption('higherTier');
   await expect(view).toContainText('No finalized overturns for this filter.');
   await expect(view.locator('img')).toHaveCount(0);
@@ -3518,5 +3531,58 @@ test('selected overturns stay queued across pages and filters with a single deli
   await click('Close');
   await expect(dialog.getByRole('switch',{name:'Share with this member'})).not.toBeChecked();
   expect(changes.some(x=>x.action)).toBe(false);
+  await checkLayout(page);
+});
+
+test('operator browses every decision by original answer, sees tier verdicts and drafts finalized examples',async({page})=>{
+  const feedbackAccess={visible:false,revision:'original',tasks:[{id:'relevance',name:'Dermatology screening'}]};
+  await mockDirectory(page,()=>{throw Error('Unexpected permission change');},()=>({feedbackAccess}));
+  const requests=[];
+  await mockFeedback(page,()=>true,requests);
+  await page.route('**/site-members',r=>r.fulfill({headers:privateHeaders,json:{online:[],next:null}}));
+  const records=Object.fromEntries(['sam','mel'].map(id=>['projects/signed/applications/'+id,{...applicant,status:'accepted'}]));
+  await signIn(page,{profile,projects:[signedStudy],admin:true,canBrowseSiteMembers:true,records});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'View members',exact:true}).click();
+  const dialog=page.locator('#members-dialog');
+  await dialog.getByRole('button',{name:'View profile for Sam Patel'}).click();
+  await dialog.getByRole('button',{name:'View photos'}).click();
+  const view=page.locator('.feedback-selectable');
+  const filter=view.getByLabel('Filter feedback');
+  await expect(filter.locator('option')).toHaveText(['All overturns','Same tier','Higher tier','All photos',
+    'Marked Yes','Marked No','Marked Unsure']);
+  const decisions=view.locator('.feedback-decisions strong');
+  const add=view.locator('.feedback-add').first();
+  const final=view.locator('.feedback-tier-final');
+  await expect(final).toHaveText('Final: Yes');
+  await filter.selectOption('photos');
+  await expect(decisions).toHaveText(['No','Pending']);
+  await expect(add).toBeDisabled();
+  await expect(final).toHaveCount(0);
+  await expect(view).toContainText('1 of 3');
+  await view.locator('.feedback-next').click();
+  await expect(decisions).toHaveText(['Yes','Yes']);
+  await expect(view).toContainText('Matched final decision');
+  await add.click();
+  await filter.selectOption('no');
+  await expect(decisions).toHaveText(['No','Pending']);
+  await expect(add).toBeDisabled();
+  await filter.selectOption('yes');
+  await expect(add).toHaveText('✓ Selected');
+  await expect(final).toHaveText('Final: Yes');
+  await filter.selectOption('unsure');
+  await expect(decisions).toHaveText(['Unsure','No']);
+  await expect(view.locator('.feedback-path .selected')).toHaveText('Unsure');
+  await expect(final).toHaveText(['Final: Yes','Final: No']);
+  await expect(view.locator('.feedback-path>div').nth(1)).not.toContainText('Final:');
+  await expect(view.locator('.feedback-body')).not.toContainText('overturn');
+  expect(await view.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await add.click();
+  await view.getByRole('button',{name:'Message (2)'}).click();
+  await expect(view.locator('.feedback-picks')).toContainText('Yes → Yes');
+  await expect(view.locator('.feedback-picks')).toContainText('Unsure → No');
+  await expect(view.getByRole('button',{name:'Send 2 photos'})).toBeEnabled();
+  expect(requests.filter(r=>r.action==='feedback').map(r=>r.filter)).toEqual(['all','photos','no','yes','unsure']);
   await checkLayout(page);
 });
