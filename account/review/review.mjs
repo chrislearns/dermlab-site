@@ -1,6 +1,7 @@
 import { answerButton, answerOptions, keyBoxes, shortcut, showQuestion, swipeAnswer } from './choices.mjs?v=1';
 import { trackTutorial } from './tutorial.mjs?v=1';
-import { previewBuffer } from './buffer.mjs?v=2';
+import { previewBuffer } from './buffer.mjs?v=3';
+import { accuracyDialog, rowCards } from './three.mjs?v=1';
 
 const get = (id) => document.getElementById(id);
 const el = (tag, text, cls) => {
@@ -62,7 +63,7 @@ export function review(call, adjudicate, openTutorial = false) {
   }
   queuePicker.onchange = () => {
     if (busy || paused || retry || !task?.adminQueues ||
-        (comment.value.trim() && !confirm('Switch queues and discard this unsaved comment?'))) {
+        !discard()) {
       queuePicker.value = queue;
       return;
     }
@@ -77,6 +78,122 @@ export function review(call, adjudicate, openTutorial = false) {
   let busy = false;
   let paused = false;
   let lastClick = -Infinity;
+  const desktop = matchMedia('(min-width: 1000px) and (hover: hover) and (pointer: fine)');
+  const canUseRows = () => !adjudicate && task?.threePhoto === true && desktop.matches &&
+    !(/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
+  const row = rowCards();
+  let three = false, historyIndex = -1, showing;
+  const hasPriorRow = () => three && !!task?.rows?.[historyIndex + 1];
+  const canUndo = () => three && task?.rows?.length ? hasPriorRow() : !!task?.lastVote;
+  const discard = () => !(comment.value.trim() || row.dirty()) || confirm('Discard unsaved answers and comments?');
+  accuracyDialog(call);
+  function updateMode() {
+    if (!canUseRows()) three = false;
+    get('viewBar').hidden = !canUseRows() || !['workspace','finished'].includes(showing) ||
+      !!retry || !task.acknowledged || locked() || !['open','complete'].includes(task.status);
+    get('singleView').setAttribute('aria-pressed',String(!three));
+    get('threeView').setAttribute('aria-pressed',String(three));
+    get('workspace').toggleAttribute('data-three',three);
+    get('rowReview').hidden = !three;
+    get('answerHelp').hidden = three;
+    get('answerHelp').nextElementSibling.hidden = three;
+    get('rowHelp').hidden = !three;
+  }
+  function switchView(selected) {
+    if (busy || paused || retry || three === selected || !canUseRows() || !discard()) return;
+    three = selected;
+    buffer.stop(true);
+    clear();
+    updateMode();
+    run(load);
+  }
+  get('singleView').onclick = () => switchView(false);
+  get('threeView').onclick = () => switchView(true);
+  function resized() {
+    if (!get('workspace')) return;
+    if (three && !canUseRows()) pause();
+    updateMode();
+  }
+  desktop.addEventListener('change', resized);
+  const active = () => !paused && three && canUseRows() && photo.isConnected;
+  async function showRow(lead, index = -1, draft) {
+    const editing = index >= 0;
+    const prior = task.rows?.[index];
+    clear();
+    historyIndex = index;
+    screen('workspace');
+    totals();
+    position.textContent = editing ? 'Previous row' : '';
+    progress.textContent = '';
+    if (!active() || document.hidden) return pause();
+    const fresh = async lease => {
+      const blob = (enabled() && await buffer.take(lease)) || (active() &&
+        await request('image', {token:lease.token, rowToken:lease.rowToken}));
+      return blob;
+    };
+    let cards, until;
+    if (editing) {
+      buffer.stop(true);
+      const result = await request('reopenRow',prior);
+      if (!active()) return;
+      until = result.until;
+      cards = await Promise.all(result.cards.map(async (source,i) => {
+        const blob = source.available === false ? null : await request('image',{...prior,column:source.column});
+        const kept = !source.locked && draft?.find(c => c.column === source.column);
+        return active() && row.prepare(source,i,blob,task.commentsEnabled,kept);
+      }));
+    } else {
+      const [first, result] = await Promise.all([
+        fresh(lead), request('openRow',{token:lead.token,...ready()}),
+      ]);
+      if (!active()) return;
+      const slots = [lead,...result.extras];
+      until = Math.min(...slots.map(slot => slot.until));
+      cards = await Promise.all(slots.map(async (source,i) => {
+        const blob = i === 0 ? first : await fresh(source);
+        return active() && row.prepare(source,i,blob,task.commentsEnabled);
+      }));
+    }
+    if (!active()) return;
+    if (until <= Date.now() || document.hidden) return pause();
+    row.mount(cards, editing, !!draft);
+    assignment = { token: lead?.token, until };
+    if (!editing) {
+      showPosition(lead.reviewTier,true);
+      if (enabled()) buffer.start({ token:lead.token, until, three:true });
+    } else if (cards[0]?.source.reviewTier) position.textContent += ' · Tier ' + cards[0].source.reviewTier;
+    expiry = setTimeout(pause,until - Date.now());
+  }
+  async function backToReview() {
+    clear();
+    return load();
+  }
+  function submitRow() {
+    if (busy || !active() || !assignment || dialogOpen() || retry) return;
+    if (assignment.until <= Date.now() || document.hidden) return pause();
+    const index = historyIndex, editing = index >= 0;
+    const cards = row.values(editing);
+    if (!cards.length) return run(backToReview);
+    const fields = { requestId:crypto.randomUUID(), questionRevision:task.question.revision || 1,
+      ...(editing ? task.rows[index] : {}), cards };
+    const send = async () => {
+      progress.textContent = 'Saving answers…';
+      const result = await request(editing ? 'editRow' : 'voteRow',fields);
+      retry = null;
+      if (paused || !photo.isConnected) return;
+      if (!active()) return backToReview();
+      if (result.refreshLocks) return showRow(null,index,cards);
+      if (editing) return backToReview();
+      task.rows = result.rows;
+      task.totals.count = (task.totals.count || 0) + cards.length;
+      clear();
+      return next();
+    };
+    retry = send;
+    run(send);
+  }
+  get('rowSubmit').onclick = submitRow;
+  get('rowCancel').onclick = () => { if (!busy) run(backToReview); };
 
   const intro = get('onboard');
   const video = get('tutorialVideo');
@@ -199,6 +316,8 @@ export function review(call, adjudicate, openTutorial = false) {
       intro.close();
     }
     for (const name of ['onboard', 'workspace', 'finished']) get(name).hidden = name !== id;
+    showing = id;
+    updateMode();
     tools.hidden = id === 'onboard' || !task || !!retry;
     get('pause').hidden = id !== 'workspace';
     queueControl.hidden = tools.hidden || adjudicate || !task?.adminQueues?.length ||
@@ -206,9 +325,11 @@ export function review(call, adjudicate, openTutorial = false) {
   }
   function refresh() {
     for (const button of controls.children) button.disabled = busy || !objectURL || paused;
-    for (const button of undoButtons) button.disabled = busy || !task?.lastVote || paused;
+    for (const button of [...undoButtons,get('rowUndo')]) button.disabled = busy || !canUndo() || paused || !!retry;
+    for (const id of ['singleView','threeView','compareViews']) get(id).disabled = busy || paused || !!retry;
+    row.refresh(busy || paused || !assignment || !three);
     comment.disabled = busy || !objectURL || paused;
-    queuePicker.disabled = busy || paused || !!retry;
+    queuePicker.disabled = busy || paused || !!retry || historyIndex >= 0;
     get('resume').disabled = busy;
     get('begin').disabled = busy || locked();
     get('reset').disabled = get('help').disabled = busy;
@@ -280,6 +401,8 @@ export function review(call, adjudicate, openTutorial = false) {
     }
   }
   function clear(advancing = false) {
+    row.clear();
+    historyIndex = -1;
     if (!advancing) stopTally();
     clearTimeout(expiry);
     clearTimeout(loading);
@@ -307,7 +430,7 @@ export function review(call, adjudicate, openTutorial = false) {
     get('doneMessage').textContent = message;
     get('reset').textContent = retry ? 'Retry' : 'Refresh';
     document.querySelector('.totals').hidden = !task;
-    get('undoFinal').hidden = !task?.lastVote || !!retry;
+    get('undoFinal').hidden = !canUndo() || !!retry;
     totals();
     get('finishedTitle').focus();
   }
@@ -335,7 +458,7 @@ export function review(call, adjudicate, openTutorial = false) {
   }
   const request = (action, fields = {}, signal) =>
     call(action, { batch: task.batch, version: task.version, acrossBatches: true,
-      ...(queue && ['next', 'prefetch', 'vote'].includes(action) ? { queue } : {}), ...fields }, signal);
+      ...(queue && ['next', 'prefetch', 'vote','openRow','voteRow'].includes(action) ? { queue } : {}), ...fields }, signal);
   const buffer = previewBuffer(request);
   const enabled = () => task.bufferSize === 5 && !!crypto.subtle;
   const ready = () => (enabled() ? { ready: buffer.ready() } : {});
@@ -401,6 +524,7 @@ export function review(call, adjudicate, openTutorial = false) {
       buffer.stop(true);
       task.batch = lease.batch;
     }
+    if (three) return showRow(lease);
     screen('workspace');
     if (document.hidden || lease.until <= Date.now()) return pause();
     if (!assignment) get('photoMessage').hidden = false;
@@ -510,7 +634,7 @@ export function review(call, adjudicate, openTutorial = false) {
     return send();
   }
   function choose(choice) {
-    if (busy || paused || !assignment || dialogOpen() || performance.now() - lastClick < 240) return;
+    if (three || busy || paused || !assignment || dialogOpen() || performance.now() - lastClick < 240) return;
     lastClick = performance.now();
     run(async () => {
       const token = assignment.token;
@@ -553,7 +677,17 @@ export function review(call, adjudicate, openTutorial = false) {
     });
   }
   function undo() {
-    if (!busy && !paused && !retry && !dialogOpen() && task?.lastVote && get('onboard').hidden) {
+    if (!busy && !paused && !retry && !dialogOpen() && canUndo() && get('onboard').hidden) {
+      if (hasPriorRow()) {
+        if (active() && discard()) run(() => showRow(null,historyIndex + 1));
+        return;
+      }
+      if (three) {
+        if (!discard()) return;
+        three = false;
+        clear();
+        updateMode();
+      }
       run(() => commit('undo', { batch: task.lastVoteBatch || task.batch, vote: task.lastVote, token: buffer.token(task.lastVote) }));
     }
   }
@@ -564,6 +698,7 @@ export function review(call, adjudicate, openTutorial = false) {
     clear();
     refresh();
     get('guide').close();
+    get('viewScores').close();
     get('paused').showModal();
   }
   get('pause').onclick = pause;
@@ -596,7 +731,7 @@ export function review(call, adjudicate, openTutorial = false) {
       await load();
     });
   get('reset').onclick = () => run(retry || load);
-  for (const button of undoButtons) button.onclick = undo;
+  for (const button of [...undoButtons,get('rowUndo')]) button.onclick = undo;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       video.pause();
@@ -612,6 +747,13 @@ export function review(call, adjudicate, openTutorial = false) {
         event.preventDefault();
         undo();
       }
+      return;
+    }
+    if (three) {
+      if (event.key.startsWith('Arrow') || ['1','2','3'].includes(event.key)) event.preventDefault();
+      if (busy || !active() || !assignment) return;
+      if (event.key === 'ArrowRight') submitRow();
+      else if (['1','2','3'].includes(event.key)) row.cycle(Number(event.key) - 1);
       return;
     }
     const choice = shortcut(options,event.key);
@@ -649,6 +791,7 @@ export function review(call, adjudicate, openTutorial = false) {
   };
   run(load);
   return () => {
+    desktop.removeEventListener('change', resized);
     stopTutorial();
     paused = true;
     buffer.stop();

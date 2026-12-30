@@ -11,7 +11,7 @@ import { collaboration } from './collaboration.mjs?v=3';
 import { discovery } from './discovery.mjs?v=45';
 import { overview } from './overview.mjs?v=21';
 import { applicationReview } from './reviews.mjs?v=24';
-import { memberDirectory } from './members.mjs?v=19';
+import { memberDirectory } from './members.mjs?v=20';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
