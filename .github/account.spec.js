@@ -2371,6 +2371,7 @@ test('all site members are sorted across pages and protected by a separate revoc
   await page.evaluate(()=>window.refreshRole());
   await button.click();
   const dialog=page.getByRole('dialog',{name:'All site members'});
+  await expect(dialog.locator('.member-email-open')).toBeHidden();
   const names=dialog.locator('.member-row strong');
   await expect(names).toHaveText(['Zoe Baker','Cara Anders','Anna Chen']);
   expect(requests).toEqual([{},{after:'first'}]);
@@ -2668,6 +2669,7 @@ test('admins can filter the complete member roster by onboarding, reviews or a c
   await dialog.getByRole('button',{name:'Try again'}).click();
   await expect(flow).toBeVisible();
   await expect(rows).toHaveCount(5);
+  await expect(dialog.locator('.member-email-open')).toBeHidden();
   const top = flow.locator('.flow-steps').first();
   const area = dialog.getByLabel('Filter by location');
   await area.selectOption({label:'US'});
@@ -2731,6 +2733,108 @@ test('admins can filter the complete member roster by onboarding, reviews or a c
   expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
   await page.evaluate(()=>{window.fakeFirebase.admin=false;window.refreshRole()});
   await expect(dialog).toBeHidden();
+  await expect(dialog).toBeEmpty();
+  expect((await readState(page)).writes).toHaveLength(0);
+});
+
+test('email selected members from a Sankey group with a separate preview and confirmation', async ({page})=>{
+  const people = ['Avery','Brooke','Cameron','Drew','Elena','Finn'].map((firstName,i)=>({
+    id:'example-'+i, firstName, lastName:'Example', institution:i===4?'East':'West',
+    role:i===2?'resident':'medical', onboarded:i!==1, reviewed:i===3, inUS:true,
+  }));
+  const requests=[];
+  let drop=true;
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/project-members',async route=>{
+    const req=route.request();
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const input=req.postDataJSON();
+    expect(req.headers().authorization).toBe('Bearer synthetic-test-only');
+    if(!input.action) return route.fulfill({headers,json:input.after?
+      {tracking:true,members:people.slice(3)}:{tracking:true,canEmailMembers:true,members:people.slice(0,3),next:'example-2'}});
+    requests.push(input);
+    if(input.action==='sendMemberEmail' && drop) {
+      drop=false;
+      return route.abort('connectionreset');
+    }
+    const model={subject:input.subject,title:input.subject,intro:input.body,action:'Go to project',
+      instructions:'Sign in with the account you used to join the project.',
+      footer:'You received this update because you’re a member of this DermLab project.'};
+    return route.fulfill({headers,json:{model,total:input.accounts.length,preview:'a'.repeat(64),available:1,
+      queued:input.action==='sendMemberEmail'}});
+  });
+  await signIn(page,{profile,projects:[signedStudy],admin:true});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'View members',exact:true}).click();
+  const dialog=page.locator('#members-dialog');
+  const button=name=>dialog.getByRole('button',{name,exact:true});
+  const layout=async()=>expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
+  await expect(button('Email all members (6)')).toBeVisible();
+  await button('Onboarded · No reviews (4)').press('Enter');
+  await dialog.getByLabel('Filter by user type').selectOption('medical');
+  await dialog.getByRole('searchbox').fill('West');
+  const email=button('Email selected members (2)');
+  await layout();
+  await email.click();
+  await dialog.locator('summary').click();
+  await expect(dialog.locator('.member-email li')).toHaveText(['Avery Example','Finn Example']);
+  await button('Cancel').click();
+  await email.click();
+  const subject=dialog.getByLabel('Subject',{exact:true});
+  const body=dialog.getByLabel('Message',{exact:true});
+  const preview=button('Preview email');
+  await preview.click();
+  await expect(subject).toBeFocused();
+  await subject.fill('Ready for your first review?');
+  await preview.click();
+  await expect(body).toBeFocused();
+  await body.fill('Hi everyone,\n\nYou’ve finished the tutorial. Try your first five photos this week.');
+  await expect(dialog.locator('.member-email-status')).toBeEmpty();
+  await layout();
+  expect(requests).toEqual([]);
+  await preview.click();
+  const send=button('Send to 2 members');
+  await expect(send).toBeVisible();
+  await expect(dialog.locator('.member-email-proof')).toContainText('Go to project');
+  await expect(dialog.locator('.member-email-status')).toContainText('1 may wait');
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({action:'previewMemberEmail',project:'signed',accounts:['example-0','example-5'],
+    group:{onboarded:true,reviewed:false}});
+  await layout();
+  await button('Edit message').click();
+  await body.fill('Revised message\n<img src=x>');
+  await preview.click();
+  await expect(dialog.locator('.member-email-proof')).toContainText('<img src=x>');
+  await expect(dialog.locator('.member-email-proof img')).toHaveCount(0);
+  expect(requests.map(r=>r.action)).toEqual(['previewMemberEmail','previewMemberEmail']);
+  await page.evaluate(()=>{
+    const fetch=window.fetch;
+    window.fetch=(url,opts)=>{
+      if(String(url).endsWith('/project-members') && JSON.parse(opts.body).action==='sendMemberEmail') {
+        window.fetch=fetch;
+        return Promise.resolve(Response.json({error:'This group has changed. Refresh the members list.'},{status:409}));
+      }
+      return fetch(url,opts);
+    };
+  });
+  await send.click();
+  await expect(dialog.locator('.member-email-status')).toContainText('This group has changed');
+  await expect(body).toHaveValue('Revised message\n<img src=x>');
+  await expect(send).toBeHidden();
+  await preview.click();
+  await send.click();
+  await button('Retry confirmation').click();
+  await expect(dialog.getByRole('heading',{name:'Email queued'})).toBeVisible();
+  expect(requests.at(-1)).toEqual({...requests.at(-3),action:'sendMemberEmail',confirm:'a'.repeat(64)});
+  expect(requests.at(-1)).toEqual(requests.at(-2));
+  await button('Back to members').click();
+  await expect(email).toBeVisible();
+  await dialog.getByRole('searchbox').fill('nobody');
+  await expect(dialog.locator('.member-email-open')).toBeHidden();
+  await dialog.getByRole('searchbox').fill('');
+  await button('Email selected members (3)').click();
+  await page.evaluate(()=>{window.fakeFirebase.admin=false;window.refreshRole()});
   await expect(dialog).toBeEmpty();
   expect((await readState(page)).writes).toHaveLength(0);
 });

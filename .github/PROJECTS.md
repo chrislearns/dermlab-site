@@ -233,6 +233,14 @@ The audience includes approved project members, project admins and application r
 
 Use the Eventarc trigger `dermlab-batch-announcements` in nam5 with event type `google.cloud.firestore.document.v1.created`, database `(default)` and document pattern `projects/{project}/tasks/{task}/batchAnnouncements/{batch}/pages/{page}`. Use the same trigger identity and private service as approval mail, with destination `/batch-event` in us-central1. The worker reads the confirmed roster pages and queues named tasks on `dermlab-approvals` for `/batch-send`. It requires no new access to list members. Verify the deployed review service, private sender and trigger before enabling `batchAnnouncementsEnabled` on `approvalMail/settings`. Both this flag and `enabled` must be true. Disabling the batch flag alone suppresses pending announcements and leaves approval emails enabled.
 
+## Email a member group
+
+Under **Admin → View members**, choose a stage or ribbon in the onboarding chart. Search, role, location and online filters narrow the selection. **Email selected members** uses the visible list across all loaded pages. With no filters, **Email all members** includes every approved member. Expand the recipient count to check names. Enter a subject and message, preview the email, then confirm the send. Closing the composer discards the local draft.
+
+The project admin and active membership checks run again at confirmation. If an approval or selected milestone changed, refresh the list before trying again. The sender rechecks approval, milestones and the admin grant before each delivery. It skips disabled accounts and unverified or duplicate addresses. Other filters describe the selection when the editor opened. The message uses template 5 and the standard project link. Each draft can queue once, with up to 3,000 recipients and the existing shared sending limits.
+
+Group emails reuse the private announcement trigger with separate `members-<digest>` document IDs. They never consume a batch announcement. After verifying both deployments and the existing trigger, set only `approvalMail/settings.memberEmailsEnabled` to true. Turning this off suppresses pending group emails independently of other notices. The main `enabled` switch still applies.
+
 ## Review controls
 
 The review page labels each assignment with its actual tier when the reviewer has multiple eligible tiers. An approved reviewer who is also an administrator can narrow automatic routing to an eligible tier or to fresh or confirmation work in Tier 1. Fresh means zero active votes. Confirmation includes all other open Tier 1 photos. A switch releases unmatched ordinary assignments without submitting an answer. A served image remains restricted to the original tier. Admin adjudication is separate.

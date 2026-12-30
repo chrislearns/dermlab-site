@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createService } from './review.mjs';
+import { projectMembers } from './members.mjs';
 import { batchMailId, deliverBatchMail, queueBatchPage } from './batch-mail.mjs';
 import { taskDefinition, mailWorker } from './mail-worker.mjs';
 import { batchNotice, day } from './mail-template.mjs';
@@ -78,6 +79,7 @@ async function fixture() {
   const job = (uid) => ({ uid, batch, project, task, page: '0' });
   return {
     project,
+    user,
     task,
     batch,
     root,
@@ -104,6 +106,138 @@ async function fixture() {
     deliver: (uid) => deliverBatchMail(db, job(uid), services),
   };
 }
+
+async function groupFixture() {
+  const f = await fixture();
+  const { project, task, ref, user } = f;
+  const members = projectMembers(db, { [project]: [{ id: task }] }, {}, f.now);
+  const mediaHash = 'b'.repeat(64);
+  await ref.update({ tutorialUrl: 'gs://dermlab-223b5-derm1m-archive/tutorials/' + project + '/' + task + '/' + mediaHash + '.mp4' });
+  await f.settings.update({ memberEmailsEnabled: true });
+  const draft = {
+    project, draft: randomUUID(), accounts: ['overlap', 'member'], group: { onboarded: false, reviewed: false },
+    subject: 'Getting started & next steps', body: 'Hi everyone,\n\nTry <five> photos today.',
+  };
+  const campaigns = ref.collection('batchAnnouncements');
+  const preview = (fields = {}, actor = {}) =>
+    members({ ...user, ...actor }, { ...draft, action: 'previewMemberEmail', ...fields });
+  const send = (confirm, fields = {}, actor = {}) =>
+    members({ ...user, ...actor }, { ...draft, action: 'sendMemberEmail', confirm, ...fields });
+  const queued = async () => {
+    const plan = await preview();
+    const result = await send(plan.preview);
+    const [campaign] = (await campaigns.get()).docs;
+    const [page] = (await campaign.ref.collection('pages').get()).docs;
+    assert.equal(await queueBatchPage(db, page.ref.path, f.services.enqueue, f.now), 'queued');
+    return { result, campaign, page, plan };
+  };
+  return { ...f, draft, preview, send, campaigns, queued, list: () => members(user, {project}),
+    start: uid => ref.collection('totals').doc(uid).set({count: 1}),
+    finish: uid => ref.collection('acknowledgements').doc(uid).set({
+      requirements: { watchTutorial: { mediaHash, revision: 1, durationMs: 500, watchedMs: 500, completedAt: new Date() } },
+    }),
+    deliver: uid => deliverBatchMail(db, [...f.jobs.values()].find(v => v.job.uid === uid).job, f.services),
+  };
+}
+
+test('member email requires an authorized preview of the exact selected accounts and text', async () => {
+  const f = await groupFixture();
+  assert.equal((await f.list()).canEmailMembers, true);
+  await f.settings.update({ memberEmailsEnabled: false });
+  assert.equal((await f.list()).canEmailMembers, undefined);
+  await deny(f.preview(), 409);
+  await f.settings.update({ memberEmailsEnabled: true });
+  await deny(f.preview({}, {uid:'member'}));
+  await deny(f.preview({}, {uid:'staff'}));
+  await deny(f.preview({}, {email_verified:false}));
+  for (const edit of [
+    {to: 'other@example.test'}, {html:'<div>'}, {subject:'a\nbcc: person'}, {subject:' '}, {body:'  '},
+    {body:'visit https://example.test'}, {body:'x'.repeat(3001)}, {group:{unknown:true}}, {group:{reviewed:'false'}},
+    {accounts:[]}, {accounts:['member','member']}, {accounts:['other@example.test']}, {project:'other'},
+  ]) await deny(f.preview(edit), 400);
+  for (const uid of ['staff', 'guest', 'removed', 'rejected', 'pending', 'revoked'])
+    await deny(f.preview({accounts:[uid]}), 409);
+  const plan = await f.preview();
+  assert.equal(plan.queued, false);
+  assert.equal(plan.total, 2);
+  assert.equal(plan.model.intro, f.draft.body);
+  assert.doesNotMatch(JSON.stringify(plan), /example\.test/);
+  await deny(f.send(undefined), 400);
+  for (const edit of [{subject:'Revised'}, {body:'Changed'}, {group:{}}, {accounts:['releaseAdmin','member']}, {draft:randomUUID()}])
+    await deny(f.send(plan.preview, edit), 409);
+  await deny(f.send(plan.preview, {}, {uid:'staff'}));
+  await f.application('member').update({decidedAt:new Date(f.now() + 3000)});
+  await deny(f.send(plan.preview), 409);
+  const fresh = await f.preview();
+  await f.start('member');
+  await deny(f.send(fresh.preview), 409);
+  assert.equal((await f.campaigns.get()).size, 0);
+  assert.equal(f.sent.length, 0);
+});
+
+test('a confirmed group email queues once, uses verified individual addresses and skips obsolete reminders', async () => {
+  const f = await groupFixture();
+  const {result, plan, campaign, page} = await f.queued();
+  assert.match(campaign.id, /^members-[a-f0-9]{64}$/);
+  assert.deepEqual(page.get('accounts'), ['member','overlap']);
+  assert.equal((await f.release.get()).get('announcementQueued'), undefined);
+  assert.equal(f.jobs.size, 2);
+  assert.equal(f.sent.length, 0);
+  await f.start('overlap');
+  assert.deepEqual(await f.send(plan.preview), result);
+  await deny(f.send(plan.preview, {body:'New text'}), 409);
+  assert.equal((await f.ref.collection('operations').get()).size, 1);
+  assert.equal(await f.deliver('overlap'), 'suppressed');
+  const [id, {job}] = [...f.jobs.entries()].find(([,v])=>v.job.uid === 'member');
+  assert.deepEqual(JSON.parse(Buffer.from(taskDefinition(id,job).httpRequest.body, 'base64')), job);
+  assert.equal(await f.deliver('member'), 'submitted');
+  assert.equal(await f.deliver('member'), 'ignored');
+  assert.equal(await deliverBatchMail(db, {...job,uid:'releaseAdmin'}, f.services), 'ignored');
+  assert.equal(f.sent.length, 1);
+  const audit = (await db.doc('emailLog/' + id).get()).data();
+  assert.equal(audit.recipient, 'member@example.test');
+  assert.equal(audit.templateId, 5);
+  assert.equal(audit.kind, 'member-email');
+  assert.equal(audit.subject, f.draft.subject);
+  assert.ok(audit.text.includes(f.draft.body));
+  assert.match(audit.html, /Hi everyone,<br><br>Try &lt;five&gt;/);
+  assert.doesNotMatch(audit.html, /<five>|overlap|example\.test/);
+});
+
+test('member mail rechecks consent, status, milestones and sender authorization at dispatch', async () => {
+  for (const change of [
+    f => f.finish('member'),
+    f => f.application('member').update({revokedAt:new Date()}),
+    f => f.application('member').update({decidedAt:new Date(f.now()+5000)}),
+    f => f.settings.update({memberEmailsEnabled:false}),
+    f => db.doc('projectAdmins/' + f.user.uid).delete(),
+  ]) {
+    const f = await groupFixture();
+    await f.queued();
+    await change(f);
+    assert.equal(await f.deliver('member'), 'suppressed');
+    assert.equal(f.sent.length, 0);
+  }
+});
+
+test('large selections use private roster pages and retain precisely the chosen milestone', async () => {
+  const f = await groupFixture();
+  const accounts = Array.from({length:205}, (_, i) => 'person-' + i);
+  const batch = db.batch();
+  for (const id of accounts) batch.set(f.application(id), f.accepted);
+  await batch.commit();
+  const input = { accounts, group: {reviewed:false} };
+  const plan = await f.preview(input);
+  const results = await Promise.all([f.send(plan.preview, input), f.send(plan.preview, input)]);
+  assert.deepEqual(results[0], results[1]);
+  const [campaign] = (await f.campaigns.get()).docs;
+  const pages = await campaign.ref.collection('pages').get();
+  assert.equal(pages.size, 6);
+  assert.deepEqual(pages.docs.flatMap(page => page.get('accounts')), accounts.sort());
+  assert.equal((await f.ref.collection('operations').get()).size, 1);
+  assert.ok(pages.docs.at(-1).get('schedule')[0] > f.now());
+  assert.equal(f.sent.length, 0);
+});
 
 test('batch email requires release authority and a current preview. It never sends on release or preview', async () => {
   const f = await fixture();

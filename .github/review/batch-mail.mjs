@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { deliverNotice } from './approval-mail.mjs';
-import { approvedMember, batchNotice } from './mail-template.mjs';
+import { approvedMember, batchNotice, memberNotice } from './mail-template.mjs';
+import { matchesMilestones } from './requirements.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 // A batch of photos has exactly one announcement. An account with several
 // roles still owns just one receipt and one named task for this release.
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const pagePath =
-  /^projects\/([a-z0-9][a-z0-9-]{0,79})\/tasks\/([a-z0-9_-]{1,80})\/batchAnnouncements\/([a-f0-9]{2})\/pages\/(0|[1-9]\d{0,7})$/;
+  /^projects\/([a-z0-9][a-z0-9-]{0,79})\/tasks\/([a-z0-9_-]{1,80})\/batchAnnouncements\/([a-f0-9]{2}|members-[a-f0-9]{64})\/pages\/(0|[1-9]\d{0,7})$/;
 const campaignPath = ({ project, task, batch }) =>
   'projects/' + project + '/tasks/' + task + '/batchAnnouncements/' + batch;
 export function batchMailId(job) {
@@ -52,6 +53,35 @@ export async function queueBatchPage(db, path, enqueue, now = Date.now) {
   return 'queued';
 }
 
+// Unlike a release, a hand-written email is only for the selected members.
+// A queued reminder may become obsolete while waiting for a quota slot.
+async function prepareMemberEmail({ db, tx, root, campaign, source, claim, job, id, data }) {
+  if (!approvedMember(data)) return null;
+  const { task, project, uid } = job;
+  const ref = root.collection('tasks').doc(task);
+  const [notice, roster, prior, current] = await tx.getAll(campaign, source, claim, ref);
+  const original = notice.data();
+  const index = roster.get('accounts')?.indexOf(uid);
+  if (original?.kind !== 'member-email' || !(index >= 0) ||
+      !roster.get('approvals')?.[index]?.isEqual(data.decidedAt) ||
+      (prior.exists && prior.get('id') !== id)) return null;
+  const { group, actor, model } = original;
+  const [admin, receipt, totals] = await Promise.all([
+    tx.get(db.collection('projectAdmins').doc(actor)),
+    group.onboarded !== undefined && tx.get(ref.collection('acknowledgements').doc(uid)),
+    group.reviewed !== undefined && tx.get(ref.collection('totals').doc(uid)),
+  ]);
+  if (!admin.exists || !matchesMilestones({ root, ref }, current.data(), group,
+    receipt && receipt.data(), totals && totals.data())) return null;
+  const copy = memberNotice(project, model.subject, model.intro);
+  if (!copy || !isDeepStrictEqual(copy.model, model) || !isDeepStrictEqual(copy.message, original.message)) return null;
+  return {
+    message: copy.message,
+    claim: prior.exists ? null : claim,
+    metadata: { kind: 'member-email', templateId: 5, task, campaign: campaign.id, announcedBy: actor },
+  };
+}
+
 export async function deliverBatchMail(db, job, services) {
   const id = batchMailId(job);
   const { project, task, batch, uid, page } = job;
@@ -70,8 +100,12 @@ export async function deliverBatchMail(db, job, services) {
     log,
     campaign,
     async prepare({ tx, data, config, address }) {
-      if (config.batchAnnouncementsEnabled !== true) return null;
       const claim = campaign.collection('addresses').doc(digest(address.toLowerCase()));
+      if (batch.startsWith('members-')) {
+        if (config.memberEmailsEnabled !== true) return null;
+        return prepareMemberEmail({ db, tx, root, campaign, source, claim, job, id, data });
+      }
+      if (config.batchAnnouncementsEnabled !== true) return null;
       const [notice, release, admin, reviewer, prior, roster] = await tx.getAll(
         campaign,
         root.collection('tasks').doc(task).collection('batches').doc(batch),

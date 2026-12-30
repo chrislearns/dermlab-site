@@ -173,4 +173,25 @@
 .online-filter:disabled{background:none;color:var(--muted);border-color:var(--rule)}
 .online-filter:disabled::before{display:none}
 .online-filter[hidden],.online-badge[hidden]{display:none}
+.member-email-open{width:100%;min-height:44px;margin:0 0 16px;border:1px solid #ff95666b;border-radius:24px;font-size:15px;font-weight:540;letter-spacing:-.015em;color:#ffba97;background:#ff79510d}
+.member-email-open:is(:hover,:focus-visible){background:#ff795120;border-color:var(--accent)}
+.member-email details{border-block:1px solid var(--rule);font-size:15px}
+.member-email summary{cursor:pointer;color:#ffba97;line-height:1.4;padding:13px 0}
+.member-email ul{list-style:none;margin:0 0 14px;padding:0;max-height:140px;overflow:auto;overscroll-behavior:contain;line-height:1.65;color:var(--muted)}
+#members-dialog .member-email :is(input,textarea){width:100%;padding:12px 15px;border-radius:14px;border:1px solid #ffffff36;background:#100f0f;color:var(--ink);font:400 16px/1.45 DM,Arial,sans-serif}
+#members-dialog .member-email :is(input,textarea):focus{outline:none;border-color:var(--accent)}
+.member-email textarea{resize:vertical;min-height:128px}
+.member-email textarea::placeholder{color:#bcb7b2}
+.member-email-fields small,.member-email-status{display:block;color:var(--muted);font-size:14px;line-height:1.5;letter-spacing:0;margin:10px 0 0}
+.member-email-status:empty{display:none}
+.member-email-actions{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap;margin-top:22px}
+.member-email-actions .primary{margin:0;max-width:100%}
+.member-email-proof{margin-top:16px;overflow:hidden;border-radius:14px;background:#fff;font:16px/1.55 Arial,Helvetica,sans-serif;letter-spacing:0;color:#211f1c}
+.member-email-proof strong{display:block;padding:14px 6%;background:#131210;color:#fff;font-size:24px;letter-spacing:-1px}
+.member-email-proof strong span{color:#ff7950}
+.member-email-proof h3{font:bold 26px/1.15 Arial,Helvetica,sans-serif;margin:22px 6% 16px;letter-spacing:-.7px}
+.member-email-proof p{color:inherit;margin:14px 6%;font:inherit}
+.member-email-body{white-space:pre-line}
+.member-email-proof>span{display:inline-block;padding:12px 22px;background:#ff855d;color:#1a1411;font-weight:bold;margin:5px 6%;border-radius:30px}
+.member-email-proof small{display:block;border-top:1px solid #eeeae4;padding:14px 6%;font-size:13px;color:#726d68}
 @media(max-width:450px){#members-dialog .member-filters h2{font-size:29px;gap:7px}.online-filter{font-size:12px;padding:6px 10px}.member-count{font-size:14px;padding:6px 9px}}

@@ -1,6 +1,7 @@
 import { feedbackSettings } from './feedback.mjs?v=3';
 import { acceptanceLabel, compareMembers, memberOrder } from './member-order.mjs?v=1';
-import { memberFlow } from './member-flow.mjs?v=2';
+import { memberFlow } from './member-flow.mjs?v=3';
+import { composeMemberEmail } from './member-email.mjs?v=1';
 import { locationLabel, states, countries } from './location.mjs?v=1';
 import { types } from './qualification.mjs?v=19';
 import { displayPhone } from './phone.mjs?v=1';
@@ -66,7 +67,11 @@ async function request(user, data, signal, url=endpoint) {
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  if (!response.ok) throw Object.assign(new Error('Member unavailable'), {status: response.status});
+  if (!response.ok) {
+    const feedback = [400,409].includes(response.status) && ['previewMemberEmail','sendMemberEmail'].includes(data.action)
+      ? (await response.json().catch(() => ({}))).error : undefined;
+    throw Object.assign(new Error('Member unavailable'), {status: response.status, feedback});
+  }
   return response.json();
 }
 
@@ -566,7 +571,9 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
     const flow = el('section', '', 'member-flow');
     flow.setAttribute('aria-label', 'Onboarding and reviews');
     flow.hidden = true;
-    directory.append(heading,flow,search,label,state,list,tools);
+    const email = button('', null, 'member-email-open');
+    email.hidden = true;
+    directory.append(heading,flow,email,search,label,state,list,tools);
     const profile = el('section');
     profile.hidden = true;
     const back = button('← Members', returnToList);
@@ -577,7 +584,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
     dialog.showModal();
     let cursor, loading=false, failed=false, focusRow, scrollTop=0;
     const entries = new Map();
-    let tracked = false;
+    let tracked = false, canEmail = false;
     let stage;
     const matchesFilters = item => (!onlineOnly || item.online) && (!type.value || item.role === type.value) &&
       (!residence.value || item.residence === residence.value);
@@ -587,6 +594,33 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
         stage = selection;
         paint();
       }, stage);
+    }
+    function compose(rows) {
+      if (!active() || !canEmail || !tracked || !rows.length || directory.hidden) return;
+      const previous = dialog.scrollTop;
+      const filters = [
+        stage?.title, type.value && type.selectedOptions[0].label,
+        residence.value && residence.selectedOptions[0].label,
+        onlineOnly && 'Online', search.value.trim() && '“' + search.value.trim() + '”',
+      ].filter(Boolean);
+      directory.hidden = true;
+      const editor = el('section', '', 'member-email');
+      dialog.append(editor);
+      dialog.scrollTop = 0;
+      composeMemberEmail({
+        editor, dialog, el, button,
+        people:rows.map(person => ({id:person.id, name:fullName(person)})),
+        label:filters.join(' · ') || 'All approved members', group:stage?.group || {},
+        call:fields=>read(fields,signal), current:()=>active() && editor.isConnected, close,
+        done:()=>{
+          editor.remove();
+          directory.hidden = false;
+          drawFlow();
+          paint();
+          dialog.scrollTop = previous;
+          (email.hidden ? search : email).focus({preventScroll:true});
+        },
+      });
     }
     // Request only recent activity while this directory is visible. The
     // directory grant is verified again on every page of each refresh.
@@ -738,6 +772,8 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
     function paint() {
       refresh.disabled = loading;
       retry.hidden = !failed;
+      email.hidden = true;
+      email.onclick = null;
       // A page follows document IDs. It cannot establish the first name or newest acceptance.
       if (loading || failed) {
         state.textContent = failed ? 'Could not load members. Try again.' : 'Loading members…';
@@ -755,6 +791,11 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
       const rows = [...entries.values()]
         .filter(item => matchesFilters(item) && (!stage || stage.test(item)) && item.match.includes(query))
         .sort(compareMembers(sort.value));
+      if (tracked && canEmail && rows.length) {
+        email.hidden = false;
+        email.textContent = (filtering ? 'Email selected members' : 'Email all members') + ' (' + rows.length.toLocaleString() + ')';
+        email.onclick = () => compose(rows);
+      }
       list.classList.toggle('by-acceptance', sort.value === 'newest' || sort.value === 'oldest');
       if (list.children.length !== rows.length || rows.some((item,i)=>item.row !== list.children[i])) {
         const focused = list.contains(document.activeElement) && document.activeElement;
@@ -774,6 +815,7 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
         const result = await read({after:cursor}, signal);
         if (!active()) return;
         tracked = !site && result.tracking === true;
+        if (!cursor) canEmail = tracked && result.canEmailMembers === true;
         for (const person of result.members) {
           const name = fullName(person);
           const subtitle = [role(person.role,person.other),person.institution].filter(Boolean).join(' · ');

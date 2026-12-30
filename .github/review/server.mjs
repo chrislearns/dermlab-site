@@ -96,13 +96,13 @@ export function authentication(auth, request = fetch) {
   };
 }
 
-async function parse(req, plainObject = false) {
+async function parse(req, plainObject = false, members = false) {
   requireThat(req.headers['content-type']?.split(';')[0] === 'application/json', 415, 'JSON required');
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    requireThat(size <= 8192, 413, 'Request too large');
+    requireThat(size <= (members ? 416 * 1024 : 8192), 413, 'Request too large');
     chunks.push(chunk);
   }
   let input;
@@ -113,6 +113,8 @@ async function parse(req, plainObject = false) {
   }
   if (plainObject) {
     requireThat(input && typeof input === 'object' && !Array.isArray(input), 400, 'Invalid request');
+    requireThat(size <= 8192 || (members && ['previewMemberEmail', 'sendMemberEmail'].includes(input.action)),
+      413, 'Request too large');
     return input;
   }
   requireThat(
@@ -207,7 +209,7 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
           await log(req.method === 'POST' ? 'profilePhotoSaved' : 'profilePhotoRemoved');
         return;
       }
-      const input = await parse(req, members || directory || record || messages);
+      const input = await parse(req, members || directory || record || messages, members);
       if (messages) {
         const result=await extras.messaging(user,input);
         if (['sendFeedback','stopFeedback'].includes(input.action)) await log(input.action,input.project);
@@ -226,6 +228,7 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       }
       if (members) {
         const result = await memberHandler(user, input);
+        if (['previewMemberEmail', 'sendMemberEmail'].includes(input.action)) await log(input.action, input.project);
         if (!input.portraits && !input.action) await log(input.member ? 'memberProfile' : 'memberList', input.project);
         res.end(JSON.stringify(result));
         return;
