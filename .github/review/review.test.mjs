@@ -3292,7 +3292,9 @@ test('finalized feedback serves only the selected member’s active decisions an
   assert.equal((await page({filter:'higherTier'})).rows.length,0);
   const [personal]=(await f.call('a','feedback')).rows;
   assert.equal(personal.path,undefined);
-  assert.deepEqual(Object.keys(personal).sort(),['answer','at','final','higherTier','revision','sameTier','vote']);
+  assert.deepEqual(Object.keys(personal).sort(),['answer','at','final','revision','sameTier','scope','vote']);
+  assert.equal(personal.scope,'tier');
+  assert.equal(personal.final,'no');
   assert(!JSON.stringify(row).includes(f.uid('d')));
   assert(!JSON.stringify(personal).includes(f.uid('a')));
   const pick={vote:row.vote,revision:row.revision};
@@ -3346,6 +3348,35 @@ test('sampled first-tier overturns wait for finalization and stay distinct from 
   assert.equal(upper.path.length,6);
   assert.deepEqual(upper.path.map(entry=>entry.final || null),[null,null,null,'yes',null,'no']);
   assert.equal((await f.admin('feedback',{member:f.uid('resident')})).rows.length,0);
+  // Both a and b voted in Tier 1, which decided Yes. The later No must
+  // neither replace that result nor put b in the personal overturn list.
+  const [own]=(await f.call('a','feedback',{filter:'all'})).rows;
+  assert.deepEqual(own,{vote:same.vote,revision:same.revision,at:same.at,scope:'tier',
+    answer:'no',final:'yes',sameTier:'yes'});
+  await (await feedbackControl(f,'b')).set(true);
+  for (const filter of ['all','sameTier']) {
+    assert.deepEqual(await f.call('b','feedback',{filter}),{rows:[],next:null});
+  }
+  await rejects(f.call('b','feedback',{filter:'higherTier'}));
+  await rejects(f.call('b','feedback',{after:upper.vote}),409);
+  for (const action of ['feedbackCheck','feedbackImage'])
+    await rejects(f.call('b',action,{vote:upper.vote,revision:upper.revision}),409);
+  await f.ref.parent.parent.update({name:'Feedback project'});
+  const chat=messaging(db,f.clock,{projects:f.projects,store:f.store});
+  const share=async(name,{vote,revision})=>{
+    const {entry}=await chat({uid:f.uid('admin'),email:'admin@example.test',email_verified:true},
+      {action:'sendFeedback',project:f.project,peer:f.uid(name),requestId:randomUUID(),text:'Review',
+        feedback:{task:'relevance',items:[{vote,revision}]}});
+    const message={peer:f.uid('admin'),entry:entry.id};
+    return (await f.call(name,'feedback',{message})).rows[0];
+  };
+  assert.deepEqual(await share('a',same),own);
+  assert.deepEqual(await share('b',upper),{vote:upper.vote,revision:upper.revision,at:upper.at,
+    scope:'tier',answer:'yes',final:'yes',sameTier:null});
+  const [middle]=(await f.admin('feedback',{member:f.uid('resident'),filter:'no'})).rows;
+  assert.equal((await share('resident',middle)).final,null);
+  const [last]=(await f.admin('feedback',{member:f.uid('attending'),filter:'no'})).rows;
+  assert.equal((await share('attending',last)).final,'no');
 });
 
 test('operator decision filters use the original answer, pin open paths and keep the member view scoped',async()=>{
@@ -3415,7 +3446,9 @@ test('operator decision history separates credit-only answers from tier results 
   const message={peer:f.uid('admin'),entry:entry.id};
   const [personal]=(await f.call('a','feedback',{message})).rows;
   assert.equal(personal.answer,'unsure');
-  assert.equal(personal.final,'yes');
+  assert.equal(personal.final,null);
+  assert.equal(personal.scope,'tier');
+  assert.equal(personal.higherTier,undefined);
   assert.equal(personal.path,undefined);
   const fields={vote:personal.vote,revision:personal.revision};
   assert.equal((await f.call('a','feedbackImage',{message,...fields})).toString(),'fixture');
