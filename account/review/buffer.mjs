@@ -1,12 +1,12 @@
 // One buffer per signed-in review page. No storage, persistent URLs, or
 // speculative navigation. Only the server can unlock an upcoming preview.
 const historySize = 5;
-const lookahead = 2;
 const receiptLength = 36;
 const ivLength = 12;
 const tagLength = 16;
 
 export function previewBuffer(request) {
+  let lookahead = 2;
   const past = new Map();
   let ahead = new Map();
   let held, refresh, cleanup, plan;
@@ -77,6 +77,7 @@ export function previewBuffer(request) {
   }
 
   async function start(lease) {
+    lookahead = lease.three ? 3 : 2;
     clearTimeout(refresh);
     activeLease = null;
     plan?.abort();

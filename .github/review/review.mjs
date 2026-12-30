@@ -89,8 +89,7 @@ function servedTier(s, person, item) {
   return firstTier;
 }
 
-function assign(tx, ctx, s, item, session, previous, { unlock, reuse } = {}) {
-  conflict(allowed(s, previous, item, item.tier));
+function reserve(tx, ctx, s, item, served) {
   const now = ctx.clock();
   const until = now + lifetime;
   const lease = { uid: ctx.user.uid, token: randomUUID(), until };
@@ -100,12 +99,17 @@ function assign(tx, ctx, s, item, session, previous, { unlock, reuse } = {}) {
     until,
     epoch: item.epoch,
     tier: item.tier,
-    served: !!(unlock || reuse),
+    served,
   };
   const leases = [...item.leases.filter((l) => l.until > now), lease];
   const ready = availability(item, leases, now);
   setReady(tx, s, item.slot, ready);
   tx.update(imageRef(s, item.id), { leases, ready });
+  return current;
+}
+function assign(tx, ctx, s, item, session, previous, { unlock, reuse } = {}) {
+  conflict(allowed(s, previous, item, item.tier));
+  const current = reserve(tx, ctx, s, item, !!(unlock || reuse));
   const person = { ...previous, [sessionKey(s)]: { ...session, current } };
   if (current.served) person.firstTier = servedTier(s, person, item);
   if (person[bufferKey(s)])
@@ -151,7 +155,7 @@ async function withCaption(ctx, input, lease) {
       const batch = lease.batch ?? input.batch;
       const state = await scope(ctx, tx, input.admin, false, batch);
       validate(state, { ...input, batch });
-      const { item } = await loadLease(tx, ctx, state, lease);
+      const { item } = await imageAccess(tx, ctx, state, lease);
       conflict(item.id === id && item.tier >= 2);
     }, { readOnly: true });
   }
@@ -236,7 +240,7 @@ function undoLookup(tx, ctx, s, person) {
   const batches = new Map([[s.batch?.id, { state: s, person }]]);
   return async (recent) => {
     for (const [index, entry] of recent.entries()) {
-      if (!entry) continue; // A late credit occupies a slot but cannot be reversed.
+      if (!entry || entry.late) continue; // Late credits occupy a slot but cannot be reversed.
       if (!batches.has(entry.batch)) {
         const ref = batchRef(ctx, entry.batch);
         const batch = (await tx.get(ref)).data();
@@ -268,9 +272,16 @@ function undoFields(target, batch) {
 // switches to the separate admin adjudication role or changes the tier policy.
 const queueModes = { tier1: 1, fresh: 1, confirmation: 1, tier2: 2, tier3: 3 };
 const adminGrant = (tx, ctx) => tx.get(ctx.db.collection('projectAdmins').doc(ctx.user.uid));
-async function queueOptions(tx, ctx, s, input) {
-  if (input.admin || input.action !== 'info' || s.tierAccess?.visible === false ||
-      !(await adminGrant(tx, ctx)).exists) return {};
+const desktopOperator = (ctx, grant) =>
+  ctx.user.activityDevice === 'computer' && grant.get('canBrowseSiteMembers') === true;
+const viewTotals = (ctx, uid) => ctx.ref.collection('viewAccuracy').doc(uid);
+async function queueOptions(tx, ctx, s, input, recent) {
+  if (input.admin || input.action !== 'info') return {};
+  const grant = await adminGrant(tx, ctx);
+  if (!grant.exists) return {};
+  const beta = desktopOperator(ctx, grant) ? { threePhoto: true, rows: rowHistory(recent),
+    accuracy: (await tx.get(viewTotals(ctx,ctx.user.uid))).data() || {} } : {};
+  if (s.tierAccess?.visible === false) return beta;
   const tiers = new Set(s.tiers);
   const others = openBatches(s.task).filter(id => id !== s.batch?.id);
   if (others.length && input.acrossBatches) {
@@ -281,7 +292,7 @@ async function queueOptions(tx, ctx, s, input) {
         for (const tier of eligibleTiers(s.definition, batch, s.role, s.tierAccess)) tiers.add(tier);
     }
   }
-  return { adminQueues: Object.keys(queueModes).filter(key => tiers.has(queueModes[key])) };
+  return { ...beta, adminQueues: Object.keys(queueModes).filter(key => tiers.has(queueModes[key])) };
 }
 
 async function queueChoice(tx, ctx, input) {
@@ -319,7 +330,7 @@ async function info(ctx, input) {
     }
     return {
       tasks: ctx.tasks,
-      ...await queueOptions(tx, ctx, s, input),
+      ...await queueOptions(tx, ctx, s, input, recent),
       bufferSize,
       personalTierCounts: true,
       commentsEnabled: true,
@@ -830,12 +841,15 @@ async function image(ctx, input) {
   async function check(served = false) {
     return ctx.db.runTransaction(async (tx) => {
       const s = await scope(ctx, tx, input.admin, false, input.batch);
-      validate(s, input);
-      const { item, session, person } = await loadLease(tx, ctx, s, input);
-      if (served && !session.current.served) {
+      validate(s, input, !!input.historyRow);
+      const { item, session, person, companion } = await imageAccess(tx, ctx, s, input);
+      if (served && session && !(companion || session.current).served) {
         // A reservation or failed download alone must not restrict future assignments.
         const firstTier = servedTier(s, person, item);
-        tx.update(participant(s, ctx), { firstTier, [sessionKey(s) + '.current.served']: true });
+        if (companion) {
+          companion.served = true;
+          tx.update(participant(s, ctx), { firstTier, 'review.parked': session.parked });
+        } else tx.update(participant(s, ctx), { firstTier, [sessionKey(s) + '.current.served']: true });
       }
       return item;
     });
@@ -865,6 +879,17 @@ function updateTotals(tx, ctx, vote, oldResult, newResult) {
     if (delta) change[key] = FieldValue.increment(delta);
   }
   if (Object.keys(change).length) tx.set(totalRef(ctx, vote.uid), change, { merge: true });
+  // Replay also runs on later decisions, withdrawals and invalidations.
+  // Historic untagged votes and admin adjudications aren't part of this comparison.
+  if (vote.role === 'admin' || !vote.reviewView || !['yes','no'].includes(vote.answer)) return;
+  const judged = r => r?.counted !== false && ['yes','no'].includes(r?.final);
+  const matched = r => judged(r) && r.final === vote.answer;
+  const delta = test => Number(test(newResult)) - Number(test(oldResult));
+  const total = delta(judged), correct = delta(matched);
+  if (total || correct) tx.set(viewTotals(ctx, vote.uid), {
+    [vote.reviewView + 'Judged']: FieldValue.increment(total),
+    [vote.reviewView + 'Matches']: FieldValue.increment(correct),
+  }, { merge: true });
 }
 
 // Keep the ledger, counters, reversible exclusion and append-only event in the
@@ -1045,6 +1070,274 @@ async function warmCandidates(tx, ctx, s, person, issued, input) {
   }
 }
 
+// A row extends the current assignment, never the reviewer's permissions.
+// Extra slots use parked leases so single-photo clients can resume them too.
+async function requireDesktop(tx, ctx, input) {
+  requireThat(!input.admin && desktopOperator(ctx, await adminGrant(tx, ctx)));
+}
+function companions(session) {
+  return (session.rowTokens || []).map(token => {
+    const held = parked(session).find(entry => entry.token === token);
+    conflict(held && !held.replaces);
+    return held;
+  });
+}
+async function openRow(ctx, input) {
+  const extras = await ctx.db.runTransaction(async tx => {
+    await requireDesktop(tx, ctx, input);
+    const s = await scope(ctx, tx, false, false, input.batch);
+    validate(s, input);
+    s.queue = await queueChoice(tx, ctx, input);
+    const { person, session, item } = await loadLease(tx, ctx, s, input);
+    conflict(matchesQueue(s, item));
+    const tier = session.current.tier;
+    const held = parked(session).filter(entry => entry.until > ctx.clock());
+    const chosen = [];
+    const skip = new Set([item.id]);
+    // A pending single-photo correction should be answered separately.
+    if (!session.replaces) {
+      for (const lease of held) {
+        if (lease.tier !== tier || lease.replaces || skip.has(lease.photo)) continue;
+        const candidate = (await tx.get(imageRef(s, lease.photo))).data();
+        if (!leased(candidate, lease, ctx.user.uid, ctx.clock()) || lease.epoch !== candidate.epoch ||
+            candidate.tier !== tier || !allowed(s, person, candidate, tier) || !matchesQueue(s, candidate)) continue;
+        chosen.push({ item: candidate, lease });
+        skip.add(candidate.id);
+        if (chosen.length === 2) break;
+      }
+      if (chosen.length < 2) {
+        const preferred = downloaded(s, ctx, person, input);
+        for await (const hint of candidates(ctx, { ...s, tiers: [tier] }, person, preferred)) {
+          if (skip.has(hint.photo)) continue;
+          const candidate = (await tx.get(imageRef(s, hint.photo))).data();
+          if (!eligible(ctx, s, person, candidate, hint)) continue;
+          chosen.push({ item: candidate, unlock: hint.ticket?.until > ctx.clock() ? hint.ticket : null });
+          skip.add(candidate.id);
+          if (chosen.length === 2) break;
+        }
+      }
+    }
+    const slots = [], result = [];
+    for (const { item, lease, unlock } of chosen) {
+      const slot = lease || reserve(tx, ctx, s, item, !!unlock);
+      slots.push(slot);
+      const out = publicLease(s, slot, item);
+      out.rowToken = session.current.token;
+      if (unlock) {
+        person.firstTier = servedTier(s, person, item);
+        out.preview = { id: unlock.id, key: unlock.key };
+      }
+      result.push(out);
+    }
+    session.rowTokens = slots.map(slot => slot.token);
+    session.parked = [...slots, ...held.filter(entry => !skip.has(entry.photo))];
+    person.reviewBuffer = buffered(s, ctx, person).filter(t => !skip.has(t.photo));
+    tx.set(participant(s, ctx), person);
+    return result;
+  });
+  return { extras: await Promise.all(extras.map(lease => withCaption(ctx, input, lease))) };
+}
+
+function rowHistory(recent) {
+  const rows = new Map();
+  for (const entry of recent)
+    if (entry?.row) rows.set(entry.row, { historyRow: entry.row, batch: entry.batch });
+  return [...rows.values()];
+}
+
+// A reopened row is a read-only snapshot until the reviewer submits edits.
+// Check the immutable receipt, active ledger and ten-vote window on every access.
+async function readRow(tx, ctx, s, input, person, recent) {
+  const row = guardInput(input.historyRow, /^[a-f0-9]{64}$/);
+  conflict(recent.some(e => e?.row === row && e.batch === input.batch));
+  const ids = (await tx.get(ctx.ref.collection('requests').doc(row))).data()?.response?.ids;
+  conflict(ids?.length && ids.length <= 3);
+  const votes = (await tx.getAll(...ids.map(id => voteRef(ctx, id)))).map(doc => doc.data());
+  conflict(votes.every((v, i) => v?.uid === ctx.user.uid && v.batch === s.batch.id &&
+    v.version === s.batch.version && v.reviewView === 'three' && v.column === i + 1));
+  const items = await tx.getAll(...votes.map(v => imageRef(s, v.photo)));
+  return votes.map((vote, i) => {
+    const item = items[i].data();
+    const available = vote.active && allowed(s, person, item, vote.tier) &&
+      recent.some(e => e?.row === row && e.vote === vote.id);
+    const editable = available && vote.counted && item.latest === vote.id && item.votes.at(-1)?.id === vote.id;
+    const text = item.comments?.find(c => c.id === vote.id)?.text || '';
+    return { item, vote, available, editable, text };
+  });
+}
+async function readHistory(tx, ctx, s, input) {
+  const [member, totals] = await tx.getAll(participant(s, ctx), totalRef(ctx, ctx.user.uid));
+  const recent = totals.data()?.reviewLast?.recent || [];
+  return readRow(tx, ctx, s, input, member.data(), recent);
+}
+async function reopenRow(ctx, input) {
+  return ctx.db.runTransaction(async tx => {
+    await requireDesktop(tx, ctx, input);
+    const s = await scope(ctx, tx, false, false, input.batch);
+    validate(s, input, true);
+    const entries = await readHistory(tx, ctx, s, input);
+    return { cards: entries.map(({ vote, available, editable, text }) => ({
+      historyRow: input.historyRow, column: vote.column, answer: vote.answer,
+      locked: !editable, available, comment: available ? text : '',
+      ...(showsTier(s) ? { reviewTier: vote.tier } : {}),
+    })), until: ctx.clock() + lifetime };
+  }, { readOnly: true });
+}
+async function imageAccess(tx, ctx, s, input) {
+  if (!input.historyRow && !input.rowToken) return loadLease(tx, ctx, s, input);
+  await requireDesktop(tx, ctx, { admin: s.role === 'admin' });
+  if (input.historyRow) {
+    const entries = await readHistory(tx, ctx, s, input);
+    const entry = entries.find(({ vote }) => vote.column === input.column);
+    conflict(entry?.available);
+    return { item: entry.item };
+  }
+  const person = (await tx.get(participant(s, ctx))).data();
+  const session = person?.review;
+  conflict(session?.current?.token === input.rowToken && session.current.until > ctx.clock());
+  const companion = companions(session).find(slot => slot.token === input.token);
+  conflict(companion && companion.tier === session.current.tier);
+  const item = (await tx.get(imageRef(s, companion.photo))).data();
+  conflict(item.tier === companion.tier && item.epoch === companion.epoch &&
+    allowed(s, person, item, companion.tier) && leased(item, companion, ctx.user.uid, ctx.clock()));
+  return { item, person, session, companion };
+}
+
+const rowView = (row, column) => ({ reviewView: 'three', row, column });
+function rowChoices(input, editing) {
+  requireThat(Array.isArray(input.cards) && input.cards.length >= 1 && input.cards.length <= 3,
+    400, 'Select up to three photos.');
+  return input.cards.map((card, i) => {
+    requireThat(['yes','no','unsure'].includes(card?.answer) && (editing
+      ? [1,2,3].includes(card.column) && (!i || card.column > input.cards[i-1].column)
+      : typeof card.token === 'string'), 400, 'Invalid photo or answer.');
+    return { ...(editing ? { column: card.column } : { token: card.token }),
+      answer: card.answer, comment: commentText(card.comment) };
+  });
+}
+async function checkRowVotes(tx, ctx, s, person, cards) {
+  const session = person?.review;
+  conflict(session?.rowTokens && session.current);
+  const slots = [session.current, ...companions(session)];
+  conflict(slots.length === cards.length && slots.every((slot, i) =>
+    slot.served && slot.token === cards[i].token && slot.until > ctx.clock()));
+  const items = await tx.getAll(...slots.map(slot => imageRef(s, slot.photo)));
+  const entries = [];
+  for (const [i, slot] of slots.entries()) {
+    const item = items[i].data();
+    conflict(allowed(s, person, item, slot.tier) && !item.votes.some(v => v.uid === ctx.user.uid));
+    let closure;
+    if (item.epoch !== slot.epoch && item.tier !== slot.tier) {
+      closure = (await tx.get(imageRef(s, item.id).collection('transitions').doc(String(slot.epoch)))).data();
+      conflict(closure?.kind === 'vote' && closure.from === slot.tier);
+    } else {
+      conflict(s.batch.status === 'open' && item.epoch === slot.epoch &&
+        item.tier === slot.tier && leased(item, slot, ctx.user.uid, ctx.clock()));
+    }
+    entries.push({ item, slot, closure, replaces: i === 0 ? session.replaces || null : null });
+  }
+  return entries;
+}
+function lateReceipt(ctx, s, item, vote, closure) {
+  return {
+    ...vote, project: ctx.root.id, task: ctx.ref.id, version: s.batch.version,
+    batch: s.batch.id, photo: item.id, revision: s.batch.revision, at: timestamp(),
+    active: true, counted: false, outcome: 'credit-only', closedBy: closure.action,
+    route: 'late', overturns: [], decisionActions: [], higherTier: false, sameTier: false,
+  };
+}
+
+// Reverse and replace in the same transaction. A cancelled edit never affects
+// consensus, comments, scoring, or another reviewer's pending assignment.
+function reverseForEdit(tx, ctx, s, entry, view) {
+  const { item, vote } = entry;
+  const votes = item.votes.slice(0, -1);
+  const id = hash(view.row + '/undo/' + vote.id);
+  const event = { id, kind: 'undo', uid: ctx.user.uid, tier: vote.tier, role: s.role, reverses: vote.id, ...view };
+  reverseComment(tx, imageRef(s, item.id), item, vote.id);
+  const state = record(tx, ctx, s, item, votes, event);
+  logVote(tx, ctx, id, 'undo', false, view);
+  return { ...item, votes, state, latest: id, tier: state.tier, epoch: item.epoch + 1,
+    leases: [], sequence: item.sequence + 1, comments: (item.comments || []).filter(c => c.id !== vote.id) };
+}
+async function saveRow(ctx, input) {
+  const uid = ctx.user.uid;
+  const row = hash(uid + ':' + guardInput(input.requestId, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/));
+  const op = ctx.ref.collection('requests').doc(row);
+  const editing = input.action === 'editRow';
+  const cards = rowChoices(input, editing);
+  const signature = hash(JSON.stringify([input.action, input.batch, input.version, input.questionRevision,
+    input.historyRow, input.queue, cards]));
+  const response = await ctx.db.runTransaction(async tx => {
+    await requireDesktop(tx, ctx, input);
+    const s = await scope(ctx, tx, false, false, input.batch);
+    validate(s, input, true);
+    const [request, member, totals] = await tx.getAll(op, participant(s, ctx), totalRef(ctx, uid));
+    if (request.exists) {
+      conflict(request.get('signature') === signature);
+      return request.get('response');
+    }
+    conflict(input.questionRevision === (s.task.displayQuestion?.revision || 1));
+    let person = member.data();
+    let recent = await recentVotes(tx, ctx, s, totals.data());
+    const entries = editing ? await readRow(tx, ctx, s, input, person, recent)
+      : await checkRowVotes(tx, ctx, s, person, cards);
+    if (editing) {
+      if (cards.some(c => !entries[c.column - 1]?.editable)) return { refreshLocks: true };
+      recent = recent.map(e => e?.row === input.historyRow ? { ...e, row } : e);
+    }
+    // No writes until all slots, locks, and late-credit transitions are verified.
+    const ids = entries.map(e => e.vote?.id);
+    let checkCompletion = false, reopened = false;
+    for (const [i, card] of cards.entries()) {
+      const column = editing ? card.column : i + 1;
+      const entry = entries[column - 1];
+      if (editing && card.answer === entry.vote.answer && card.comment === entry.text) continue;
+      const view = rowView(row, column);
+      const item = editing ? reverseForEdit(tx, ctx, s, entry, view) : entry.item;
+      const id = ids[column - 1] = hash(row + '/vote/' + column);
+      const vote = { id, uid, tier: editing ? entry.vote.tier : entry.slot.tier,
+        role: s.role, answer: card.answer, questionRevision: input.questionRevision, ...view };
+      const late = !!entry.closure;
+      saveComment(tx, imageRef(s, item.id), item, vote, card.comment, late ? 'late' : 'vote');
+      if (late) {
+        const receipt = lateReceipt(ctx, s, item, vote, entry.closure);
+        tx.create(voteRef(ctx, id), receipt);
+        updateTotals(tx, ctx, receipt, null, receipt);
+      } else {
+        vote.route = item.state.route;
+        const state = record(tx, ctx, s, item, [...item.votes, vote], {
+          ...vote, kind: 'vote', replaces: editing ? entry.vote.id : entry.replaces,
+        });
+        if (state.final) checkCompletion = true;
+        else if (s.batch.status === 'complete') reopened = true;
+      }
+      logVote(tx, ctx, id, late ? 'lateVote' : 'vote', !!card.comment, view);
+      const pointer = { batch: input.batch, photo: item.id, vote: id, row, late };
+      if (editing) recent = recent.map(e => e?.vote === entry.vote.id ? pointer : e);
+      else {
+        person = answered(s, person, item.slot, true);
+        recent.unshift(pointer);
+      }
+    }
+    if (reopened) {
+      tx.update(s.ref, { status: 'open', completedAt: null });
+      tx.update(ctx.ref, { openBatches: [...new Set([...openBatches(s.task), s.batch.id])] });
+    }
+    if (!editing) {
+      const pending = parked(person.review).filter(slot => !person.review.rowTokens.includes(slot.token));
+      tx.set(participant(s, ctx), { ...person, review: { current: null, parked: pending } });
+    }
+    recent = recent.slice(0, undoLimit);
+    saveRecent(tx, ctx, s, recent);
+    const result = { ids, rows: rowHistory(recent), checkCompletion };
+    tx.create(op, { signature, response: result, at: timestamp() });
+    return result;
+  });
+  if (response.checkCompletion) await complete(ctx, input.batch);
+  return response;
+}
+
 async function decide(ctx, input) {
   const uid = ctx.user.uid;
   const id = hash(uid + ':' + guardInput(input.requestId, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/));
@@ -1113,7 +1406,7 @@ async function decide(ctx, input) {
       const remaining = recent.slice(index + 1);
       const previous = await lookup(remaining);
       saveRecent(tx, ctx, s, remaining);
-      const event = { id, kind: 'undo', uid, reverses: input.vote, tier, role: s.role };
+      const event = { id, kind: 'undo', uid, reverses: input.vote, tier, role: s.role, reviewView: 'single' };
       reverseComment(tx, imageRef(s, item.id), item, input.vote);
       record(tx, ctx, s, item, item.votes.slice(0, -1), event);
       if (s.batch.status === 'complete') {
@@ -1162,30 +1455,10 @@ async function decide(ctx, input) {
           await tx.get(imageRef(s, item.id).collection('transitions').doc(String(issued.epoch)))
         ).data();
         conflict(closure?.kind === 'vote' && closure.from === issued.tier);
-        const receipt = {
-          id,
-          uid,
-          project: ctx.root.id,
-          task: ctx.ref.id,
-          version: s.batch.version,
-          batch: s.batch.id,
-          photo: item.id,
-          revision: s.batch.revision,
-          at: timestamp(),
-          tier,
-          role: s.role,
-          answer: input.answer,
-          active: true,
-          counted: false,
+        const receipt = lateReceipt(ctx, s, item, {
+          id, uid, tier, role: s.role, answer: input.answer, reviewView: 'single',
           questionRevision: questionRevision ?? null,
-          outcome: 'credit-only',
-          closedBy: closure.action,
-          route: 'late',
-          overturns: [],
-          decisionActions: [],
-          higherTier: false,
-          sameTier: false,
-        };
+        }, closure);
         const remaining = [null, ...recent].slice(0, undoLimit);
         const previous = await undoLookup(tx, ctx, s, person)(remaining);
         saveRecent(tx, ctx, s, remaining);
@@ -1197,7 +1470,7 @@ async function decide(ctx, input) {
           [key]: restored.session,
         });
         response = { vote: null, ...undoFields(previous, input.batch) };
-        logVote(tx,ctx,id,'lateVote',!!comment);
+        logVote(tx,ctx,id,'lateVote',!!comment,{reviewView:'single'});
         tx.create(op, { signature, response, at: timestamp() });
         return response;
       }
@@ -1211,6 +1484,7 @@ async function decide(ctx, input) {
         id,
         uid,
         tier,
+        reviewView: 'single',
         role: s.role,
         route: item.state.route,
         answer: input.answer,
@@ -1239,7 +1513,7 @@ async function decide(ctx, input) {
       response = { vote: id, checkCompletion: !!state.final && !following };
     }
     const { comments, reviewTier, ...receipt } = response;
-    logVote(tx,ctx,id,undo?'undo':'vote',!!comment);
+    logVote(tx,ctx,id,undo?'undo':'vote',!!comment,{reviewView:'single'});
     tx.create(op, { signature, response: receipt, at: timestamp() });
     // The one-time key is returned only on commit, never in the request log.
     return following ? { ...response, next: following } : response;
@@ -1338,6 +1612,13 @@ export function createService({ db, bucket, store = archive, projects = catalog,
         return tierRemaining(ctx, input, tierCache);
       case 'image':
         return image(ctx, input);
+      case 'openRow':
+        return retryClosed(() => openRow(ctx, input));
+      case 'reopenRow':
+        return reopenRow(ctx, input);
+      case 'voteRow':
+      case 'editRow':
+        return retryClosed(() => saveRow(ctx, input));
       case 'prefetch':
         return retryClosed(() => prefetch(ctx, input));
       case 'preview':

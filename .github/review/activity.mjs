@@ -155,13 +155,14 @@ export function logModeration(tx, db, user, project, action, member, requestId) 
   });
 }
 
-export function logVote(tx, ctx, id, action, commented = false) {
+export function logVote(tx, ctx, id, action, commented = false, view = {}) {
   latest(tx, ctx.db, ctx.user.uid);
   // This write and the vote share one commit and one idempotency boundary.
   tx.create(ctx.db.collection('activityLog').doc(hash([ctx.root.id, ctx.ref.id, id].join('/'))), {
     ...fields(ctx.user, 'service', action, ctx.root.id),
     task: ctx.ref.id,
     commented,
+    ...view,
   });
 }
 
@@ -276,7 +277,7 @@ const groups = {
   },
 };
 const labels = new Map(Object.values(groups).flatMap(group => Object.entries(group)));
-const logFields = ['at','action','source','project','commented','device'];
+const logFields = ['at','action','source','project','commented','device','reviewView','column'];
 const pageSize = 30;
 
 // The caller checks the live site directory grant and the selected profile in
@@ -317,7 +318,7 @@ export async function activityPage(tx, log, { member, activity, after, from, unt
   });
   const rows = docs.slice(0,pageSize);
   const events = rows.map(doc => {
-    const {action,source,at,project,commented,device} = doc.data();
+    const {action,source,at,project,commented,device,reviewView,column} = doc.data();
     const origin = ['browser','firebase','service'].includes(source) ? source : 'unknown';
     const reviewed = origin === 'service' && (action === 'vote' || action === 'lateVote');
     return {
@@ -326,6 +327,8 @@ export async function activityPage(tx, log, { member, activity, after, from, unt
       label: labels.get(action) ?? 'Other activity',
       ...(typeof project === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(project) ? {project} : {}),
       ...(reviewed && commented === true ? {commented:true} : {}),
+      ...(origin === 'service' && ['single','three'].includes(reviewView) ? {reviewView,
+        ...(reviewView === 'three' && [1,2,3].includes(column) ? {column} : {})} : {}),
     };
   });
   return {events,next:docs.length > pageSize ? rows.at(-1).id : null};

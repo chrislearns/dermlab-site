@@ -3866,3 +3866,170 @@ test('online dots are scoped to approved members and active project competition 
   assert.deepEqual(await presence('b'),hidden);
   assert.deepEqual(await presence('admin'),shown);
 });
+
+async function desktopFixture(size = 3, sample = [0,0]) {
+  const f = await fixture(sample, size);
+  const grant = db.doc('projectAdmins/' + f.uid('a'));
+  await grant.set({canBrowseSiteMembers:true});
+  await f.release();
+  await f.ack('a');
+  const call = (action, fields = {}, device = 'computer') => f.call('a',action,
+    { batch:'00', version:1, questionRevision:1, ...fields }, {activityDevice:device});
+  const open = async () => {
+    const first = await call('next');
+    const { extras } = await call('openRow',first);
+    const slots = [first,...extras];
+    await Promise.all(slots.map(slot => call('image',slot)));
+    return slots.map(({token}) => ({token,answer:'yes'}));
+  };
+  return {f, grant, call, open};
+}
+
+test('desktop three-photo rows enforce grants, expiry, served slots, order and idempotency',async()=>{
+  const { f, grant, call } = await desktopFixture();
+  assert.equal((await call('info')).threePhoto,true);
+  assert.equal((await call('info',{},'iphone')).threePhoto,undefined);
+  const lead = await call('next');
+  await rejects(call('openRow',lead,'android'));
+  await grant.update({canBrowseSiteMembers:false});
+  await rejects(call('openRow',lead));
+  await grant.update({canBrowseSiteMembers:true});
+  const {extras} = await call('openRow',lead);
+  assert.equal(extras.length,2);
+  assert.deepEqual((await call('openRow',lead)).extras,extras);
+  await rejects(call('image',extras[0],'iphone'));
+  await rejects(call('image',{token:extras[0].token}),409);
+  const slots = [lead,...extras];
+  const fields = {requestId:randomUUID(),cards:slots.map(({token},i)=>({token,answer:['yes','no','unsure'][i]}))};
+  await call('image',lead);
+  await rejects(call('voteRow',fields),409);
+  await Promise.all(extras.map(slot=>call('image',slot)));
+  await rejects(call('voteRow',{...fields,cards:fields.cards.slice(1)}),409);
+  await rejects(call('voteRow',{...fields,cards:fields.cards.toReversed()}),409);
+  await rejects(call('voteRow',fields,'other'));
+  assert.equal((await f.ref.collection('votes').get()).size,0);
+  const result = await call('voteRow',fields);
+  assert.deepEqual(await call('voteRow',fields),result);
+  await rejects(call('voteRow',{...fields,cards:fields.cards.toReversed()}),409);
+  const votes = await f.ref.collection('votes').get();
+  assert.equal(votes.size,3);
+  for(const doc of votes.docs) {
+    const v=doc.data();
+    assert.equal(v.reviewView,'three');
+    assert.equal(v.answer,fields.cards[v.column-1].answer);
+    const log = await db.collection('activityLog').doc(hash([f.project,'relevance',doc.id].join('/'))).get();
+    assert.equal(log.get('reviewView'),'three');
+    assert.equal(log.get('column'),v.column);
+  }
+  await grant.delete();
+  await rejects(call('reopenRow',result.rows[0]));
+  const tail = await desktopFixture(2);
+  const cards = await tail.open();
+  assert.equal(cards.length,2);
+  tail.f.advance(901000);
+  await rejects(tail.call('voteRow',{requestId:randomUUID(),cards}),409);
+});
+
+test('desktop row reopens with answers and locks and rechecks new locks without partial edits',async()=>{
+  const { f, call, open } = await desktopFixture();
+  const cards = await open();
+  cards.forEach(c=>c.comment='Original');
+  const submitted = await call('voteRow',{requestId:randomUUID(),cards});
+  const prior = submitted.rows[0];
+  const first = await call('reopenRow',prior);
+  assert.deepEqual(first.cards.map(c=>c.answer),['yes','yes','yes']);
+  assert.ok(first.cards.every(c=>!c.locked && c.comment==='Original'));
+  await f.vote('b','yes');
+  const locked = await call('reopenRow',prior);
+  assert.equal(locked.cards.filter(c=>c.locked).length,1);
+  assert.equal((await call('image',locked.cards.find(c=>c.locked))).toString(),'fixture');
+  assert.deepEqual((await call('info')).accuracy,{threeJudged:1,threeMatches:1});
+  const single = (await f.ref.collection('viewAccuracy').doc(f.uid('b')).get()).data();
+  assert.deepEqual(single,{singleJudged:1,singleMatches:1});
+  const edits = locked.cards.filter(c=>!c.locked).map(({column})=>({column,answer:'no',comment:'New'}));
+  await f.vote('b','yes');
+  const race = await call('editRow',{...prior,requestId:randomUUID(),cards:edits});
+  assert.equal(race.refreshLocks,true);
+  assert.equal((await f.ref.collection('votes').get()).size,5);
+  const current = await call('reopenRow',prior);
+  const target = current.cards.find(c=>!c.locked);
+  const request = {...prior,requestId:randomUUID(),cards:edits.filter(c=>c.column===target.column)};
+  const edited = await call('editRow',request);
+  assert.deepEqual(await call('editRow',request),edited);
+  const again = await call('reopenRow',edited.rows[0]);
+  assert.equal(again.cards[target.column-1].answer,'no');
+  assert.equal(again.cards[target.column-1].comment,'New');
+  assert.equal((await call('info')).totals.count,3);
+  assert.deepEqual((await call('info')).accuracy,{threeJudged:2,threeMatches:2});
+  const replacement = (await f.ref.collection('votes').doc(edited.ids[target.column-1]).get()).data();
+  assert.equal(replacement.replaces,submitted.ids[target.column-1]);
+  await rejects(call('reopenRow',prior),409);
+});
+
+test('desktop three-photo correction can reopen its own consensus and recompute accuracy',async()=>{
+  const {f,call,open} = await desktopFixture(1);
+  await f.vote('b','yes');
+  const cards = await open();
+  assert.equal(cards.length,1);
+  const submitted = await call('voteRow',{cards,requestId:randomUUID()});
+  assert.equal((await call('info')).status,'complete');
+  assert.equal((await call('reopenRow',submitted.rows[0])).cards[0].locked,false);
+  await call('editRow',{...submitted.rows[0],cards:[{column:1,answer:'unsure'}],requestId:randomUUID()});
+  const info = await call('info');
+  assert.equal(info.status,'open');
+  assert.deepEqual(info.accuracy,{threeJudged:0,threeMatches:0});
+  assert.deepEqual((await f.ref.collection('viewAccuracy').doc(f.uid('b')).get()).data(),
+    {singleJudged:0,singleMatches:0});
+});
+
+test('desktop late votes are recorded once, locked and excluded from accuracy',async()=>{
+  const {f,call,open} = await desktopFixture(1);
+  await f.vote('b','yes');
+  const cards = await open();
+  await f.vote('c','yes');
+  const saved = await call('voteRow',{cards,requestId:randomUUID()});
+  const vote = await f.ref.collection('votes').doc(saved.ids[0]).get();
+  assert.equal(vote.get('counted'),false);
+  assert.equal(vote.get('reviewView'),'three');
+  assert.deepEqual((await call('info')).accuracy,{});
+  assert.equal((await call('reopenRow',saved.rows[0])).cards[0].locked,true);
+});
+
+test('desktop rows yield to higher-tier decisions and count accuracy against the final answer',async()=>{
+  const {f,call,open} = await desktopFixture(1,[100,0]);
+  await f.vote('b','yes');
+  const result = await call('voteRow',{requestId:randomUUID(),cards:await open()});
+  assert.equal((await call('reopenRow',result.rows[0])).cards[0].locked,false);
+  await f.vote('resident','no');
+  assert.equal((await call('reopenRow',result.rows[0])).cards[0].locked,true);
+  const change = await call('editRow',{...result.rows[0],requestId:randomUUID(),cards:[{column:1,answer:'no'}]});
+  assert.equal(change.refreshLocks,true);
+  assert.deepEqual((await call('info')).accuracy,{});
+  await f.vote('attending','no');
+  assert.deepEqual((await call('info')).accuracy,{threeJudged:1,threeMatches:0});
+  assert.equal((await f.admin('history',{vote:result.ids[0]})).verified,true);
+});
+
+test('desktop preloads three, then returns to single review without losing or duplicating any answers',async()=>{
+  const {f,call,open} = await desktopFixture(6);
+  const cards = await open();
+  const {previews} = await call('prefetch',{token:cards[0].token,limit:3});
+  assert.equal(previews.length,3);
+  const ready = await Promise.all(previews.map(async ticket=>
+    (await call('preview',ticket)).subarray(-36).toString('utf8')));
+  await call('voteRow',{requestId:randomUUID(),cards});
+  const lead = await call('next',{ready});
+  const {extras} = await call('openRow',{...lead,ready});
+  assert.deepEqual([lead,...extras].map(e=>e.preview.id).sort(),previews.map(e=>e.id).sort());
+  for (const slot of [lead,...extras]) {
+    const assignment = await call('next');
+    assert.equal(assignment.token,slot.token);
+    await call('image',assignment);
+    await call('vote',{token:assignment.token,answer:'yes',requestId:randomUUID(),reviewView:'three'});
+  }
+  const votes = await f.ref.collection('votes').get();
+  assert.equal(votes.size,6);
+  assert.equal(new Set(votes.docs.map(v=>v.get('photo'))).size,6);
+  assert.equal(votes.docs.filter(v=>v.get('reviewView')==='single').length,3);
+  assert.equal((await call('info')).totals.count,6);
+});
