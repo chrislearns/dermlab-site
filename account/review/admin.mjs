@@ -116,7 +116,11 @@ export function management(call, memberLink) {
   }
 
   function showProgress(snapshot) {
-    const { released, all, queues, live, canRelease } = snapshot;
+    const { released, all, queues, live, canRelease, allTimeReviews } = snapshot;
+    // During rollout an older API may omit the total. Only show a confirmed zero.
+    const hasTotal = Number.isSafeInteger(allTimeReviews) && allTimeReviews >= 0;
+    get('allTimeReviews').hidden = !hasTotal;
+    get('reviewCount').textContent = hasTotal ? count(allTimeReviews) : '';
     showContributions(get('adminContributions'), snapshot.personal);
     const countLabel = count(released.count) + (released.count === 1 ? ' batch released' : ' batches released');
     get('batchTitle').textContent = released.size

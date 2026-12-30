@@ -480,14 +480,18 @@ function batchList(ctx, docs) {
 async function activity(ctx) {
   return ctx.db.runTransaction(async tx => {
     const { task } = await authorize(ctx, tx, true);
-    const [personal, inventory, mail] = await Promise.all([
+    // Each accepted submission has one permanent receipt, including late,
+    // undone and invalidated votes. Retries reuse the original receipt.
+    const [personal, inventory, mail, submissions] = await Promise.all([
       contributions(ctx, tx), tx.get(inventoryQuery(ctx)), tx.get(ctx.db.doc('approvalMail/settings')),
+      tx.get(ctx.ref.collection('votes').count()),
     ]);
     const released = inventory.docs.filter(doc => ['open', 'paused', 'complete'].includes(doc.get('status')));
     const summary = await projectProgress(tx, task, ctx.store.counts, released);
     const { activeVersion, current, staging, extraTiers = [] } = task;
     return {
-      ...summary, personal, batches: batchList(ctx, inventory.docs), tasks: ctx.tasks,
+      ...summary, allTimeReviews: submissions.data().count, personal,
+      batches: batchList(ctx, inventory.docs), tasks: ctx.tasks,
       ...(mail.get('enabled')===true && mail.get('batchAnnouncementsEnabled')===true ? {batchEmail:true} : {}),
       activeVersion, current, staging, extraTiers, browseEnabled: true, parallelReleases: true, processMap: true,
     };

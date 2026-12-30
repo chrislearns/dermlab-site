@@ -185,6 +185,8 @@ test('two simultaneous votes after the first Yes give two credits, one decision,
   assert.equal(rows.filter((v) => v.counted).length, 2);
   const late = rows.find((v) => !v.counted);
   assert.equal(late.outcome, 'credit-only');
+  const submitted = async () => (await f.admin('dashboard', { allReleased: true })).allTimeReviews;
+  assert.equal(await submitted(), 3);
   const board = (await f.call('a','leaderboard')).leaderboard;
   assert.deepEqual(board.leaders.map(row=>row.score),[1,1,1]);
   assert.ok((await f.admin('history', { vote: late.id })).verified);
@@ -198,9 +200,11 @@ test('two simultaneous votes after the first Yes give two credits, one decision,
   const op = randomUUID();
   const correction = await f.undo(winner, final, op);
   assert.deepEqual(await f.undo(winner, final, op), correction);
+  assert.equal(await submitted(), 3);
   assert.deepEqual(await f.submit(winner === 'b' ? 'c' : 'b', 'next'), { cursor: null });
   await f.submit(winner, 'image', correction);
   await f.vote(winner, 'no', correction);
+  assert.equal(await submitted(), 4);
   assert.equal((await f.call(winner, 'info')).totals.count, 1);
   assert.equal((await f.admin('report', { outcome: 'reversed' })).rows[0].reversedBy.length, 64);
 });
@@ -273,6 +277,7 @@ test('a sampled decision locks when a resident responds, even if it remains unse
   await f.admin('resume', {batch:'00'});
   assert.equal((await f.call('b','leaderboard')).leaderboard.personal.pending,1);
   await f.vote('admin', 'no');
+  assert.equal((await f.admin('dashboard', { allReleased: true })).allTimeReviews, 5);
   assert.equal((await f.call('b','leaderboard')).leaderboard.leaders.some(r=>r.you),true);
   assert.equal((await f.admin('report', { outcome: 'higherTier' })).rows.length, 2);
   const audit = await f.admin('history', { vote: b.vote });
@@ -2428,6 +2433,26 @@ test('stage breakdown follows the immediately preceding tier across parallel rel
   assert.deepEqual(await results(4), { yes:0, no:0, unsure:1, excluded:0 });
 });
 
+test('all-time reviews count submissions across batches separately from photos and personal totals', async () => {
+  const f = await fixture();
+  const overview = () => f.admin('dashboard', { allReleased: true });
+  assert.equal((await overview()).allTimeReviews, 0);
+  await f.release();
+  await f.vote('a', 'yes');
+  await f.vote('b', 'yes');
+  await f.release('01');
+  await f.ack('c');
+  const { token } = await f.submit('c', 'next', { batch: '01' });
+  await f.submit('c', 'image', { batch: '01', token });
+  await f.submit('c', 'vote', { batch: '01', token, answer: 'unsure', requestId: randomUUID() });
+  const summary = await f.admin('pause', { batch: '01', allReleased: true });
+  assert.equal(summary.allTimeReviews, 3);
+  assert.equal(summary.personal.count, 0);
+  assert.equal(summary.queues[0], 1);
+  assert.equal((await overview()).allTimeReviews, 3);
+  assert.ok(!Object.hasOwn(await f.call('c', 'contributions'), 'allTimeReviews'));
+});
+
 test('Review activity and photo pages cover all released batches while controls stay batch-specific', async () => {
   const f = await fixture([0, 0], 20);
   const scope = { allReleased: true };
@@ -2698,6 +2723,7 @@ test('moderation resumes in bounded steps and preserves later votes, previous un
   assert.equal(result.invalidated,11);
   assert.equal(result.finished,true);
   assert.deepEqual(await m.advance(active),result);
+  assert.equal((await f.admin('dashboard', { allReleased: true })).allTimeReviews, 13);
   assert.equal((await f.ref.collection('batches').doc('00').get()).get('status'),'paused');
   assert.equal((await f.ref.collection('votes').doc(undone.vote).get()).get('invalidatedBy'),undefined);
   assert.equal((await f.ref.collection('votes').doc(later.vote).get()).get('active'),true);

@@ -9,14 +9,14 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/11.10.0/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://auth.dermlab.ai/__/auth/; style-src 'self'; img-src 'self' blob:; media-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Derm1M Review · DermLab</title>
 <link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="/account/review/style.css?v=18">
+<link rel="stylesheet" href="/account/review/style.css?v=19">
 <link rel="stylesheet" href="/account/contributions.css?v=1">
 <link rel="stylesheet" href="/account/feedback.css?v=3">
 <link rel="stylesheet" href="/account/messages.css?v=6">
 <link rel="stylesheet" href="/account/review/process-map.css?v=1">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="/account/review/main.mjs?v=34"></script>
+<script type="module" src="/account/review/main.mjs?v=35"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -152,7 +152,14 @@
     <p id="stagingStatus" hidden></p>
     <p id="releaseHint" aria-live="polite" hidden></p>
   </div>
-  <section class="personal-counts" id="adminContributions" hidden></section>
+  <div class="review-totals">
+    <div id="allTimeReviews" hidden>
+      <button type="button" popovertarget="reviewCountHelp">All-time reviews <svg aria-hidden="true"><use href="#ic-help"/></svg></button>
+      <strong id="reviewCount"></strong>
+      <p id="reviewCountHelp" popover>Each vote submitted by any reviewer across all batches counts once, including late votes and votes later undone or invalidated.</p>
+    </div>
+    <section class="personal-counts" id="adminContributions" hidden></section>
+  </div>
   <section class="summary">
     <div class="activity-heading">
       <div class="counter" id="currentBatch">All released batches</div>

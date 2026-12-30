@@ -115,7 +115,9 @@ A red badge leads admins from the project switch through the application queue. 
 
 Admin-only release alerts appear at 90% of distinct photos with an active review, and separately at 90% resolved or beyond Tier 1. The indicators follow live state, so an undo or new release can clear them. Admins in member mode see a notification dot on the Admin switch. The admin project page and review dashboard show the details. A completed set is ready for the next manual release. Confirm each release by its ID.
 
-**Review activity** combines open, paused and completed batches. The summary and photo browser cover all released photos, while the full inventory count includes the unreleased remainder. The status buttons open the combined photo browser. Photos, notes and histories keep their own batch and slot. Only open batches drive live release alerts and the Resolve cases link. Use **Manage released batches** to pause or resume one batch without changing the summary.
+**Review activity** combines open, paused and completed batches. **All-time reviews** counts each submitted vote once across all reviewers and tiers for the task. It includes late, undone and invalidated votes. A retry adds nothing, while a new answer after an undo counts as another submission. Practice answers and photo views do not count.
+
+The summary and photo browser cover all released photos, while the full inventory count includes the unreleased remainder. The status buttons open the combined photo browser. Photos, notes and histories keep their own batch and slot. Only open batches drive live release alerts and the Resolve cases link. Use **Manage released batches** to pause or resume one batch without changing the summary.
 
 ## Applicant status
 
