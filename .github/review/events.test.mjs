@@ -95,7 +95,7 @@ test('signed delivery events are private, idempotent, order independent and link
   assert.doesNotMatch(JSON.stringify((await doc.get()).data()), /do not save/);
 });
 
-for (const kind of ['batch-announcement', 'rejection'])
+for (const kind of ['batch-announcement', 'rejection', 'member-email'])
 test('early delivery notifications attach to the ' + kind + ' receipt before the provider response arrives', async t => {
   const {send}=await serve(t);
   const id=randomBytes(32).toString('hex');

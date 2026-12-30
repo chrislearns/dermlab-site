@@ -43,7 +43,7 @@ function render({ subject, title, intro, reason, instructions, url, action, foot
 <tr><td style="padding:22px 6%;background:#131210;color:#fff;border-radius:13px 13px 0 0;font-size:24px;font-weight:bold;letter-spacing:-1px">DermLab<span style="color:#ff7950">.</span></td></tr>
 <tr><td style="padding:32px 6%;line-height:1.55">
 <h1 style="margin:0 0 16px;letter-spacing:-.7px;font-size:28px;line-height:1.15">${htmlText(title).replace('Derm1M Review', 'Derm1M&nbsp;Review').replace(' 🎉', '&nbsp;🎉')}</h1>
-<p style="margin:0 0 14px">${htmlText(intro)}</p>
+<p style="margin:0 0 14px">${htmlText(intro).replaceAll('\n', '<br>')}</p>
 ${note}<p style="margin:0 0 24px">${htmlText(instructions)}</p>
 <table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="background:#ff855d;border-radius:30px;mso-padding-alt:14px 24px">
 <a href="${htmlText(url)}" style="display:inline-block;padding:14px 24px;color:#1a1411;text-decoration:none;font-size:16px;line-height:20px;font-weight:bold">${htmlText(action)} &nbsp;→</a></td></tr></table>
@@ -110,6 +110,25 @@ export function batchNotice(project, study, size) {
     url,
     footer:
       'You’re receiving this update because you’re a member, admin, or application reviewer for this project.',
+  };
+  return { model, message: render(model) };
+}
+
+// Template 5. The admin writes only the subject and plain-text paragraphs.
+// Keep the same link policy as the application and release templates.
+export function memberNotice(project, subject, body) {
+  if (typeof project !== 'string' || !validProject.test(project) ||
+      !plainText(subject, 120, '') || typeof body !== 'string' || body.length > 3000 ||
+      !plainText(body.replaceAll('\n', ' '), 3000, '')) return null;
+  const model = {
+    from: sender,
+    subject: subject.trim(),
+    title: subject.trim(),
+    intro: body.trim(),
+    instructions: 'Sign in with the account you used to join the project.',
+    action: 'Go to project',
+    url: project === 'derm1m-review' ? dashboard + 'derm1m-review/' : dashboard + '?project=' + project,
+    footer: 'You received this update because you’re a member of this DermLab project.',
   };
   return { model, message: render(model) };
 }

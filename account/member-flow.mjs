@@ -5,11 +5,15 @@ const svg = (tag, attributes = {}) => {
   for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
   return node;
 };
-const all = () => true;
-const done = member => member.onboarded;
-const started = member => member.reviewed;
-const pending = member => !member.onboarded;
-const waiting = member => !member.reviewed;
+// Keep the selected milestones and the chart's predicate together.
+const milestone = group => Object.assign(
+  member => Object.entries(group).every(([key, value]) => member[key] === value), {group},
+);
+const all = milestone({});
+const done = milestone({onboarded:true});
+const started = milestone({reviewed:true});
+const pending = milestone({onboarded:false});
+const waiting = milestone({reviewed:false});
 
 export function memberFlow(host, members, filter, current) {
   host.replaceChildren();
@@ -42,7 +46,7 @@ export function memberFlow(host, members, filter, current) {
     selected.textContent = current ? current.title + ' · ' + count(current.test).toLocaleString() : '';
   }
   function choose(title, test) {
-    current = title === current?.title || test === all ? null : { title, test };
+    current = title === current?.title || test === all ? null : { title, test, group:test.group };
     markSelection();
     filter(current);
   }
@@ -108,7 +112,7 @@ export function memberFlow(host, members, filter, current) {
   const source = [...mid], target = [...end];
   for (const [i, left] of [done, pending].entries()) {
     for (const [j, right] of [started, waiting].entries()) {
-      const match = member => left(member) && right(member);
+      const match = milestone({...left.group, ...right.group});
       const n = count(match);
       const title = (i ? 'Onboarding incomplete' : 'Onboarded') + (j ? ' · No reviews' : ' · Started reviewing');
       ribbon(240, source[i], 466, target[j], n, j ? 'waiting' : 'started', title, match);

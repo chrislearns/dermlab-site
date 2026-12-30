@@ -4,7 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 
 FROM dependencies AS mail
-COPY approval-mail.mjs mail-template.mjs rejection-copy.mjs batch-mail.mjs nudge-mail.mjs mail-worker.mjs ./
+COPY approval-mail.mjs mail-template.mjs rejection-copy.mjs batch-mail.mjs nudge-mail.mjs mail-worker.mjs requirements.mjs ./
 RUN node --input-type=module -e "await import('./mail-worker.mjs')"
 USER node
 CMD ["node", "mail-worker.mjs"]

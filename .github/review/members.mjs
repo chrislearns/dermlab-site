@@ -4,6 +4,7 @@ import { hash } from './policy.mjs';
 import { feedbackRef, feedbackSummary } from './feedback.mjs';
 import { specialtyName } from './specialties.mjs';
 import { moderate } from './moderation.mjs';
+import { memberEmail } from './announcements.mjs';
 import { memberContests, contests } from './leaderboards.mjs';
 import {
   catalog, completeAccount, inUS, requireThat, tierAccessRef, currentTierAccess, checkedMemberTiers, timestamp,
@@ -120,6 +121,14 @@ async function saveTierAccess(db, projects, user, input) {
 export function projectMembers(db, projects = catalog, schedule = contests, clock = Date.now) {
   return async (user, input) => {
     requireThat(user?.email_verified === true && user.email && validId(user.uid));
+    if (input.action === 'previewMemberEmail' || input.action === 'sendMemberEmail') {
+      const project = input.project;
+      requireThat(typeof project === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(project) &&
+        Object.hasOwn(projects, project) && projects[project].length === 1, 400, 'Invalid member project.');
+      const root = db.collection('projects').doc(project);
+      const ref = root.collection('tasks').doc(projects[project][0].id);
+      return memberEmail({ db, user, root, ref, clock }, input);
+    }
     if (input.action === 'setFeedbackAccess') return saveFeedback(db, projects, user, input);
     if (input.action === 'setTierAccess') return saveTierAccess(db, projects, user, input);
     if (Object.hasOwn(input, 'action')) return moderate(db, user, input, projects, schedule, clock);
@@ -202,6 +211,8 @@ export function projectMembers(db, projects = catalog, schedule = contests, cloc
       const ref = definitions.length === 1 && root.collection('tasks').doc(definitions[0].id);
       const task = ref && (await tx.get(ref)).data();
       const tracking = !!task && !!evaluateRequirements({ root, ref }, task).results.watchTutorial;
+      const mail = tracking && !after && study.get('status') === 'active' &&
+        (await tx.get(db.doc('approvalMail/settings'))).data();
       const pageFields = (collection, fieldMask) => page.length ?
         tx.getAll(...page.map(doc => collection.doc(doc.id)), { fieldMask }) : [];
       const [current, avatars, receipts, totals, recent] = await Promise.all([
@@ -214,6 +225,7 @@ export function projectMembers(db, projects = catalog, schedule = contests, cloc
       ]);
       return {
         ...(tracking ? { tracking: true } : {}),
+        ...(mail?.enabled === true && mail.memberEmailsEnabled === true ? { canEmailMembers: true } : {}),
         members: page.map((doc, i) => {
           const person = { ...summary(doc.id, current[i].data(), doc.data()), ...avatars[i] };
           // The project list only needs the region split. Full location stays in the profile.

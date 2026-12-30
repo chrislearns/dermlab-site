@@ -51,6 +51,8 @@ const serverActions = new Set([
   'release',
   'previewBatchEmail',
   'sendBatchEmail',
+  'previewMemberEmail',
+  'sendMemberEmail',
   'processMap',
   'report',
   'history',
@@ -243,6 +245,7 @@ const groups = {
   },
   announcements: {
     previewBatchEmail: 'Viewed the batch email', sendBatchEmail: 'Confirmed a batch announcement',
+    previewMemberEmail: 'Previewed a member email', sendMemberEmail: 'Confirmed a member email',
   },
   admin: {
     admin: 'Opened the admin dashboard', adminProject: 'Opened project administration',

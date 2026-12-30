@@ -74,6 +74,16 @@ const checks = {
   },
 };
 
+// A group is the intersection of the selected milestones. A member can
+// have reviews from a previous tutorial, so neither implies the other.
+export function matchesMilestones(ctx, task, group, receipt, totals) {
+  if (!task || !group) return false;
+  const check = evaluateRequirements(ctx, task, receipt);
+  return !!check.results.watchTutorial &&
+    (group.onboarded === undefined || group.onboarded === check.ready) &&
+    (group.reviewed === undefined || group.reviewed === (totals?.count > 0));
+}
+
 export function evaluateRequirements(ctx, task, receipt) {
   const configured = task.reviewRequirements ?? {};
   const rules = { ...configured };
