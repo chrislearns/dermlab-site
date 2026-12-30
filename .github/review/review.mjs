@@ -368,13 +368,16 @@ function eligible(ctx, s, person, item, hint) {
   );
 }
 
+function firstPassSteps(s) {
+  const { initial, states } = s.definition.first;
+  return s.queue === 'fresh' ? [initial] : Object.keys(states).filter(step => step !== initial);
+}
+
 // Use the existing state.step index for the two narrower Tier 1 queues.
 // Randomize the starting point, page only matching states and wrap once.
 // These hints are always rechecked against the live photo in the transaction.
 async function* firstPassCandidates(ctx, s, person, preferred, excluded) {
-  const { initial, states } = s.definition.first;
-  const fresh = s.queue === 'fresh';
-  const steps = fresh ? [initial] : Object.keys(states).filter(step => step !== initial);
+  const steps = firstPassSteps(s);
   if (!steps.length) return;
   const seen = new Set();
   for (const ticket of preferred) {
@@ -492,6 +495,69 @@ async function resumeParked(tx, ctx, s, person, session) {
   return { session: { current: null, parked: skipped } };
 }
 
+// Resolve all relevant grants and existing sessions in one database trip.
+async function releaseQueues(tx, ctx, s, input, ids) {
+  const refs = ids.map(id => batchRef(ctx, id));
+  const reads = refs.map(ref => ref.collection('participants').doc(ctx.user.uid));
+  const other = refs.filter(ref => ref.id !== input.batch);
+  const docs = await tx.getAll(...reads, ...other);
+  const batches = new Map(docs.slice(ids.length).map(doc => [doc.id, doc.data()]));
+  const queues = [];
+  for (const [index, ref] of refs.entries()) {
+    const batch = ref.id === input.batch ? s.batch : batches.get(ref.id);
+    if (batch?.status !== 'open' || batch.version !== input.version) continue;
+    const tiers = eligibleTiers(s.definition, batch, s.role, s.tierAccess);
+    const state = { ...s, ref, batch, tiers };
+    const person = docs[index].data() || {};
+    const session = person[sessionKey(state)] || {};
+    queues.push({ state, person, session });
+  }
+  return queues;
+}
+
+// A batch may stay open for weeks with no work at a particular tier. Use
+// the tier index before walking its slot directory. This is discovery only.
+// The caller still checks the actual photo in the assignment transaction.
+async function possibleTiers(ctx, { state, person }, tiers) {
+  if (!tiers.length) return [];
+  const items = state.ref.collection('items');
+  const filtered = state.queue === 'fresh' || state.queue === 'confirmation';
+  const values = filtered ? firstPassSteps(state) : tiers;
+  if (!values.length) return [];
+  const result = await items.where(filtered ? 'state.step' : 'tier', 'in', values)
+    .select('slot', 'tier', 'ready').limit(1).get();
+  if (result.empty) return [];
+  const available = (slot, tier) => !(person.answered?.[slot >> 3] & (1 << (slot % 8))) &&
+    independent(person, slot, tier);
+  const now = ctx.clock();
+  const { slot, tier, ready } = result.docs[0].data();
+  if (tier === tiers[0] && ready && ready <= readyKey(tier, now, '~') && available(slot, tier)) return tiers;
+  // An occupied or previously seen slot says nothing about the other
+  // photos. Reuse the tier counter's up-to-date, anonymous routing pages.
+  const pages = await tierPages(null, state.ref, state.batch.size, ctx.tierCache);
+  const found = new Set();
+  for (const [base, { levels, times }] of pages) {
+    for (let i = 0; i < levels.length; i++) {
+      const level = levels[i];
+      if (tiers.includes(level) && times[i] <= now && available(base + i, level)) found.add(level);
+    }
+  }
+  return tiers.filter(level => found.has(level));
+}
+
+// Keep release order within a tier, with bounded concurrent lookups. A
+// failed optional lookup falls back to the original candidate search.
+async function* activeQueues(ctx, queues, levels) {
+  for (let start = 0; start < queues.length; start += 8) {
+    const window = await Promise.all(queues.slice(start, start + 8).map(async q => {
+      const tiers = levels(q.state);
+      const possible = await possibleTiers(ctx, q, tiers).catch(() => tiers);
+      return { ...q, tiers: possible };
+    }));
+    for (const q of window) if (q.tiers.length) yield q;
+  }
+}
+
 // Restore existing assignments first. For new work compare the highest
 // eligible candidate in each open batch. Older releases win equal tiers.
 // Directory hints never authorize a photo. Recheck the candidate in this
@@ -504,21 +570,7 @@ async function next(ctx, input) {
     if (s.batch?.status === 'complete' && !ids.some(id => id !== input.batch)) return { cursor: null };
     validate(s, input, true);
     if (!ids.length) return { cursor: null };
-    const refs = ids.map(id => batchRef(ctx, id));
-    const reads = refs.map(ref => ref.collection('participants').doc(ctx.user.uid));
-    const other = refs.filter(ref => ref.id !== input.batch);
-    const docs = await tx.getAll(...reads, ...other);
-    const batches = new Map(docs.slice(ids.length).map(doc => [doc.id, doc.data()]));
-    const queues = [];
-    for (const [index, ref] of refs.entries()) {
-      const batch = ref.id === input.batch ? s.batch : batches.get(ref.id);
-      if (batch?.status !== 'open' || batch.version !== input.version) continue;
-      const tiers = eligibleTiers(s.definition, batch, s.role, s.tierAccess);
-      const state = { ...s, ref, batch, tiers };
-      const person = docs[index].data() || {};
-      const session = person[sessionKey(state)] || {};
-      queues.push({ state, person, session });
-    }
+    const queues = await releaseQueues(tx, ctx, s, input, ids);
     const route = (state, result) => {
       if (state.batch.id !== input.batch) result.batch = state.batch.id;
       return result;
@@ -569,8 +621,12 @@ async function next(ctx, input) {
       }
     }
     let best;
-    for (const { state, person, session } of queues) {
-      const tiers = selectedTiers(state).filter(tier => tier > (best?.item.tier || 0));
+    const better = tier => tier > (best?.item.tier || 0);
+    const search = queues.length > 1
+      ? activeQueues(ctx, queues, state => selectedTiers(state).filter(better))
+      : queues;
+    for await (const { state, person, session, tiers: possible } of search) {
+      const tiers = (possible || selectedTiers(state)).filter(better);
       if (!tiers.length) continue;
       const preferred = state.batch.id === input.batch ? downloaded(state, ctx, person, input) : [];
       for await (const hint of candidates(ctx, { ...state, tiers }, person, preferred)) {
@@ -643,7 +699,7 @@ async function preview(ctx, input) {
       const item = (await tx.get(imageRef(s, ticket.photo))).data();
       conflict(eligible(ctx, s, person, item, { slot: ticket.slot, tier: ticket.tier, ticket }));
       return { item, ticket };
-    });
+    }, { readOnly: true });
   const { item, ticket } = await check();
   const bytes = await ctx.store.preview(ctx.bucket, input.batch, item);
   await check();
@@ -682,9 +738,10 @@ async function tierPages(tx, ref, size, cache) {
   const directory = ref.collection('queue');
   const cached = cache.get(ref.path);
   const previous = cached?.expires > Date.now() && cached.size === size ? cached : null;
-  const snapshot = await tx.get(previous
+  const query = previous
     ? directory.where('changedAt', '>=', previous.readTime)
-    : directory);
+    : directory;
+  const snapshot = await (tx ? tx.get(query) : query.get());
   const pages = new Map(previous?.pages);
   for (const doc of snapshot.docs) {
     const base = Number(doc.id) * queueWidth;
@@ -960,16 +1017,29 @@ export function invalidateReceipt(tx, ctx, s, item, vote, job) {
 
 // Read both downloaded choices alongside the vote. Never unlock a stale
 // photo or use a lower-tier backup before checking the ordinary queue.
-async function warmCandidates(ctx, s, person, issued, input) {
+async function warmCandidates(tx, ctx, s, person, issued, input) {
   const preferred = downloaded(s, ctx, person, input);
   if (!preferred.length) return;
   for await (const hint of candidates(ctx, s, person, preferred)) {
     if (hint.photo === issued.photo) continue;
-    const ids = openBatches(s.task);
-    // Let next() compare the other batches before opening a lower tier.
-    if (input.acrossBatches === true && ids.length > 1 &&
-        (ids[0] !== s.batch.id || hint.tier !== selectedTiers(s)[0])) return;
     if (!hint.ticket) return;
+    const ids = openBatches(s.task);
+    if (input.acrossBatches === true && ids.length > 1) {
+      const index = ids.indexOf(s.batch.id);
+      if (index < 0 || person[sessionKey(s)]?.replaces) return;
+      // The highest tier only competes with older batches. A lower tier
+      // also has to yield to higher-tier work in every newer batch.
+      const earlier = new Set(ids.slice(0, index));
+      const other = hint.tier === selectedTiers(s)[0] ? [...earlier] : ids.filter(id => id !== s.batch.id);
+      if (other.length) {
+        const queues = await releaseQueues(tx, ctx, s, input, other);
+        if (queues.some(({ session }) => session.current?.until > ctx.clock() || parked(session).length)) return;
+        const priority = state => selectedTiers(state).filter(tier =>
+          tier > hint.tier || (tier === hint.tier && earlier.has(state.batch.id)));
+        const competing = await activeQueues(ctx, queues, priority).next();
+        if (!competing.done) return;
+      }
+    }
     return preferred.filter(ticket => ticket.tier === hint.tier && ticket.photo !== issued.photo)
       .slice(0, 2).map(ticket => ({ ticket, photo: ticket.photo, tier: ticket.tier, slot: ticket.slot }));
   }
@@ -1077,7 +1147,7 @@ async function decide(ctx, input) {
       // Keep the vote independent of speculative queue failures and avoid
       // reacquiring extra locks on a transaction retry.
       const hints = attempt === 1 && !parked(session).length && s.batch.status === 'open'
-        ? await warmCandidates(ctx, s, person, issued, input).catch(() => []) || [] : [];
+        ? await warmCandidates(tx, ctx, s, person, issued, input).catch(() => []) || [] : [];
       const [active, ...choices] = await tx.getAll(
         imageRef(s, issued.photo), ...hints.map(hint => imageRef(s, hint.photo)),
       );
@@ -1225,7 +1295,7 @@ export function createService({ db, bucket, store = archive, projects = catalog,
     );
     const root = db.collection('projects').doc(project);
     const tasks = projects[project].map(({ id, name }) => ({ id, name }));
-    const ctx = { user, db, bucket, root, ref: root.collection('tasks').doc(task), store, clock, tasks, contests: schedule };
+    const ctx = { user, db, bucket, root, ref: root.collection('tasks').doc(task), store, clock, tasks, contests: schedule, tierCache };
     switch (action) {
       case 'friendLink':
         requireThat(!input.admin);

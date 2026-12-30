@@ -2188,6 +2188,60 @@ test('undo follows the newest eligible answer back across releases',async()=>{
   assert((await f.admin('reconcile',{uid:f.uid('a')})).matches);
 });
 
+test('a warm vote skips earlier releases with no matching tier in one transaction and still yields to reopened work',async t=>{
+  const f=await fixture([0,0],6);
+  await f.release();
+  await f.admin('release',{batch:'01',confirm:'01',alongside:'00'});
+  const earlier=f.ref.collection('batches').doc('01');
+  const item=earlier.collection('items').doc(hash('01-0'));
+  const original=(await item.get()).data();
+  const directory=earlier.collection('queue').doc('0');
+  const update=async fields=>{
+    const write=db.batch();
+    write.update(item,fields);
+    write.update(directory,{p0:fields.ready,changedAt:new Date()});
+    await write.commit();
+  };
+  await update({tier:2,ready:'2/0000000000000/'+item.id});
+  await f.ref.update({openBatches:['01','00']});
+  const first=await f.lease('a');
+  async function prepare({token}){
+    const {previews}=await f.submit('a','prefetch',{token,limit:2});
+    assert.equal(previews.length,2);
+    const ready=await Promise.all(previews.map(async p=>receipt(await f.submit('a','preview',p))));
+    return {token,requestId:randomUUID(),acrossBatches:true,ready,answer:'yes'};
+  }
+  const fields=await prepare(first);
+  const run=db.runTransaction.bind(db);
+  const transactions=t.mock.method(db,'runTransaction',(...args)=>run(...args));
+  const get=db.getAll.bind(db);
+  const earlierPages=[];
+  t.mock.method(db,'getAll',(...docs)=>{
+    earlierPages.push(...docs.filter(doc=>doc.path?.startsWith(earlier.path+'/queue/')));
+    return get(...docs);
+  });
+  const result=await f.submit('a','vote',fields);
+  assert.ok(result.next.preview);
+  assert.equal(transactions.mock.callCount(),1);
+  assert.equal(earlierPages.length,0);
+  const second=await prepare(result.next);
+  await update({tier:1,ready:original.ready});
+  // An older slot exists but this reviewer already answered it. A new
+  // reviewer must still see that same slot through the shared page cache.
+  const person=earlier.collection('participants').doc(f.uid('a'));
+  await person.set({answered:Buffer.from([1])});
+  const own=await f.submit('a','vote',second);
+  assert.ok(own.next.preview);
+  await f.ack('b');
+  const other=await f.submit('b','next',{acrossBatches:true});
+  assert.equal(other.batch,'01');
+  await person.update({answered:Buffer.from([0])});
+  const resumed=await f.submit('a','vote',await prepare(own.next));
+  assert.equal(resumed.next.batch,'01');
+  assert.ok(!resumed.next.preview);
+  assert.equal((await f.call('a','contributions')).personal.count,3);
+});
+
 test('a higher eligible tier in another batch outranks a warm first-tier preview and carries its own caption',async()=>{
   const f=await fixture([0,0],3);
   const extraTiers=['resident/1','attending/1','attending/2'];
