@@ -3297,6 +3297,13 @@ async function mockFeedback(page,shared,requests) {
     if(input.action==='feedbackCheck')return json({current:shared()});
     expect(input.action).toBe('feedback');
     const row = {vote:'one',revision:'first',answer:'no',sameTier:'yes',higherTier:false,final:'yes',at:Date.UTC(2026,11,28,15)};
+    if(!input.admin) {
+      expect(input.filter).toBe('sameTier');
+      // Include an old response where a later tier reversed the decision.
+      if(!input.after)return json({rows:[{...row,final:'no',higherTier:true}],next:'one'});
+      return json({rows:[{vote:'two',revision:'second',answer:'yes',final:'no',sameTier:'no',
+        scope:'tier',at:Date.UTC(2026,11,25,18)}],next:null});
+    }
     if(input.admin) row.path=['no','yes','yes','yes'].map((answer,i)=>({tier:1,answer,selected:i===0,
       ...(i===3?{final:'yes'}:{})}));
     if(input.admin && ['photos','yes','no','unsure'].includes(input.filter)) {
@@ -3406,26 +3413,24 @@ test('private review feedback opens only when shared, pages through photos and c
   await expect(view).toContainText('Three reviewers');
   await expect(view.locator('.feedback-path')).toHaveCount(0);
   await expect(view.getByRole('switch')).toHaveCount(0);
-  expect(requests[0]).toEqual({action:'feedback',admin:false,project:study.id,task:'relevance',filter:'all'});
+  await expect(view.getByLabel('Filter feedback')).toHaveCount(0);
+  await expect(view.locator('.feedback-decisions small')).toHaveText(['Your vote','Your tier']);
+  await expect(view.locator('.feedback-decisions strong')).toHaveText(['No','Yes']);
+  await expect(view).not.toContainText(/later|higher tier|final decision/i);
+  expect(requests[0]).toEqual({action:'feedback',admin:false,project:study.id,task:'relevance',filter:'sameTier'});
   await view.getByRole('button',{name:'Next →'}).click();
-  await expect(view).toContainText('no point penalty');
+  await expect(view.locator('.feedback-decisions strong')).toHaveText(['Yes','No']);
+  await expect(view).not.toContainText(/later|higher tier|final decision/i);
   expect(requests.at(-1)).toMatchObject({action:'feedbackImage',vote:'two',revision:'second'});
   await expect(view.getByRole('button',{name:'Next →'})).toBeDisabled();
   await view.getByRole('button',{name:'← Previous'}).click();
   await expect(view).toContainText('Three reviewers');
-  const filter=view.getByLabel('Filter feedback');
-  await expect(filter.locator('option')).toHaveText(['All overturns','Same tier','Higher tier']);
-  await filter.selectOption('higherTier');
-  await expect(view).toContainText('No finalized overturns for this filter.');
-  await expect(view.locator('img')).toHaveCount(0);
-  await filter.selectOption('sameTier');
-  await expect(view.locator('img')).toBeVisible();
   await page.evaluate(()=>{
     const original=window.fetch.bind(window);
     window.fetch=(url,opts)=>String(url).endsWith('/review') && JSON.parse(opts.body).action==='feedbackImage'
       ? Promise.resolve(Response.json({error:'Access denied'},{status:403})) : original(url,opts);
   });
-  await filter.selectOption('all');
+  await view.getByRole('button',{name:'Next →'}).click();
   await expect(view).toHaveCount(0);
   await expect(link).toHaveCount(0);
   await checkLayout(page);
@@ -3498,7 +3503,7 @@ test('selected overturns stay queued across pages and filters with a single deli
   await click('Message (2)');
   await expect(view).toContainText('Message Sam Patel');
   const draft=view.getByLabel('Your message');
-  await expect(draft).toHaveValue(/selected photos/);
+  await expect(draft).toHaveValue(/selected photos.*your tier’s decisions/);
   await draft.fill('');
   await expect(view.getByRole('button',{name:'Send 2 photos'})).toBeDisabled();
   const note='Can we compare these two examples?';

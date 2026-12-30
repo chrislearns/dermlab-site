@@ -2,7 +2,7 @@ import { answerButton, answerOptions, shortcut, showQuestion, swipeAnswer } from
 
 const endpoint = 'https://dermlab-review-11533392174.us-central1.run.app/review';
 const messagesEndpoint = new URL('/messages',endpoint).href;
-const labels = {yes:'Yes',no:'No',unsure:'Unsure',exclude:'Unreviewable',pending:'Pending'};
+const labels = {yes:'Yes',no:'No',unsure:'Unsure',exclude:'Unreviewable',pending:'Pending',none:'No decision'};
 const decisionFilters = [['photos','All photos'],['yes','Marked Yes'],['no','Marked No'],['unsure','Marked Unsure']];
 const dates = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric'});
 function el(tag,text='',style='') {
@@ -51,7 +51,7 @@ export function feedbackSettings({settings,save,refresh,...options}) {
   },'tier-switch');
   toggle.setAttribute('role','switch');
   toggle.setAttribute('aria-checked',String(settings.visible));
-  card.append(bar,task,el('p','Browse all decisions or send selected examples. The switch shares finalized overturns only.'),toggle,status);
+  card.append(bar,task,el('p','Browse all decisions or send selected examples. The switch shares finalized same-tier overturns only.'),toggle,status);
   return card;
 }
 
@@ -68,11 +68,18 @@ function decisions(row,admin,practice) {
   group.append(choice(admin?'Their vote':practice?'Original vote':'Your vote',row.answer));
   if (practice) group.append(choice('This time',practice));
   else if (other) group.append(choice('Same tier',row.sameTier));
-  group.append(choice('Final decision',row.final || 'pending'));
+  group.append(admin ? choice('Final decision',row.final || 'pending') : choice('Your tier',row.final || 'none'));
   return group;
 }
 
 function note(row) {
+  if (row.scope==='tier') {
+    if (!row.final) return 'Your tier did not reach a decision.';
+    if (row.creditOnly) return 'You received credit for this vote.';
+    if (row.sameTier) return 'Three reviewers in your tier voted '+labels[row.sameTier]+'.';
+    if (row.answer==='unsure') return 'Your original vote was Unsure.';
+    return row.answer===row.final ? 'Your original vote matched your tier’s decision.' : '';
+  }
   if (row.paused) return 'Sharing is unavailable while this batch is paused.';
   if (!row.final) return 'You can share this photo once the review is final.';
   if (row.creditOnly) return 'This vote earned credit and was outside the deciding sequence.';
@@ -138,7 +145,7 @@ function messageQueue({user,project,task,member,name,life,active,preview,compose
   const hint=el('p','Only the selected photos are attached. Tap one to preview it.');
   const label=el('label','Your message');
   const draft=el('textarea');
-  const suggestion='Could you take another look at the selected photos and compare your votes with the final decisions?';
+  const suggestion='Could you take another look at the selected photos and compare your votes with your tier’s decisions?';
   draft.rows=3;
   draft.maxLength=1200;
   draft.autocomplete='off';
@@ -269,13 +276,12 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
   const toolbar=el('div','','feedback-toolbar');
   const filter=el('select');
   filter.setAttribute('aria-label','Filter feedback');
-  for (const [value,label] of [['all','All overturns'],['sameTier','Same tier'],['higherTier','Higher tier']])
-    filter.add(new Option(label,value));
   if (member && !message && !preview) {
-    for (const [value,label] of decisionFilters) filter.add(new Option(label,value));
+    for (const [value,label] of [['all','All overturns'],['sameTier','Same tier'],['higherTier','Higher tier'],...decisionFilters])
+      filter.add(new Option(label,value));
   }
-  filter.hidden=!!(message || preview);
-  toolbar.append(el('h2',preview?'Selected photos':message?'Shared feedback':'Review feedback'),filter);
+  toolbar.append(el('h2',preview?'Selected photos':message?'Shared feedback':'Review feedback'));
+  if (filter.length) toolbar.append(filter);
   const stage=el('div','','feedback-image');
   const status=el('div','','feedback-status');
   status.setAttribute('role','status');
@@ -472,7 +478,7 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
     status.textContent='Loading feedback…';
     try {
       while (target>=rows.length && (!rows.length || after)) {
-        const page=await request('feedback',message?{}:{filter:filter.value,after},cancel);
+        const page=await request('feedback',message?{}:{filter:admin?filter.value:'sameTier',after},cancel);
         if (!valid()) return;
         if (recipient) {
           if (page.next) throw Error();
@@ -484,13 +490,20 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
             dialog.setAttribute('aria-label','Practice shared photos');
           }
         }
-        rows.push(...page.rows);
+        // During a rolling release an older API may still supply an overall
+        // verdict. Only use a scoped result or an explicit same-tier decision.
+        if (admin) rows.push(...page.rows);
+        else for (const {vote,revision,at,answer,creditOnly,sameTier,scope,final} of page.rows) {
+          rows.push({vote,revision,at,answer,creditOnly,sameTier,scope:'tier',
+            final:scope==='tier' ? final : sameTier || null});
+        }
         if (page.next && page.next===after) throw Error();
         after=page.next || undefined;
         if (!after) break;
       }
       if (!rows.length) {
         status.textContent=message?'These photos are no longer available.':
+          !admin?'No finalized same-tier overturns yet.':
           filter.value==='photos'?'No active reviews yet.':
           decisionFilters.some(([value])=>value===filter.value)?'No photos marked '+labels[filter.value]+'.':
           filter.value==='all' ? 'No finalized overturns yet.' : 'No finalized overturns for this filter.';

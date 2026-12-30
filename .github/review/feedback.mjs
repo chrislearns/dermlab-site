@@ -77,29 +77,40 @@ const released = (batch,v,admin) => batch?.openedAt && batch.version === v.versi
 function votePath(item,v,batch,definition) {
   let state={...initial,step:definition.first.initial};
   return item.votes.map(entry=>{
+    conflict(entry.tier===state.tier);
     state=advance({...state,id:item.id},entry.answer,batch,definition);
     const final=state.final || (state.route==='sample' && state.target);
     return {tier:entry.tier,answer:entry.answer,selected:entry.id===v.id,...(final ? {final} : {})};
   });
 }
 
-function comparison(item,v,batch,definition) {
+function comparison(item,v,batch,definition,admin) {
+  const receipt={vote:v.id,revision:revision(v,item),at:v.at.toMillis(),answer:v.answer,
+    ...(v.counted===false ? {creditOnly:true} : {})};
+  const path=votePath(item,v,batch,definition);
+  if (!admin) {
+    // Limit both personal feedback and shared practice to the tier on this
+    // receipt. Never fall back to the photo's eventual result on escalation.
+    const final=path.find(entry=>entry.tier===v.tier && entry.final)?.final || null;
+    return {...receipt,scope:'tier',final,sameTier:v.sameTier ? final : null};
+  }
   const same = v.overturns?.find(reason=>reason.kind === 'same-tier');
   return {
-    vote:v.id, revision:revision(v,item), at:v.at.toMillis(), answer:v.answer, final:item.state?.final || null,
+    ...receipt,final:item.state?.final || null,
     sameTier:same?.decision || null, higherTier:!!v.higherTier,
-    ...(v.counted===false ? {creditOnly:true} : {}),
-    // Only the operator can inspect the ordered anonymous vote path.
-    ...(definition ? {path:votePath(item,v,batch,definition),paused:batch.status==='paused'} : {}),
+    path,paused:batch.status==='paused',
   };
 }
 
 const pageSize = 12;
 async function list(ctx,tx,input,uid) {
-  const {filter = 'all',after} = input;
-  const expanded=['photos','yes','no','unsure'].includes(filter);
-  if (expanded) requireThat(input.admin===true);
-  else requireThat(['all','sameTier','higherTier'].includes(filter),400,'Invalid filter');
+  const {filter:requested = 'all',after} = input;
+  const expanded=['photos','yes','no','unsure'].includes(requested);
+  requireThat(expanded || ['all','sameTier','higherTier'].includes(requested),400,'Invalid filter');
+  // Restrict the query itself so even the page cursor and empty states
+  // cannot disclose an overturn based only on a later tier.
+  if (!input.admin) requireThat(requested==='all' || requested==='sameTier');
+  const filter=input.admin ? requested : 'sameTier';
   const votes = ctx.ref.collection('votes');
   let query = votes.where('uid','==',uid).where('active','==',true);
   if (expanded) {
@@ -137,19 +148,20 @@ async function comparisons(ctx,tx,candidates,admin,allowOpen=admin) {
   });
   const rows = [];
   if (items.length) {
-    const versions = admin ? [...new Set(candidates.map(v=>v.version))].map(n=>versionRef(ctx.ref,n)) : [];
+    const versions = [...new Set(candidates.map(v=>v.version))].map(n=>versionRef(ctx.ref,n));
     const [records,images,policies] = await Promise.all([
       tx.getAll(...batches.values(),{fieldMask:['status','version','revision','openedAt','seed','samplePercent']}),
       tx.getAll(...items,{fieldMask:['tier','id','votes','state.final']}),
-      versions.length ? tx.getAll(...versions,{fieldMask:['first']}) : [],
+      tx.getAll(...versions,{fieldMask:['first']}),
     ]);
     const definitions=new Map(policies.map(doc=>[doc.id,doc.data()]));
     for (const record of records) batches.set(record.id,record.data());
     for (const [i,v] of candidates.entries()) {
       const item = images[i].data();
       const batch=batches.get(v.batch);
-      if (released(batch,v,allowOpen) && matches(item,v,allowOpen))
-        rows.push(comparison(item,v,batch,definitions.get(String(v.version))));
+      const definition=definitions.get(String(v.version));
+      if (definition?.first && released(batch,v,allowOpen) && matches(item,v,allowOpen))
+        rows.push(comparison(item,v,batch,definition,admin));
     }
   }
   return rows;
@@ -239,6 +251,7 @@ async function selected(ctx,tx,input,uid,attachment=false) {
   const doc = await tx.get(ctx.ref.collection('votes').doc(identifier(input.vote)));
   const v = doc.data();
   conflict(eligible(v,uid,input.admin===true || attachment) && v.id === doc.id);
+  conflict(input.admin===true || attachment || v.sameTier===true);
   const ref = batchRef(ctx,v.batch);
   const [batch,photo] = await tx.getAll(ref,ref.collection('items').doc(v.photo));
   const item = photo.data();
@@ -248,6 +261,7 @@ async function selected(ctx,tx,input,uid,attachment=false) {
 }
 
 export async function feedback(ctx,input) {
+  requireThat(input.admin===undefined || typeof input.admin==='boolean',400,'Invalid feedback request');
   const page = input.action === 'feedback';
   const keys = ['action','admin','project','task','member','message',...(page ? ['after','filter'] : ['vote','revision'])];
   requireThat(Object.keys(input).every(k=>keys.includes(k)),400,'Invalid feedback request');

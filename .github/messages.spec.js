@@ -603,8 +603,8 @@ test('message presence, private shared examples and sender revocation are bound 
       ids.push(input.vote);
       return route.fulfill({contentType:'image/webp',headers,body:Buffer.from('UklGRkQAAABXRUJQVlA4IDgAAABQAwCdASogABgAPm00lkekIyIhKAgAgA2JZQB2APwAAI1/sAD+2ib//153OdnP//maGeSjxwAAAA==','base64')});
     }
-    return route.fulfill({headers,json:{rows:['one','two'].map(vote=>({vote,revision:'first',answer:'no',final:'yes',
-      sameTier:'yes',at:Date.UTC(2026,11,24)})),next:null,practice:{
+    return route.fulfill({headers,json:{rows:['one','two'].map(vote=>({vote,revision:'first',answer:'no',scope:'tier',
+      final:vote==='one'?'yes':null,sameTier:vote==='one'?'yes':null,at:Date.UTC(2026,11,24)})),next:null,practice:{
         question:{lead:'Does this photo represent either a',emphasis:'dermatologic condition',end:'or normal skin?'},
         choices:[
           {id:'no',label:'No',key:'N',arrow:'ArrowLeft',swipe:'left',icon:'ic-x'},
@@ -634,6 +634,8 @@ test('message presence, private shared examples and sender revocation are bound 
   const values=view.locator('.feedback-decisions strong');
   await page.keyboard.press('y');
   await expect(values).toHaveText(['No','Yes','Yes']);
+  await expect(view.locator('.feedback-decisions small')).toHaveText(['Original vote','This time','Your tier']);
+  await expect(view).not.toContainText(/higher tier|final decision/i);
   await choice('Try again').click();
   await page.keyboard.press('ArrowLeft');
   await expect(values).toHaveText(['No','No','Yes']);
@@ -653,11 +655,14 @@ test('message presence, private shared examples and sender revocation are bound 
   await expect(values).toHaveCount(0);
   expect(ids).toEqual(['one','two']);
   await choice('No').click();
-  await expect(values).toHaveText(['No','No','Yes']);
+  await expect(values).toHaveText(['No','No','No decision']);
+  await expect(view).toContainText('Your tier did not reach a decision.');
+  await expect(view).not.toContainText(/higher tier|final decision|share this photo/i);
+  expect(await view.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
   await choice('← Previous').click();
   await expect(values).toHaveText(['No','Yes','Yes']);
   await choice('Next photo →').click();
-  await expect(values).toHaveText(['No','No','Yes']);
+  await expect(values).toHaveText(['No','No','No decision']);
   await choice('Done').click();
   await expect(view).toHaveCount(0);
   await expect(page.locator('#dm-chat')).toBeVisible();
