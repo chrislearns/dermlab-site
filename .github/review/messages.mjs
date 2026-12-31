@@ -40,7 +40,7 @@ const publicMessage = (doc, uid, receipts) => ({
 const fields = {
   ...groupFields,
   groupContacts: ['project'],
-  projects: ['after'],
+  projects: ['after', 'peer'],
   contacts: ['project', 'after', 'query'],
   inbox: ['after'],
   online: ['targets'],
@@ -240,7 +240,14 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
           if (admin.exists) list.canAnnounce = list.canCreateGroup = true;
           return list;
         }
-        if (action === 'projects') return projectList(tx, uid, after);
+        if (action === 'projects') {
+          if (peer === undefined) return projectList(tx, uid, after);
+          // Only the site directory operator may look up another profile's
+          // active projects. Thread and send still check both current grants.
+          invalid(idOK(peer) && peer !== uid);
+          requireThat((await tx.get(admins.doc(uid))).get('canBrowseSiteMembers') === true);
+          return projectList(tx, peer, after);
+        }
         invalid(projectOK(project));
         const root = projects.doc(project);
         if (action === 'groupContacts') return contacts(tx, root, uid, undefined, '', true);

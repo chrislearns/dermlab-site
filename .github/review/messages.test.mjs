@@ -671,3 +671,36 @@ test('a full group chat is delivered as one roster without copying its content i
   assert.equal(row.preview,'Reply');
   assert.equal(row.size,240);
 });
+
+test('a profile shortcut can only look up active projects with a current site directory grant', async () => {
+  await seed('profile-active','profile-peer','profile-operator','profile-member');
+  await seed('profile-pending','profile-peer');
+  await seed('profile-archived','profile-peer');
+  await seed('profile-revoked','profile-peer');
+  await application('profile-pending','profile-peer').update({status:'pending'});
+  await application('profile-revoked','profile-peer').update({revokedAt:new Date()});
+  await db.doc('projects/profile-archived').update({status:'archived'});
+  const peer = {peer:'profile-peer'};
+  const grant = db.doc('projectAdmins/profile-operator');
+  await assert.rejects(call('profile-member','projects',peer),{status:403});
+  await assert.rejects(call('admin','projects',peer),{status:403});
+  await grant.set({canBrowseSiteMembers:true});
+  try {
+    for (const bad of ['profile-operator','../profile-peer','',null])
+      await assert.rejects(call('profile-operator','projects',{peer:bad}),{status:400});
+    assert.deepEqual(await call('profile-operator','projects',peer),
+      {projects:[{id:'profile-active',name:'Project profile-active'}],next:null});
+    const target = {...peer,project:'profile-active'};
+    const thread = await call('profile-operator','thread',target);
+    assert.equal(thread.allowed,true);
+    assert.equal(thread.exists,false);
+    assert.equal(await signal('profile-peer'),undefined);
+    await application('profile-active','profile-peer').update({revokedAt:new Date()});
+    assert.deepEqual((await call('profile-operator','projects',peer)).projects,[]);
+    await assert.rejects(post('profile-operator',peer.peer,target.project,'Hello'),{status:409});
+    await grant.update({canBrowseSiteMembers:false});
+    await assert.rejects(call('profile-operator','projects',peer),{status:403});
+  } finally {
+    await grant.delete();
+  }
+});

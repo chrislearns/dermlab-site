@@ -490,7 +490,7 @@ function activityHistory(panel, read, signal, current, denied, unavailable) {
   switchTo(false);
 }
 
-export function memberDirectory(api, viewer, canBrowse = () => false, canModerate = () => false) {
+export function memberDirectory(api, viewer, canBrowse = () => false, canModerate = () => false, openDirect) {
   const canManage = id => canModerate() && !!viewer() && viewer().uid !== id;
   const dialog = el('dialog');
   dialog.id = 'members-dialog';
@@ -740,6 +740,14 @@ export function memberDirectory(api, viewer, canBrowse = () => false, canModerat
         selectedPerson = person;
         const panel=details(person,site);
         memberName = fullName(person);
+        if (openDirect && id !== user.uid) {
+          const message = button('Message', () => {
+            if (current()) openDirect(user.uid, { id, firstName:person.firstName, lastName:person.lastName }, project);
+          }, 'member-message');
+          message.setAttribute('aria-haspopup', 'dialog');
+          message.prepend(document.querySelector('#open-messages svg').cloneNode(true));
+          panel.querySelector('.member-heading').append(message);
+        }
         for (const period of person.contests || []) {
           panel.append(contestAccess(period, contest=>{
             if (!current()) throw Error();

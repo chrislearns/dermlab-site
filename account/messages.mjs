@@ -59,7 +59,7 @@ function mount() {
         <div id="dm-status" role="status" hidden></div>
         <div id="dm-compose" hidden>
           <div class="dm-input">
-            <textarea id="dm-text" rows="2" aria-label="Message" placeholder="Write a message…" maxlength="1600" autocomplete="off" aria-describedby="dm-hint"></textarea>
+            <textarea id="dm-text" rows="1" aria-label="Message" placeholder="Write a message…" maxlength="1600" autocomplete="off" aria-describedby="dm-hint"></textarea>
             <button id="dm-send" disabled>Send<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
           </div>
           <div id="dm-hint">Leave out patient information.</div>
@@ -230,6 +230,24 @@ export function messages(database, { publicPage = false } = {}) {
     launcher.setAttribute('aria-label', value ? 'Messages, ' + value + ' unread' : 'Messages');
   }
 
+  // Measure wrapped lines in the actual composer. CSS caps it at five lines.
+  function resizeComposer() {
+    const pinned = history.scrollHeight - history.clientHeight - history.scrollTop < 3;
+    text.style.height = '';
+    if (text.value) text.style.height = text.scrollHeight + 'px';
+    if (pinned) history.scrollTop = history.scrollHeight;
+  }
+  function resetComposer() {
+    text.value = '';
+    text.style.height = '';
+  }
+  let inputWidth;
+  new ResizeObserver(([entry]) => {
+    if (inputWidth === entry.contentRect.width) return;
+    inputWidth = entry.contentRect.width;
+    if (inputWidth && text.value) resizeComposer();
+  }).observe(byId('compose'));
+
   function clearChat() {
     clearTimeout(readTimer);
     chat?.photos?.abort();
@@ -243,7 +261,7 @@ export function messages(database, { publicPage = false } = {}) {
     byId('start').hidden = false;
     byId('compose').hidden = true;
     byId('earlier').hidden = true;
-    text.value = '';
+    resetComposer();
     text.disabled = false;
     send.disabled = true;
     block.hidden = true;
@@ -275,7 +293,7 @@ export function messages(database, { publicPage = false } = {}) {
   function refresh() {
     if (!session || document.hidden) return;
     if (!directory) loadInbox();
-    if (chat && !chat.announcement && !chat.leaving) loadThread(chat);
+    if (chat?.target.project && !chat.announcement && !chat.leaving) loadThread(chat);
   }
   function schedule() {
     clearTimeout(refreshTimer);
@@ -761,7 +779,7 @@ export function messages(database, { publicPage = false } = {}) {
       : 'Stop messages with this person across all projects';
     byId('compose').hidden = !current.allowed;
     if (!current.allowed) {
-      text.value = '';
+      resetComposer();
       current.pending = null;
       notice(
         status,
@@ -824,6 +842,8 @@ export function messages(database, { publicPage = false } = {}) {
       controls(current);
       if (current.announcement) notice(status, 'Project announcement · Replies are off.');
       render(current, first || gap ? 'first' : before ? 'earlier' : 'update');
+      if (first && current.compose && current.allowed && document.activeElement === history)
+        text.focus({ preventScroll: true });
       if (current.announcement) history.scrollTop = 0;
       showInbox();
     } catch (error) {
@@ -847,22 +867,58 @@ export function messages(database, { publicPage = false } = {}) {
     }
   }
 
-  function openChat(person) {
+  async function chooseMessageProject(current) {
+    notice(status, 'Checking shared projects…');
+    try {
+      const choices = [];
+      let after;
+      do {
+        const result = await api('projects', { peer: current.target.peer, after });
+        if (chat !== current) return;
+        choices.push(...result.projects);
+        after = result.next;
+      } while (after);
+      const selectProject = study => {
+        if (chat !== current || current.target.project) return;
+        current.target.project = study.id;
+        byId('study').textContent = study.name;
+        entries.replaceChildren();
+        notice(status, 'Loading messages…');
+        history.focus({ preventScroll: true });
+        loadThread(current);
+      };
+      if (choices.length === 1) return selectProject(choices[0]);
+      notice(status);
+      entries.replaceChildren(node('div','dm-empty',choices.length
+        ? 'Choose a project for this conversation.'
+        : 'You need a shared active project to message this member.'));
+      for (const study of choices) {
+        const option = action(study.name, () => selectProject(study));
+        option.classList.add('dm-project-option');
+        entries.append(option);
+      }
+    } catch {
+      if (chat === current) notice(status, 'Couldn’t load shared projects.', () => chooseMessageProject(current));
+    }
+  }
+
+  function openChat(person, compose = false) {
     const target = person.announcement || person.group ? { project: person.project, id: person.id }
       : { project: person.project, peer: person.peer };
     clearChat();
     const chosen = !!directory;
     if (directory) leavePicker();
-    chat = { target, rows: new Map(), announcement: !!person.announcement, group: !!person.group };
+    chat = { target, rows: new Map(), announcement: !!person.announcement, group: !!person.group, compose };
     byId('start').hidden = true;
     byId('chat').hidden = false;
     dialog.classList.add('dm-active');
     byId('face').textContent = person.group ? '#' : initials(person);
-    byId('name').textContent = chosen ? fullName(person) : label(person);
-    byId('study').textContent = person.projectName;
+    byId('name').textContent = chosen || compose ? fullName(person) : label(person);
+    byId('study').textContent = person.projectName || '';
     notice(status, 'Loading messages…');
     history.focus({ preventScroll: true });
-    loadThread(chat);
+    if (compose && !target.project) chooseMessageProject(chat);
+    else loadThread(chat);
   }
 
   async function deliver(current, pending) {
@@ -878,7 +934,7 @@ export function messages(database, { publicPage = false } = {}) {
       current.exists = true;
       current.nudgeError = '';
       current.confirmNudge = null;
-      text.value = '';
+      resetComposer();
       current.rows.set(entry.id, { ...entry, readAt: entry.readAt || current.rows.get(entry.id)?.readAt });
       controls(current);
       render(current, 'sent');
@@ -974,6 +1030,7 @@ export function messages(database, { publicPage = false } = {}) {
     }
   };
   text.oninput = () => {
+    resizeComposer();
     send.disabled = !text.value.trim() || !!chat?.pending;
   };
   text.onkeydown = (event) => {
@@ -1048,14 +1105,21 @@ export function messages(database, { publicPage = false } = {}) {
   });
   window.addEventListener('online', schedule);
   window.addEventListener('pagehide', close);
-  launcher.onclick = () => {
-    if (!account || session) return;
+  function open() {
+    if (!account || session) return false;
     document.getElementById('tutorialVideo')?.pause();
     session = { threads: new Map(), revision: 0 };
     list.textContent = 'Loading conversations…';
     dialog.showModal();
     fallback();
     loadInbox();
-  };
-  return { bind, open: () => launcher.click() };
+    return true;
+  }
+  function openDirect(uid, person, study) {
+    if (!uid || account?.uid !== uid || !person.id || person.id === uid || !open()) return;
+    openChat({ peer: person.id, firstName: person.firstName || 'Member', lastName: person.lastName,
+      project: study?.id, projectName: study?.name }, true);
+  }
+  launcher.onclick = open;
+  return { bind, open, openDirect };
 }
