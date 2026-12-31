@@ -1,6 +1,7 @@
 import { Webhook } from 'svix';
 import { FieldValue } from 'firebase-admin/firestore';
 import { requireThat } from './batches.mjs';
+import { idOK, notify } from './message-common.mjs';
 
 const precedence = ['sent', 'delivery_delayed', 'delivered', 'failed', 'suppressed', 'bounced', 'complained'];
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -142,6 +143,11 @@ export function mailEvents(db, verifier) {
           (date >= before || precedence.indexOf(status) > precedence.indexOf(last)))
       )
         Object.assign(fields, detail);
+      // The signed event can wake a sender, but only the stored receipt
+      // identifies them. No delivery details go in the browser's signal.
+      if (fields.deliveryStatus && last !== status && previous?.kind === 'message-nudge' &&
+          idOK(previous.requestedBy))
+        notify(tx, db.collection('messageSignals').doc(previous.requestedBy), 0);
       tx.set(target.ref, fields, { merge: true });
       tx.create(entry, { ...detail, receivedAt: timestamp() });
     });

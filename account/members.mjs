@@ -1,4 +1,4 @@
-import { feedbackSettings } from './feedback.mjs?v=5';
+import { feedbackSettings } from './feedback.mjs?v=6';
 import { acceptanceLabel, compareMembers, memberOrder } from './member-order.mjs?v=1';
 import { memberFlow } from './member-flow.mjs?v=3';
 import { composeMemberEmail } from './member-email.mjs?v=1';

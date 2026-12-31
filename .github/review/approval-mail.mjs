@@ -151,7 +151,7 @@ export async function deliverNotice(
   db,
   { project, uid },
   { lookup, submit, now = Date.now },
-  { id, log, prepare, campaign },
+  { id, log, prepare, campaign, onStatus },
 ) {
   const settings = db.doc('approvalMail/settings');
   function tally(tx, status) {
@@ -194,12 +194,14 @@ export async function deliverNotice(
     if (!previous || terminal.has(previous.status)) return 'ignored';
     const data = current.data();
     const end = (status) => {
+      onStatus?.(tx);
       if (audit.exists) tx.update(mail, { status, updatedAt: FieldValue.serverTimestamp() });
       tx.update(log, { status, finishedAt: FieldValue.serverTimestamp() });
       tally(tx, status);
       return status;
     };
     if (audit.data()?.providerId) {
+      onStatus?.(tx);
       tx.update(log, {
         providerId: audit.data().providerId,
         status: 'submitted',
@@ -289,6 +291,7 @@ export async function deliverNotice(
   const stamp = FieldValue.serverTimestamp();
   await db.runTransaction(async (tx) => {
     if ((await tx.get(log)).get('status') !== 'sending') return;
+    onStatus?.(tx);
     tx.update(log, { ...result, leaseUntil: 0, finishedAt: stamp });
     tx.update(mail, { ...result, updatedAt: stamp, ...(result.providerId ? { submittedAt: stamp } : {}) });
     tally(tx, result.status);

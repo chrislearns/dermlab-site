@@ -95,6 +95,24 @@ test('signed delivery events are private, idempotent, order independent and link
   assert.doesNotMatch(JSON.stringify((await doc.get()).data()), /do not save/);
 });
 
+test('only a changed, verified nudge delivery wakes its sender without changing unread counts', async t=>{
+  const {send}=await serve(t);
+  const signal=db.doc('messageSignals/nudger');
+  await signal.set({version:3,unread:5});
+  const id=randomBytes(32).toString('hex');
+  const email_id=randomUUID();
+  await db.doc('emailLog/'+id).create({kind:'message-nudge',requestedBy:'nudger',providerId:email_id});
+  const event={type:'email.delivered',created_at:new Date().toISOString(),data:{
+    from:'DermLab <notifications@dermlab.ai>',email_id,tags:{dermlab_id:id,requestedBy:'other'},
+  }};
+  assert.equal(await send(event,undefined,true),401);
+  assert.equal(await send(event),204);
+  assert.equal(await send(event),204);
+  assert.equal(await send({...event,type:'email.sent'}),204);
+  assert.deepEqual((await signal.get()).data(),{version:4,unread:5});
+  assert.equal((await db.doc('messageSignals/other').get()).exists,false);
+});
+
 for (const kind of ['batch-announcement', 'rejection', 'member-email'])
 test('early delivery notifications attach to the ' + kind + ' receipt before the provider response arrives', async t => {
   const {send}=await serve(t);

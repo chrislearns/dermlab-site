@@ -3306,6 +3306,15 @@ async function mockFeedback(page,shared,requests) {
     }
     if(input.admin) row.path=['no','yes','yes','yes'].map((answer,i)=>({tier:1,answer,selected:i===0,
       ...(i===3?{final:'yes'}:{})}));
+    if(input.filter==='all' && input.sort==='oldest') {
+      const earlier={vote:'two',revision:'second',answer:'yes',final:'no',sameTier:null,higherTier:true,at:Date.UTC(2026,11,25,18)};
+      return json(input.after==='two'?{rows:[row],next:null}:{rows:[earlier],next:'two'});
+    }
+    if(input.filter==='sameTier') {
+      const offset=input.after==='same-11'?12:0;
+      return json({rows:Array.from({length:offset?3:12},(_,i)=>({...row,vote:'same-'+(offset+i),
+        at:row.at-60000*(offset+i)})),next:offset?null:'same-11'});
+    }
     if(input.admin && ['photos','yes','no','unsure'].includes(input.filter)) {
       const result = (vote,answer,final,path)=>({vote,revision:vote+'-revision',answer,final,path,at:row.at});
       const rows=[
@@ -3414,6 +3423,8 @@ test('private review feedback opens only when shared, pages through photos and c
   await expect(view.locator('.feedback-path')).toHaveCount(0);
   await expect(view.getByRole('switch')).toHaveCount(0);
   await expect(view.getByLabel('Filter feedback')).toHaveCount(0);
+  await expect(view.getByLabel('Sort by vote time')).toHaveCount(0);
+  await expect(view.locator('.feedback-modes')).toHaveCount(0);
   await expect(view.locator('.feedback-decisions small')).toHaveText(['Your vote','Your tier']);
   await expect(view.locator('.feedback-decisions strong')).toHaveText(['No','Yes']);
   await expect(view).not.toContainText(/later|higher tier|final decision/i);
@@ -3539,7 +3550,7 @@ test('selected overturns stay queued across pages and filters with a single deli
   await checkLayout(page);
 });
 
-test('operator browses every decision by original answer, sees tier verdicts and drafts finalized examples',async({page})=>{
+async function openOperatorFeedback(page) {
   const feedbackAccess={visible:false,revision:'original',tasks:[{id:'relevance',name:'Dermatology screening'}]};
   await mockDirectory(page,()=>{throw Error('Unexpected permission change');},()=>({feedbackAccess}));
   const requests=[];
@@ -3553,7 +3564,66 @@ test('operator browses every decision by original answer, sees tier verdicts and
   const dialog=page.locator('#members-dialog');
   await dialog.getByRole('button',{name:'View profile for Sam Patel'}).click();
   await dialog.getByRole('button',{name:'View photos'}).click();
-  const view=page.locator('.feedback-selectable');
+  return {view:page.locator('.feedback-selectable'),requests};
+}
+
+test('operator feedback list sorts across pages and keeps filters and selections in photo view',async({page})=>{
+  const {view,requests}=await openOperatorFeedback(page);
+  const list=view.getByRole('button',{name:'List',exact:true});
+  const sort=view.getByLabel('Sort by vote time');
+  const filter=view.getByLabel('Filter feedback');
+  const rows=view.locator('.feedback-open');
+  await expect(view.locator('img')).toBeVisible();
+  await expect(sort).toHaveValue('newest');
+  await list.click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText('Same-tier overturn');
+  expect((await view.locator('.feedback-line label').first().boundingBox()).width).toBeLessThanOrEqual(48);
+  await expect(view.locator('img')).toHaveCount(0);
+  await sort.selectOption('oldest');
+  await expect(rows.first()).toContainText('Higher-tier decision');
+  await expect(rows.last()).toContainText('Same-tier overturn');
+  expect(requests.filter(r=>r.action==='feedback'&&r.sort==='oldest').map(r=>r.after)).toEqual([undefined,'two']);
+  expect(requests.filter(r=>r.action==='feedbackImage')).toHaveLength(1);
+  await view.getByRole('checkbox').first().check();
+  await expect(view.getByRole('button',{name:'Message (1)'})).toBeEnabled();
+  await rows.last().click();
+  await expect(view.locator('.feedback-tier-final')).toHaveText('Final: Yes');
+  await expect(sort).toHaveValue('oldest');
+  await expect(view.locator('.feedback-prev')).toBeEnabled();
+  await list.click();
+  await expect(rows.last()).toHaveAttribute('aria-current','true');
+  await expect(view.getByRole('checkbox').first()).toBeChecked();
+  await filter.selectOption('photos');
+  await expect(rows).toHaveCount(3);
+  await expect(view.getByRole('checkbox').first()).toBeDisabled();
+  await expect(rows.first()).toContainText('Pending');
+  expect(requests.at(-1)).toMatchObject({filter:'photos',sort:'oldest'});
+  await view.getByRole('checkbox').last().check();
+  await view.getByRole('button',{name:'Message (2)'}).click();
+  await expect(view.locator('.feedback-picks')).toContainText('Unsure → No');
+  await view.getByRole('button',{name:'Keep selecting'}).click();
+  await expect(view.getByRole('checkbox').last()).toBeChecked();
+  await expect(filter).toHaveValue('photos');
+  await expect(list).toHaveAttribute('aria-pressed','true');
+  await filter.selectOption('sameTier');
+  await expect(rows).toHaveCount(12);
+  await view.locator('.feedback-next').click();
+  await expect(rows).toHaveCount(3);
+  await expect(view.locator('.feedback-nav')).toContainText('13–15 of 15');
+  await rows.nth(1).click();
+  await expect(view.locator('img')).toBeVisible();
+  expect(requests.at(-1)).toMatchObject({action:'feedbackImage',vote:'same-13'});
+  await list.click();
+  await expect(rows.nth(1)).toHaveAttribute('aria-current','true');
+  await view.locator('.feedback-prev').click();
+  await expect(rows).toHaveCount(12);
+  expect(await view.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
+  await checkLayout(page);
+});
+
+test('operator browses every decision by original answer, sees tier verdicts and drafts finalized examples',async({page})=>{
+  const {view,requests}=await openOperatorFeedback(page);
   const filter=view.getByLabel('Filter feedback');
   await expect(filter.locator('option')).toHaveText(['All overturns','Same tier','Higher tier','All photos',
     'Marked Yes','Marked No','Marked Unsure']);

@@ -464,14 +464,24 @@ test('admin nudge requires a separate confirmation after sending and never inclu
   await button.click();
   await expect(page.locator('.dm-nudge')).toContainText('a link to Messages');
   await page.getByRole('button',{name:'Send email nudge'}).click();
-  await expect(page.locator('#dm-entries')).toContainText('Nudge requested');
+  const receipt=page.locator('#dm-entries .dm-delivery');
+  await expect(receipt).toHaveText('Nudge · Queued');
   expect(state.nudges).toEqual([{action:'nudge',entry:state.rows.at(-1).id,project:'derm',peer:'sam'}]);
   await expect(button).toBeHidden();
+  for (const status of ['sent','delayed','delivered','failed']) {
+    state.rows.at(-1).nudgeStatus=status;
+    if (status==='delivered') state.rows.at(-1).readAt=Date.now();
+    await state.refresh();
+    await expect(receipt).toHaveAttribute('data-status',status);
+    await expect(receipt).toHaveText('Nudge · '+status[0].toUpperCase()+status.slice(1));
+  }
+  expect(state.nudges).toHaveLength(1);
   await page.locator('#dm-close').click();
   state.admin=false;
   await page.locator('#open-messages').click();
   await page.locator('#dm-list .dm-row').click();
   await page.locator('#dm-text').fill('Another message');
+  await expect(receipt).toHaveCount(0);
   await page.locator('#dm-send').click();
   await expect(page.locator('#dm-text')).toHaveValue('');
   await expect(button).toBeHidden();

@@ -3538,6 +3538,20 @@ test('feedback pages break timestamp ties and skip non-decisions and paused work
   assert(a.next);
   assert.equal(b.next,null);
   assert.deepEqual([...a.rows,...b.rows].map(v=>v.vote),ids.sort().reverse());
+  await rejects(page({sort:'random'}),400);
+  await rejects(f.call('a','feedback',{sort:'oldest'}),400);
+  for (const filter of ['all','photos','no','sameTier']) {
+    const ordered=async sort=>{
+      const first=await page({filter,sort});
+      const second=await page({filter,sort,after:first.next});
+      assert(first.next && !second.next);
+      return [...first.rows,...second.rows].map(row=>row.vote);
+    };
+    assert.deepEqual(await ordered('oldest'),(await ordered('newest')).reverse());
+  }
+  await f.ref.collection('votes').doc(ids[0]).update({at:new Date(1000)});
+  assert.equal((await page({sort:'oldest'})).rows[0].vote,ids[0]);
+  assert.equal((await page({sort:'newest'})).rows[0].vote,ids[1]);
   const first=await page({filter:'no'}),second=await page({filter:'no',after:first.next});
   assert.equal(first.rows.length+second.rows.length,15);
   assert.equal(new Set([...first.rows,...second.rows].map(row=>row.vote)).size,15);

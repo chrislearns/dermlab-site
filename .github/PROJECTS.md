@@ -34,6 +34,8 @@ The API checks project access, current membership and blocks before sending. It 
 
 ### Admin email nudges
 
+The sending admin sees the nudge status next to the message, separately from in-app read receipts. **Queued** means DermLab has the request. **Sent** means the provider accepted it. **Delivered** requires a verified delivery event. A delay can later resolve to delivery or failure. **Skipped** means the reminder no longer qualified when the worker checked it. Only a change signal reaches the client directly. The authenticated conversation API resolves the current status for past and new reminders without exposing email addresses or provider logs.
+
 Choose **Email nudge** beside your latest unread outgoing message, then confirm **Send email nudge**. Only project admins have this control. Template 4 sends a generic reminder with an **Open messages** button linked to `https://dermlab.ai/messages/`. Signing in returns to the inbox. Opening the inbox leaves individual messages unread.
 
 The API checks current access and writes a private `messageNudges/{id}` receipt with one request per message and one per recipient per hour. A creation-only Firestore trigger routes those receipts to `/nudge-event` on the existing internal mail worker. The task for `/nudge-send` carries just the receipt ID. The worker checks eligibility again, including the sender's admin grant, blocking, expiry after 24 hours and whether the message has already been read. The existing verified-address lookup, quota, idempotency and email log apply. Enable `approvalMail/settings.messageNudgesEnabled` only after deploying the API, worker and trigger. Clearing the flag suppresses pending nudges.
@@ -303,7 +305,9 @@ Once enabled, an eligible member who has met current tutorial requirements can o
 
 The three overturn filters show finalized overturns, newest first. Operators can also choose **All photos**, **Marked Yes**, **Marked No** or **Marked Unsure**. These use the selected reviewer's own answer and include pending reviews. Credit-only answers appear separately from the deciding sequence. The viewer omits withdrawn and invalidated votes. Only operators can view paused batches. Each tier shows its own final result beside the votes when the review policy produced one. A result sent for sampling remains visible even if another tier later changes the decision. Ties and escalations without a verdict have no final label.
 
-Opening feedback has no effect on assignments, votes or points. The API checks the approval, sharing grant, decision path and photo version again before delivering each protected image. Turning off full history blocks new requests for the full history. Open comparisons recheck access every 30 seconds and clear the image when the tab is hidden. The answer filters use the collection-scope Firestore index on `votes` with `uid ASC, active ASC, answer ASC, at DESC` and the default descending document ID.
+In the operator's feedback viewer, **Photo** and **List** share filters, order and selected examples. Sort by the time the person voted, newest or oldest first. A list row opens the corresponding photo. Checkboxes add finalized examples to a draft. Listing decisions requests no image bytes.
+
+Opening feedback has no effect on assignments, votes or points. The API checks the approval, sharing grant, decision path and photo version again before delivering each protected image. Turning off full history blocks new requests for the full history. Open comparisons recheck access every 30 seconds and clear the image when the tab is hidden. The answer filters use two collection-scope Firestore indexes on `votes` with `uid ASC, active ASC, answer ASC` followed by `at DESC` or `at ASC`. The document ID uses the same direction as the timestamp.
 
 ### Sending selected reviews
 

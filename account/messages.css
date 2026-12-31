@@ -79,6 +79,11 @@ body:has(#messages[open]){overflow:hidden}
 #messages .dm-mine .dm-bubble{border-radius:18px 18px 4px 18px;color:#fff2ee;background:#673522}
 #messages .dm-stamp{display:flex;gap:8px;align-items:center;font-size:11px;color:var(--quiet);padding-inline:3px}
 #messages .dm-stamp span{font-weight:550}
+#messages .dm-delivery{display:inline-flex;align-items:center;gap:5px;color:#ffdb9c;font-size:12px}
+#messages .dm-delivery::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+#messages .dm-delivery[data-status="delivered"]{color:#9fe9c9}
+#messages .dm-delivery[data-status="failed"]{color:#ff9c91}
+#messages .dm-delivery:is([data-status="unknown"],[data-status="skipped"]){color:var(--quiet)}
 #messages .dm-read{color:#a3e6c9}
 #dm-status,#dm-alert{padding:9px 18px;text-align:center;font-size:14px;color:#ffc0a8;background:#271d19}
 #dm-status .dm-action,#dm-alert .dm-action{margin-left:12px;text-decoration:underline}

@@ -104,7 +104,9 @@ function comparison(item,v,batch,definition,admin) {
 
 const pageSize = 12;
 async function list(ctx,tx,input,uid) {
-  const {filter:requested = 'all',after} = input;
+  const {filter:requested = 'all',after,sort='newest'} = input;
+  requireThat(sort==='newest' || sort==='oldest',400,'Invalid sort order');
+  const direction=sort==='oldest'?'asc':'desc';
   const expanded=['photos','yes','no','unsure'].includes(requested);
   requireThat(expanded || ['all','sameTier','higherTier'].includes(requested),400,'Invalid filter');
   // Restrict the query itself so even the page cursor and empty states
@@ -119,7 +121,7 @@ async function list(ctx,tx,input,uid) {
     query=query.where('outcome','==','overturned');
     if (filter !== 'all') query = query.where(filter,'==',true);
   }
-  query = query.orderBy('at','desc').orderBy(FieldPath.documentId(),'desc');
+  query = query.orderBy('at',direction).orderBy(FieldPath.documentId(),direction);
   if (after !== undefined) {
     const anchor = await tx.get(votes.doc(identifier(after)));
     const v = anchor.data();
@@ -264,6 +266,7 @@ export async function feedback(ctx,input) {
   requireThat(input.admin===undefined || typeof input.admin==='boolean',400,'Invalid feedback request');
   const page = input.action === 'feedback';
   const keys = ['action','admin','project','task','member','message',...(page ? ['after','filter'] : ['vote','revision'])];
+  if (page && input.admin && !Object.hasOwn(input,'message')) keys.push('sort');
   requireThat(Object.keys(input).every(k=>keys.includes(k)),400,'Invalid feedback request');
   const read = () => ctx.db.runTransaction(async tx=>{
     if (Object.hasOwn(input,'message')) return shared(ctx,tx,input,page);

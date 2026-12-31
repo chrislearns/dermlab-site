@@ -323,6 +323,8 @@ test('nudges are explicit, admin-only, private, idempotent and checked again bef
   assert.equal(rows.size, 1);
   assert.equal((await thread('admin', 'target')).entries[0].nudged, true);
   assert.equal((await thread('target', 'admin')).entries[0].nudged, undefined);
+  const statusOf = async()=> (await thread('admin','target')).entries[0].nudgeStatus;
+  assert.equal(await statusOf(),'queued');
   const again = await send('admin', 'target');
   await assert.rejects(nudge('admin', 'target', again), { status: 429 });
   const jobs = [];
@@ -386,6 +388,14 @@ test('nudges are explicit, admin-only, private, idempotent and checked again bef
   assert.equal(audit.kind, 'message-nudge');
   assert.equal(audit.templateId, 4);
   assert.equal(audit.actionUrl, 'https://dermlab.ai/messages/');
+  assert.equal(await statusOf(),'sent');
+  for (const [deliveryStatus,status] of [['delivery_delayed','delayed'],['delivered','delivered'],
+    ['bounced','failed'],['suppressed','failed'],['failed','failed']]) {
+    await db.doc('emailLog/'+row.id).update({deliveryStatus});
+    assert.equal(await statusOf(),status);
+  }
+  assert.equal((await thread('target','admin')).entries[0].nudgeStatus,undefined);
+  assert.doesNotMatch(JSON.stringify(await thread('admin','target')),/target@example|providerId|nudgeId|deliveryStatus/);
   const read = (uid, entry) => api(user(uid), { action: 'read', project, peer: 'admin', ids: [entry] });
   const readFirst = await send('admin', 'member');
   await read('member', readFirst);
@@ -400,6 +410,8 @@ test('nudges are explicit, admin-only, private, idempotent and checked again bef
     if (peer === 'sleep') await event.ref.update({ queuedAt: new Date(0) });
     if (peer === 'independent') await db.doc('projectAdmins/' + sender.uid).delete();
     assert.equal(await deliverNudge(db, { nudge: event.id }, services), 'suppressed');
+    if (peer==='later') assert.equal((await thread('admin',peer)).entries[0].nudgeStatus,'skipped');
+    if (peer==='independent') assert.equal(await statusOf(),undefined);
   }
   assert.equal(delivered.length, 1);
 });

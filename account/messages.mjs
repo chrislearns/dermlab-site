@@ -1,7 +1,17 @@
-import { openFeedback } from './feedback.mjs?v=5';
+import { openFeedback } from './feedback.mjs?v=6';
 import { composeAnnouncement } from './announcements.mjs?v=1';
 import { composeGroup } from './group-chat.mjs?v=1';
 import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+
+const nudgeLabels = new Map([
+  ['queued', ['Queued','The email is waiting to be sent.']],
+  ['sent', ['Sent','The email provider accepted the nudge. Delivery is unconfirmed.']],
+  ['delayed', ['Delayed','The email provider is still trying to deliver the nudge.']],
+  ['delivered', ['Delivered','The recipient’s mail server accepted the email.']],
+  ['failed', ['Failed','The email provider reported a problem with this nudge.']],
+  ['skipped', ['Skipped','The reminder was no longer eligible when DermLab checked before sending.']],
+  ['unknown', ['Unconfirmed','Delivery information is unavailable.']],
+]);
 
 // One launcher, one listener and one inbox per page. Only fixed markup
 // belongs here. Member and message text is always inserted via textContent.
@@ -564,7 +574,11 @@ export function messages(database, { publicPage = false } = {}) {
     try {
       await api('nudge', { ...current.target, entry: entry.id });
       if (chat !== current) return;
-      current.rows.get(entry.id).nudged = true;
+      const saved = current.rows.get(entry.id);
+      if (saved) {
+        saved.nudged = true;
+        saved.nudgeStatus ??= 'queued';
+      }
     } catch (error) {
       if (chat !== current) return;
       current.nudgeError =
@@ -722,9 +736,16 @@ export function messages(database, { publicPage = false } = {}) {
       } else if (!entry.readAt && !entry.seen && !entry.acknowledged) bubble.dataset.unread = entry.id;
       if (entry.feedback && !current.announcement) bubble.append(messagePhotos(current,entry,stamp));
       line.append(bubble, stamp);
-      if (entry === latest && current.allowed && current.canNudge && entry.mine && !entry.readAt) {
-        if (entry.nudged || current.sendingNudge) {
-          stamp.append(node('span', '', entry.nudged ? 'Nudge requested' : 'Requesting…'));
+      if (entry.nudged && entry.mine && current.canSeeReceipts && current.allowed) {
+        const state = nudgeLabels.has(entry.nudgeStatus) ? entry.nudgeStatus : 'unknown';
+        const [label,description] = nudgeLabels.get(state);
+        const badge = node('span','dm-delivery','Nudge · '+label);
+        badge.dataset.status = state;
+        badge.title = description;
+        stamp.append(badge);
+      } else if (entry === latest && current.allowed && current.canNudge && entry.mine && !entry.readAt && !entry.nudged) {
+        if (current.sendingNudge) {
+          stamp.append(node('span', '', 'Requesting…'));
         } else if (current.confirmNudge === entry.id) {
           const panel = node('div', 'dm-nudge');
           panel.append(
@@ -836,6 +857,7 @@ export function messages(database, { publicPage = false } = {}) {
           ...(old?.feedback?.stopped ? {feedback:old.feedback} : {}),
           acknowledged: old?.acknowledged,
           nudged: entry.nudged || old?.nudged,
+          nudgeStatus: entry.nudgeStatus ?? old?.nudgeStatus,
           readAt: entry.readAt || old?.readAt,
         });
       }
