@@ -46,6 +46,9 @@ export async function deliverNudge(db, job, services) {
   return deliverNotice(db, { project, uid }, services, {
     id,
     log,
+    // Wake the sender's existing listener even when no provider event will
+    // arrive (for example, when the message was read before dispatch).
+    onStatus: tx => tx.set(db.doc('messageSignals/'+actor),{version:FieldValue.increment(1)},{merge:true}),
     async prepare({ tx, previous, data, config }) {
       if (
         config.messageNudgesEnabled !== true ||

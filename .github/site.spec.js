@@ -39,7 +39,7 @@ test('section links, keyboard dismissal and account link', async ({ page, isMobi
     await expect(menu).toBeFocused();
     await expect(menu).toHaveAttribute('aria-expanded', 'false');
   }
-  for (const id of ['projects', 'approach', 'about']) {
+  for (const id of ['projects', 'downloads', 'approach', 'about']) {
     if (isMobile) await menu.click();
     await page.locator('nav a[href="#' + id + '"]').click();
     await expect(page).toHaveURL('/#' + id);
@@ -49,6 +49,19 @@ test('section links, keyboard dismissal and account link', async ({ page, isMobi
   }
   if (isMobile) await menu.click();
   await expect(page.locator('nav a[href="/account/"]')).toHaveText('Sign in / Profile');
+});
+
+test('DIVA has a public Mac download, original credit and installation guide',async({page})=>{
+  const section=page.locator('#downloads');
+  const repo='https://github.com/DermLab-AI/DIVA-app-macOS';
+  await expect(section.getByRole('heading')).toHaveText('DIVA for Mac');
+  await expect(section).toContainText('Daniel Martin');
+  await expect(section).toContainText('Apple silicon · macOS 15 or later');
+  await expect(section.getByRole('link',{name:'Download DIVA for Mac'})).toHaveAttribute('href',
+    repo+'/releases/download/v1.2.0-macos.3/DIVA-1.2.0-arm64-Immix-notarized.dmg');
+  await expect(section.getByRole('link',{name:'View on GitHub'})).toHaveAttribute('href',repo);
+  await expect(section.getByRole('link',{name:'Install guide'})).toHaveAttribute('href',repo+'/blob/main/docs/macOS.md');
+  await checkLayout(page);
 });
 
 test('visitors can explore current work, view a project directory or join', async ({ page }) => {

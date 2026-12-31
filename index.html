@@ -8,14 +8,14 @@
 <link rel="preload" href="assets/sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/display.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/0.webp" as="image">
-<link rel="stylesheet" href="style.css?v=6"><script src="lab.js?v=5" defer></script>
+<link rel="stylesheet" href="style.css?v=7"><script src="lab.js?v=5" defer></script>
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/11.10.0/ https://apis.google.com/ https://dermlab-223b5.firebaseapp.com/__/firebase/init.js; connect-src 'self' https://dermlab-review-11533392174.us-central1.run.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src https://auth.dermlab.ai/__/auth/; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; base-uri 'none'; form-action 'none'">
-<link rel="stylesheet" href="/account/feedback.css?v=4">
-<link rel="stylesheet" href="/account/messages.css?v=8">
+<link rel="stylesheet" href="/account/feedback.css?v=5">
+<link rel="stylesheet" href="/account/messages.css?v=9">
 <script defer src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
 <script defer src="https://dermlab-223b5.firebaseapp.com/__/firebase/init.js"></script>
-<script type="module" src="/account/public-messages.mjs?v=12"></script>
+<script type="module" src="/account/public-messages.mjs?v=13"></script>
 </head>
 <body>
 <svg aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -31,6 +31,7 @@
     <a class="wordmark" href="#home"><img src="assets/mark.svg" alt="">DermLab</a>
     <nav id="menu">
       <a href="#projects">Projects</a>
+      <a href="#downloads">Downloads</a>
       <a href="#approach">Approach</a>
       <a href="#about">About</a>
       <a href="/account/">Sign in / Profile</a>
@@ -74,8 +75,25 @@
   </div>
   <a class="directory" href="/projects/">Browse project directory <svg aria-hidden="true"><use href="#out"/></svg></a>
 </section>
+<section id="downloads" class="block" aria-labelledby="downloads-title">
+  <div class="micro sectiontag" id="downloads-title">02 / Downloadable contributions</div>
+  <article class="download-feature">
+    <div>
+      <h2>DIVA <em>for Mac</em></h2>
+      <p>Explore whole-slide pathology images, annotate tissue and train AI models on your Mac. Try the included sample slide with the guided demo.</p>
+      <p class="download-credit">Daniel Martin created <a href="https://github.com/pathologyDIVA/DIVA-app">DIVA</a>. DermLab brought it to Apple silicon.</p>
+      <a class="primary" href="https://github.com/DermLab-AI/DIVA-app-macOS/releases/download/v1.2.0-macos.3/DIVA-1.2.0-arm64-Immix-notarized.dmg">Download DIVA for Mac <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg></a>
+      <small>Free · Apple silicon · macOS 15 or later · 614 MB</small>
+      <div class="download-links">
+        <a href="https://github.com/DermLab-AI/DIVA-app-macOS/blob/main/docs/macOS.md">Install guide <svg aria-hidden="true"><use href="#out"/></svg></a>
+        <a href="https://github.com/DermLab-AI/DIVA-app-macOS">View on GitHub <svg aria-hidden="true"><use href="#out"/></svg></a>
+      </div>
+    </div>
+    <img loading="lazy" decoding="async" width="2100" height="1313" src="assets/diva-screenshot.png" alt="DIVA showing a sample pathology slide with similar tissue regions highlighted in matching colors">
+  </article>
+</section>
 <section id="approach" class="block">
-  <div class="micro sectiontag">02 / Approach</div>
+  <div class="micro sectiontag">03 / Approach</div>
   <h2>One photo <em>at a time.</em></h2>
   <div class="lab">
     <div class="plate"><img loading="lazy" src="assets/1.webp" alt="Golden branching cell illustration"></div>
@@ -88,7 +106,7 @@
   </div>
 </section>
 <section id="about" class="paper block">
-  <div class="micro sectiontag">03 / About</div>
+  <div class="micro sectiontag">04 / About</div>
   <div class="about">
     <div>
       <h2>Inside <em>DermLab</em></h2>
@@ -100,7 +118,7 @@
       <details><summary>How do I get involved?</summary><p>Browse the <a href="/projects/">project directory</a>, create a profile and apply to a project that matches your experience. Sign in to see projects available to members.</p></details>
       <details><summary>What do you share publicly?</summary><p>We aim to share as much of our methods, findings, data and model weights as privacy, permissions and licenses allow. Some images and datasets must remain restricted.</p></details>
       <details><summary>Can I download a model?</summary><p>We’re training and evaluating models. We haven’t released model weights for download yet.</p></details>
-      <details><summary>Does DermLab provide patient care?</summary><p>DermLab conducts research. We don’t provide diagnoses or medical advice. The images on this page are AI-generated illustrations.</p></details>
+      <details><summary>Does DermLab provide patient care?</summary><p>DermLab conducts research. We don’t provide diagnoses or medical advice. The background illustrations are AI-generated. The DIVA screenshot shows a sample slide.</p></details>
     </div>
   </div>
 </section>

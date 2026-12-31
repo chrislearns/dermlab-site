@@ -5,6 +5,8 @@ const messagesEndpoint = new URL('/messages',endpoint).href;
 const labels = {yes:'Yes',no:'No',unsure:'Unsure',exclude:'Unreviewable',pending:'Pending',none:'No decision'};
 const decisionFilters = [['photos','All photos'],['yes','Marked Yes'],['no','Marked No'],['unsure','Marked Unsure']];
 const dates = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric'});
+const times = new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit'});
+const listSize=12;
 function el(tag,text='',style='') {
   const node=document.createElement(tag);
   node.textContent=text;
@@ -160,24 +162,30 @@ function messageQueue({user,project,task,member,name,life,active,preview,compose
   panel.append(title,hint,photos,label,el('small','Leave out patient information.'),feedback,bottom);
   let row,sending=false,last;
   const plural=n=>n===1?'1 photo':n+' photos';
-  function display(current) {
+  const includes=item=>!!item && selected.get(item.vote)?.revision===item.revision;
+  const disabled=item=>!item?.final || !!item.paused || (selected.size>=20 && !selected.has(item.vote));
+  function display(current,list=false) {
     row=current;
-    const picked=!!row && selected.get(row.vote)?.revision===row.revision;
+    const picked=includes(row);
+    toggle.hidden=list;
     toggle.textContent=picked?'✓ Selected':'+ Add to message';
     toggle.title=picked?'Remove from message':'Add to message';
     toggle.setAttribute('aria-pressed',String(picked));
-    toggle.disabled=!row?.final || !!row.paused || (!picked && selected.size>=20 && !selected.has(row.vote));
+    toggle.disabled=disabled(row);
     review.disabled=!selected.size;
     review.textContent='Message ('+selected.size+')';
-    bar.hidden=!row && !selected.size;
+    bar.hidden=!list && !row && !selected.size;
     if (selected.size===20) notice.textContent='Up to 20 photos per message.';
     else if (notice.textContent.startsWith('Up to ')) notice.textContent='';
   }
-  function select() {
-    if (!row || sending || toggle.disabled) return;
+  function selectItem(item) {
+    if (sending || disabled(item)) return;
     notice.textContent='';
-    if (selected.get(row.vote)?.revision===row.revision) selected.delete(row.vote);
-    else selected.set(row.vote,row);
+    if (includes(item)) selected.delete(item.vote);
+    else selected.set(item.vote,item);
+  }
+  function select() {
+    selectItem(row);
     display(row);
   }
   function start() {
@@ -261,7 +269,7 @@ function messageQueue({user,project,task,member,name,life,active,preview,compose
   }
   display(null);
   life.signal.addEventListener('abort',()=>{selected.clear();draft.value='';last=null;},{once:true});
-  return {bar,notice,panel,display,canClose:()=>!sending &&
+  return {bar,notice,panel,display,includes,disabled,selectItem,canClose:()=>!sending &&
     ((!selected.size && (!draft.value.trim() || draft.value===suggestion)) || window.confirm('Discard this message and selection?'))};
 }
 
@@ -281,14 +289,31 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
       filter.add(new Option(label,value));
   }
   toolbar.append(el('h2',preview?'Selected photos':message?'Shared feedback':'Review feedback'));
-  if (filter.length) toolbar.append(filter);
+  const sort=el('select');
+  const photoView=button('Photo',()=>setView(false,index),'feedback-mode');
+  const listView=button('List',()=>setView(true,index),'feedback-mode');
+  let listing=false;
+  if (filter.length) {
+    const modes=el('div','','feedback-modes');
+    modes.setAttribute('role','group');
+    modes.setAttribute('aria-label','Feedback view');
+    photoView.setAttribute('aria-pressed','true');
+    listView.setAttribute('aria-pressed','false');
+    modes.append(photoView,listView);
+    const options=el('div','','feedback-options');
+    sort.setAttribute('aria-label','Sort by vote time');
+    sort.add(new Option('Newest first','newest'));
+    sort.add(new Option('Oldest first','oldest'));
+    options.append(filter,sort);
+    toolbar.append(modes,options);
+  }
   const stage=el('div','','feedback-image');
   const status=el('div','','feedback-status');
   status.setAttribute('role','status');
   const body=el('section','','feedback-body');
   const controls=el('div','','feedback-nav');
-  const prev=button('← Previous',()=>show(index-1),'feedback-prev');
-  const next=button('Next →',()=>show(index+1),'feedback-next');
+  const prev=button('← Previous',()=>show(listing?pageStart()-listSize:index-1),'feedback-prev');
+  const next=button('Next →',()=>show(listing?pageStart()+listSize:index+1),'feedback-next');
   const count=el('span');
   count.setAttribute('aria-live','polite');
   controls.append(prev,count,next);
@@ -369,7 +394,72 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
   function reset() {
     rows=preview || [];
     after=undefined;
+    index=startAt;
     show(startAt);
+  }
+  function setView(list,target) {
+    if (listing===list) return;
+    listing=list;
+    photoView.setAttribute('aria-pressed',String(!list));
+    listView.setAttribute('aria-pressed',String(list));
+    dialog.scrollTop=0;
+    (list?listView:photoView).focus({preventScroll:true});
+    show(target);
+  }
+  function pageStart() { return Math.floor(index/listSize)*listSize; }
+  function showList() {
+    const start=pageStart(),end=Math.min(start+listSize,rows.length);
+    const list=el('div','','feedback-list');
+    const choices=[];
+    function update() {
+      queue.display(null,true);
+      for (const [box,row] of choices) {
+        box.checked=queue.includes(row);
+        box.disabled=queue.disabled(row);
+      }
+    }
+    for(let i=start;i<end;i++) {
+      const row=rows[i],line=el('div','','feedback-line');
+      const inspect=button('',()=>setView(false,i),'feedback-open');
+      if (i===index) inspect.setAttribute('aria-current','true');
+      const meta=el('span','','feedback-info');
+      const when=el('time',dates.format(row.at)+' · '+times.format(row.at));
+      when.dateTime=new Date(row.at).toISOString();
+      meta.append(el('strong',category(row)),when);
+      const votes=el('span','','feedback-pair');
+      const outcome=row.final || 'pending';
+      const answer=el('b',labels[row.answer]),final=el('b',labels[outcome]);
+      answer.dataset.answer=row.answer;
+      final.dataset.answer=outcome;
+      votes.append(answer,' → ',final);
+      inspect.append(meta,votes);
+      inspect.setAttribute('aria-label','Open photo '+(i+1)+', '+when.textContent+', '+category(row)+
+        ', their vote '+labels[row.answer]+', final '+labels[outcome]);
+      if (queue) {
+        const label=el('label');
+        const box=el('input');
+        box.type='checkbox';
+        box.setAttribute('aria-label','Include photo '+(i+1)+' in message');
+        box.onchange=()=>{queue.selectItem(row);update();};
+        choices.push([box,row]);
+        label.append(box);
+        line.append(label);
+      }
+      line.append(inspect);
+      list.append(line);
+    }
+    if (queue) update();
+    const legend=el('div','','feedback-legend');
+    legend.append(el('span','Review'),el('span','Their vote → Final'));
+    body.append(legend,list);
+    count.textContent=(start+1)+'–'+end+(after?'':' of '+rows.length);
+    prev.disabled=start===0;
+    next.disabled=!after && end>=rows.length;
+    controls.hidden=false;
+    status.replaceChildren();
+    const selected=list.querySelector('[aria-current]');
+    if (selected && selected.offsetTop+selected.offsetHeight>list.clientHeight)
+      list.scrollTop=selected.offsetTop-(list.clientHeight-selected.offsetHeight)/2;
   }
   // Practice is entirely local. The only network operations in this viewer
   // reauthorize the message and its exact decision versions for display.
@@ -469,7 +559,7 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
     prompt.focus({preventScroll:true});
   }
 
-  async function show(target) {
+  async function show(target,recheck=false) {
     if (!active() || target<0) return;
     clear();
     if (document.hidden || viewer.hidden) return;
@@ -477,8 +567,10 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
     const valid=()=>active() && !cancel.aborted;
     status.textContent='Loading feedback…';
     try {
-      while (target>=rows.length && (!rows.length || after)) {
-        const page=await request('feedback',message?{}:{filter:admin?filter.value:'sameTier',after},cancel);
+      const needed=listing?(Math.floor(target/listSize)+1)*listSize:target+1;
+      while (needed>rows.length && (!rows.length || after)) {
+        const page=await request('feedback',message?{}:{filter:admin?filter.value:'sameTier',after,
+          ...(sort.value==='oldest'?{sort:sort.value}:{})},cancel);
         if (!valid()) return;
         if (recipient) {
           if (page.next) throw Error();
@@ -512,6 +604,23 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
       index=Math.min(target,rows.length-1);
       const row=rows[index];
       const pick={vote:row.vote,revision:row.revision};
+      const check=async()=>{
+        try {
+          const result=await request('feedbackCheck',pick,cancel);
+          if (valid() && !result.current) throw Object.assign(Error(),{status:403});
+          if (valid()) timer=setTimeout(check,30000);
+        } catch(error) { failed(error,cancel,index); }
+      };
+      if (listing) {
+        if (recheck) {
+          const result=await request('feedbackCheck',pick,cancel);
+          if (!valid()) return;
+          if (!result.current) throw Object.assign(Error(),{status:403});
+        }
+        showList();
+        timer=setTimeout(check,30000);
+        return;
+      }
       const bytes=await request('feedbackImage',pick,cancel);
       if (!valid()) return;
       const photo=new Image();
@@ -522,7 +631,7 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
       if (!valid()) return;
       const tag=category(row);
       const meta=el('div','','feedback-meta');
-      meta.append(el('span',tag),el('time',dates.format(row.at)));
+      meta.append(el('span',tag),el('time',dates.format(row.at)+(filter.length?' · '+times.format(row.at):'')));
       stage.append(photo);
       stage.hidden=false;
       if (!practice) {
@@ -538,19 +647,12 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
       controls.hidden=false;
       if (practice) exercise(row,valid);
       queue?.display(row);
-      const check=async()=>{
-        try {
-          const result=await request('feedbackCheck',pick,cancel);
-          if (valid() && !result.current) throw Object.assign(Error(),{status:403});
-          if (valid()) timer=setTimeout(check,30000);
-        } catch(error) { failed(error,cancel,index); }
-      };
       timer=setTimeout(check,30000);
     } catch (error) { failed(error,cancel,target); }
   }
-  filter.onchange=reset;
+  sort.onchange=filter.onchange=reset;
   dialog.onkeydown=event=>{
-    if (viewer.hidden || controls.hidden || event.target===filter || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (viewer.hidden || controls.hidden || event.target===filter || event.target===sort || event.altKey || event.metaKey || event.ctrlKey) return;
     if (answerKey) return answerKey(event);
     if (event.key==='ArrowRight' && !next.disabled) next.click();
     if (event.key==='ArrowLeft' && !prev.disabled) prev.click();
@@ -561,7 +663,7 @@ export function openFeedback({user,project,task,member,name,signal,current,denie
   window.addEventListener('pagehide',close,{signal:life.signal});
   document.addEventListener('visibilitychange',()=>{
     if (document.hidden) clear();
-    else if (!viewer.hidden) show(index);
+    else if (!viewer.hidden) show(index,true);
   },{signal:life.signal});
   document.body.append(dialog);
   dialog.showModal();

@@ -35,8 +35,40 @@ const publicMessage = (doc, uid, receipts) => ({
   sentAt: doc.get('sentAt').toMillis(),
   ...(doc.get('sender')!==uid ? {seen:!!doc.get('readAt')} :
     receipts ? {readAt:doc.get('readAt')?.toMillis() ?? null} : {}),
-  ...(doc.get('sender') === uid && doc.get('nudgeId') ? { nudged: true } : {}),
+  ...(receipts && doc.get('sender') === uid && doc.get('nudgeId') ? { nudged: true } : {}),
 });
+// Delivery is separate from the in-app read receipt. Only a signed delivery
+// event confirms arrival. A submitted message may still bounce.
+function nudgeStatus(receipt, mail) {
+  const delivery = mail.get('deliveryStatus');
+  if (delivery === 'delivered') return 'delivered';
+  if (['bounced','failed','suppressed','complained'].includes(delivery)) return 'failed';
+  if (delivery === 'delivery_delayed') return 'delayed';
+  if (delivery === 'sent') return 'sent';
+  switch (receipt.get('status')) {
+    case 'submitted': return 'sent';
+    case 'failed': return 'failed';
+    case 'suppressed': return 'skipped';
+    case 'limited': case 'sending': case 'queued': return 'queued';
+    default: return 'unknown';
+  }
+}
+
+async function threadEntries(db, tx, page, uid, receipts, key) {
+  const entries = page.map(row => publicMessage(row, uid, receipts));
+  const nudges = [];
+  for (const [index,entry] of entries.entries()) {
+    if (!entry.nudged) continue;
+    const id = hash(JSON.stringify(['message-nudge',key,entry.id]));
+    if (id === page[index].get('nudgeId')) nudges.push({entry,id});
+  }
+  if (nudges.length) {
+    const refs = nudges.flatMap(({id})=>[db.doc('messageNudges/'+id),db.doc('emailLog/'+id)]);
+    const docs = await tx.getAll(...refs,{fieldMask:['status','deliveryStatus']});
+    nudges.forEach(({entry},i)=>{entry.nudgeStatus=nudgeStatus(docs[i*2],docs[i*2+1]);});
+  }
+  return entries;
+}
 const fields = {
   ...groupFields,
   groupContacts: ['project'],
@@ -379,7 +411,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
             unread: self.get('unread') || 0,
             before: snapshot.size > pageSize ? page.at(-1).get('seq') : null,
             ...(receipts ? {canSeeReceipts:true} : {}),
-            entries: page.reverse().map((row) => publicMessage(row, uid, receipts)),
+            entries: await threadEntries(db,tx,page.reverse(),uid,receipts,key),
           };
         }
         const { text, requestId } = input;
