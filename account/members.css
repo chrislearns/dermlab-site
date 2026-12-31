@@ -28,7 +28,15 @@
 .member-state:not(:empty){color:var(--muted);margin:20px 0}
 .member-footer{margin-top:20px;gap:14px;flex-wrap:wrap}
 .member-details .member-avatar{height:86px;width:86px;font-size:27px}
-.member-heading{display:grid;grid-template-columns:auto minmax(0,1fr);gap:20px;align-items:center;padding:26px 0 20px}
+.member-heading{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:20px;align-items:center;padding:26px 0 20px}
+.member-heading:not(:has(.member-message)){grid-template-columns:auto minmax(0,1fr)}
+.member-message{display:inline-flex;justify-content:center;align-items:center;gap:8px;min-height:44px;padding:0 17px;border-radius:24px;background:var(--ink);color:#151413;font-size:15px;font-weight:600}
+.member-message svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.member-message:hover,.member-message:focus-visible{background:#ffc4ac}
+@media(max-width:560px){
+  .member-heading{grid-template-columns:auto minmax(0,1fr)}
+  .member-message{grid-column:1/-1}
+}
 #members-dialog #member-name{margin:0;font-size:clamp(26px,4vw,36px);line-height:1.15}
 .member-heading p{font-size:16px;color:#ffb798}
 .member-details dl{margin:0}

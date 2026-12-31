@@ -3591,3 +3591,108 @@ test('operator browses every decision by original answer, sees tier verdicts and
   expect(requests.filter(r=>r.action==='feedback').map(r=>r.filter)).toEqual(['all','photos','no','yes','unsure']);
   await checkLayout(page);
 });
+
+async function profileChat(page) {
+  const state={projects:[{id:'signed',name:signedStudy.name}], requests:[], entries:[]};
+  await page.route('https://dermlab-review-11533392174.us-central1.run.app/messages',route=>{
+    const req=route.request();
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:privateHeaders});
+    const data=req.postDataJSON();
+    const reply=json=>route.fulfill({headers:privateHeaders,json});
+    state.requests.push(data);
+    if(data.action==='online')return reply({online:[]});
+    if(data.action==='inbox')return reply({threads:[],next:null,canAnnounce:true});
+    expect(data.peer).toBe('sam');
+    if(data.action==='projects')return reply({projects:state.projects,next:null});
+    if(data.action==='thread')return reply({id:'thread',allowed:!state.blocked,blocked:!!state.blocked,
+      firstName:'Sam',lastName:'Patel',fullName:true,projectName:signedStudy.name,
+      exists:!!state.entries.length,entries:state.entries,before:null});
+    expect(data.action).toBe('send');
+    const entry={id:data.requestId,mine:true,text:data.text,seq:1,sentAt:Date.now()};
+    state.entries.push(entry);
+    return reply({entry});
+  });
+  return state;
+}
+
+test('message from a project profile opens the correct conversation and returns to that profile',async({page})=>{
+  const state=await profileChat(page);
+  await mockDirectory(page);
+  await signIn(page,{profile,admin:true,projects:[signedStudy],
+    records:{'projects/signed/applications/sam':{...applicant,status:'accepted'}}});
+  await page.locator('#admin-view').click();
+  await page.locator('#project-list summary').click();
+  await page.getByRole('button',{name:'View members',exact:true}).click();
+  const directory=page.locator('#members-dialog');
+  await directory.getByRole('searchbox').fill('resident');
+  await directory.getByRole('button',{name:'View profile for Sam Patel'}).click();
+  const message=directory.getByRole('button',{name:'Message',exact:true});
+  await expect(message).toBeVisible();
+  expect(await directory.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await message.click();
+  const dialog=page.locator('#messages');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('#dm-name')).toHaveText('Sam Patel');
+  await expect(dialog.locator('#dm-study')).toHaveText(signedStudy.name);
+  await expect(dialog.locator('#dm-text')).toBeFocused();
+  await expect(dialog.locator('#dm-picker')).toBeHidden();
+  expect(state.requests.filter(r=>!['inbox','online'].includes(r.action)))
+    .toEqual([{action:'thread',peer:'sam',project:'signed'}]);
+  await dialog.locator('#dm-text').fill('Welcome to the project!');
+  await dialog.locator('#dm-send').click();
+  await expect(dialog.locator('.dm-bubble')).toHaveText('Welcome to the project!');
+  expect(state.requests.find(r=>r.action==='send')).toMatchObject({project:'signed',peer:'sam'});
+  await dialog.locator('#dm-close').click();
+  await expect(directory.locator('#member-name')).toHaveText('Sam Patel');
+  await expect(message).toBeFocused();
+  await message.click();
+  await expect(dialog.locator('.dm-bubble')).toHaveText('Welcome to the project!');
+  await expect(dialog.locator('#dm-text')).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await directory.getByRole('button',{name:'← Members'}).click();
+  await expect(directory.getByRole('searchbox')).toHaveValue('resident');
+  await checkLayout(page);
+});
+
+test('message from a site profile resolves shared projects and respects unavailable conversations',async({page})=>{
+  const state=await profileChat(page);
+  const members=[{id:'sample',...profile},{id:'sam',firstName:'Sam',lastName:'Patel',role:'resident'}];
+  await page.route('**/site-members',route=>{
+    if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers:privateHeaders});
+    const {member}=route.request().postDataJSON();
+    return route.fulfill({headers:privateHeaders,json:member?members.find(p=>p.id===member):{members,next:null}});
+  });
+  await signIn(page,{profile,admin:true,canBrowseSiteMembers:true,projects:[]});
+  await page.locator('#admin-view').click();
+  await page.locator('#site-members').click();
+  const directory=page.locator('#members-dialog');
+  await directory.getByRole('button',{name:'View profile for Alex Lee'}).click();
+  await expect(directory.locator('#member-name')).toHaveText('Alex Lee');
+  await expect(directory.locator('.member-message')).toHaveCount(0);
+  await directory.locator('.member-bar button').first().click();
+  await directory.getByRole('button',{name:'View profile for Sam Patel'}).click();
+  const start=directory.locator('.member-message');
+  await start.click();
+  await expect(page.locator('#dm-text')).toBeFocused();
+  expect(state.requests.find(r=>r.action==='thread')).toEqual({action:'thread',project:'signed',peer:'sam'});
+  await page.locator('#dm-close').click();
+  state.projects.push({id:'second',name:'Second study'});
+  await start.click();
+  await expect(page.locator('#dm-compose')).toBeHidden();
+  await page.locator('#messages').getByRole('button',{name:'Second study'}).click();
+  await expect(page.locator('#dm-text')).toBeFocused();
+  expect(state.requests.filter(r=>r.action==='thread').at(-1)).toMatchObject({project:'second',peer:'sam'});
+  await page.locator('#dm-close').click();
+  state.projects=[];
+  await start.click();
+  await expect(page.locator('#dm-entries')).toContainText('shared active project');
+  await expect(page.locator('#dm-compose')).toBeHidden();
+  await page.locator('#dm-close').click();
+  state.projects=[{id:'signed',name:signedStudy.name}];
+  state.blocked=true;
+  await start.click();
+  await expect(page.locator('#dm-status')).toContainText('blocked');
+  await expect(page.locator('#dm-compose')).toBeHidden();
+  expect(state.entries).toEqual([]);
+  await checkLayout(page);
+});

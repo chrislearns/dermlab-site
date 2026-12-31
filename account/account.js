@@ -3,7 +3,7 @@ import { directoryPath, inAppPath, projectId, routeKey, routePath } from './proj
 import { dermLabApp } from './firebase-app.mjs?v=1';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
-import { messages } from './messages.mjs?v=11';
+import { messages } from './messages.mjs?v=12';
 import { approvalBadges } from './approval-badges.mjs?v=4';
 import { projects } from './projects.mjs?v=23';
 import { profilePhoto } from './profile-photo.mjs?v=1';
@@ -11,7 +11,7 @@ import { collaboration } from './collaboration.mjs?v=3';
 import { discovery } from './discovery.mjs?v=45';
 import { overview } from './overview.mjs?v=21';
 import { applicationReview } from './reviews.mjs?v=24';
-import { memberDirectory } from './members.mjs?v=19';
+import { memberDirectory } from './members.mjs?v=21';
 import * as firestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const get = id => document.getElementById(id);
@@ -42,10 +42,10 @@ async function initialize() {
   const api = projects(database, firestore, (event,id) => { void track(auth.currentUser,event,id); });
   const badges = approvalBadges(api);
   const showCollaboration = collaboration(database, firestore, () => auth.currentUser, badges.proposals);
-  const members = memberDirectory(api, () => isAdmin && adminView && savedProfile ? auth.currentUser : null,
-    () => canBrowseSiteMembers, () => canModerateMembers);
-  get('site-members').onclick = () => members.open(null);
   const inbox = messages(database);
+  const members = memberDirectory(api, () => isAdmin && adminView && savedProfile ? auth.currentUser : null,
+    () => canBrowseSiteMembers, () => canModerateMembers, inbox.openDirect);
+  get('site-members').onclick = () => members.open(null);
   let resumeMessages = location.pathname === '/messages/';
   get('messages').addEventListener('close', () => {
     if (location.pathname === '/messages/' && savedProfile && !get('messages').open) {

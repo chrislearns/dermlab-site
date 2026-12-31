@@ -774,3 +774,35 @@ test('invited members can reply to a group chat, read visible entries and confir
   await expect(conversation).toHaveCount(0);
   await checkLayout(page);
 });
+
+test('the message box grows to five lines, scrolls and shrinks after clearing or sending',async({page})=>{
+  const state=await open(page);
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-list .dm-row').first().click();
+  const text=page.locator('#dm-text');
+  await expect(text).toBeVisible();
+  const height=()=>text.evaluate(el=>el.clientHeight);
+  const line=await text.evaluate(el=>parseFloat(getComputedStyle(el).lineHeight));
+  const initial=await height();
+  await text.fill('First');
+  await text.press('Shift+Enter');
+  await text.press('Shift+Enter');
+  expect(await height()).toBeGreaterThan(initial+line);
+  const body='One\nTwo\nThree\nFour\nFive';
+  await text.fill(body);
+  expect(Math.abs(await height()-line*5)).toBeLessThan(2);
+  await text.fill(body+'\nSix\nSeven');
+  expect(Math.abs(await height()-line*5)).toBeLessThan(2);
+  expect(await text.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+  await text.fill('');
+  expect(await height()).toBe(initial);
+  await text.fill('This sentence wraps without manual line breaks. '.repeat(8));
+  expect(await height()).toBeGreaterThan(initial);
+  expect(state.sends).toHaveLength(0);
+  await text.fill(body);
+  await text.press('Enter');
+  await expect(text).toHaveValue('');
+  expect(await height()).toBe(initial);
+  expect(state.sends).toHaveLength(1);
+  await checkLayout(page);
+});

@@ -85,7 +85,9 @@ body:has(#messages[open]){overflow:hidden}
 #dm-compose{padding:12px 20px 14px;background:linear-gradient(transparent,#100f0e)}
 #messages .dm-input{display:flex;align-items:center;padding:9px 10px 9px 15px;gap:10px;background:#21201e;border:1px solid var(--rule);border-radius:20px}
 #messages .dm-input:focus-within{border-color:#ff895f}
-#dm-text{font:16px/1.45 DM,Arial,sans-serif;color:var(--ink);background:none;padding:0;flex:1;min-width:0;border:none;resize:none;outline:none}
+#dm-text{font:16px/1.45 DM,Arial,sans-serif;color:var(--ink);background:none;padding:0;flex:1;min-width:0;border:none;resize:none;outline:none;max-height:7.25em;overflow-y:auto;overscroll-behavior:contain}
+#dm-entries .dm-project-option{display:flex;margin:6px auto;min-height:44px;padding:8px 16px;border:1px solid var(--border);border-radius:22px;max-width:100%;overflow-wrap:anywhere}
+#dm-entries .dm-project-option:hover{background:#ffffff0b}
 #dm-send{padding:0 15px;min-height:39px;background:#ff9a78}
 #dm-hint{text-align:center;font-size:12px;color:var(--quiet);margin-top:9px}
 @media(max-width:680px){
@@ -107,7 +109,7 @@ body:has(#messages[open]){overflow:hidden}
  #messages .dm-heading,#messages .dm-peer{padding-block:4px}
  #dm-hint{margin-top:3px}
  #dm-compose{padding-block:4px}
- #dm-text{height:30px}
+ #dm-text{max-height:min(7.25em,31dvh)}
  #messages .dm-people{padding-top:6px;gap:5px}
 }
 
