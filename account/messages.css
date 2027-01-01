@@ -111,6 +111,8 @@ body:has(#messages[open]){overflow:hidden}
 #messages .dm-delivery[data-status="failed"]{color:#ff9c91}
 #messages .dm-delivery:is([data-status="unknown"],[data-status="skipped"]){color:var(--quiet)}
 #messages .dm-read{color:#a3e6c9}
+#messages .dm-waiting{color:#f6c48f}
+#messages .dm-inbox-receipt{font-size:12px;font-weight:540;margin-top:3px}
 #dm-status,#dm-alert{padding:9px 18px;text-align:center;font-size:14px;color:#ffc0a8;background:#271d19}
 #dm-status .dm-action,#dm-alert .dm-action{margin-left:12px;text-decoration:underline}
 #dm-compose{padding:12px 20px 14px;background:linear-gradient(transparent,#100f0e)}

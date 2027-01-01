@@ -101,6 +101,18 @@ const initials = (person) =>
 const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const date = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 const when = (ms) => (date(Date.now()) === date(ms) ? time(ms) : date(ms));
+function receiptLabel({readAt, readCount, total}) {
+  if (Number.isInteger(readCount)) {
+    return node('span',readCount ? 'dm-read' : 'dm-waiting','Read by ' + readCount.toLocaleString() +
+      (Number.isInteger(total) ? ' of ' + total.toLocaleString() : ''));
+  }
+  if (!readAt) return node('span','dm-waiting','Unread');
+  const today = date(readAt) === date(Date.now());
+  const receipt = node('span','dm-read','Read ' + (today ? '' : date(readAt) + ' · ') + time(readAt));
+  receipt.title = 'Read ' + date(readAt) + ' at ' + time(readAt);
+  receipt.setAttribute('aria-label', receipt.title);
+  return receipt;
+}
 function node(tag, cls, value) {
   const el = document.createElement(tag);
   el.className = cls;
@@ -303,7 +315,7 @@ export function messages(database, { publicPage = false } = {}) {
   function refresh() {
     if (!session || document.hidden) return;
     if (!directory) loadInbox();
-    if (chat?.target.project && !chat.announcement && !chat.leaving) loadThread(chat);
+    if (chat?.target.project && (!chat.announcement || chat.receipts) && !chat.leaving) loadThread(chat);
   }
   function schedule() {
     clearTimeout(refreshTimer);
@@ -365,6 +377,11 @@ export function messages(database, { publicPage = false } = {}) {
     if (item) {
       const preview = item.announcement && !item.mine ? 'Project update' : item.preview;
       description.append(node('span', 'dm-preview', (item.mine ? 'You · ' : '') + preview));
+      if (session.canPreviewReceipts && item.mine && item.receipt) {
+        const receipt = receiptLabel(item.receipt);
+        receipt.classList.add('dm-inbox-receipt');
+        description.append(receipt);
+      }
       if (item.unread) {
         const unread = node('span', 'dm-unread', item.unread);
         unread.setAttribute('aria-label', item.unread + ' unread');
@@ -404,9 +421,11 @@ export function messages(database, { publicPage = false } = {}) {
     if (!active || directory) return;
     const revision = ++active.revision;
     try {
-      const { threads, next, canAnnounce, canCreateGroup } = await api('inbox', { after });
+      const { threads, next, canAnnounce, canCreateGroup, canPreviewReceipts } = await api('inbox', { after });
       if (session !== active || directory || active.revision !== revision) return;
       active.canAnnounce = canAnnounce === true;
+      active.canPreviewReceipts = canPreviewReceipts === true;
+      if (!active.canPreviewReceipts) for (const row of active.threads.values()) delete row.receipt;
       active.canCreateGroup = canCreateGroup === true;
       if (!active.canCreateGroup && byId('group-project')) clearChat();
       if (!active.canAnnounce && (chat?.receipts || chat?.canSeeReceipts)) clearChat();
@@ -609,6 +628,12 @@ export function messages(database, { publicPage = false } = {}) {
     function update({ read, total }) {
       title.textContent = 'Read by ' + read.toLocaleString() + ' of ' + total.toLocaleString();
     }
+    current.updateReaders = receipts => {
+      if (!panel.isConnected || chat !== current) return;
+      const previous = title.textContent;
+      update(receipts);
+      if (panel.open && title.textContent !== previous) load();
+    };
     update(current.receipts);
     async function load(after) {
       const request = ++revision;
@@ -787,17 +812,10 @@ export function messages(database, { publicPage = false } = {}) {
       const stamp = node('div', 'dm-stamp', time(entry.sentAt));
       if (current.group && !entry.mine) line.append(node('strong', 'dm-author', entry.author));
       if (entry.mine) {
-        const receipt = node('span', '', 'Sent');
-        if (current.canSeeReceipts && current.group && entry.readCount) {
-          receipt.className = 'dm-read';
-          receipt.textContent = 'Read by ' + entry.readCount;
-        } else if (current.canSeeReceipts && entry.readAt) {
-          receipt.className = 'dm-read';
-          receipt.title = 'Read ' + date(entry.readAt) + ' at ' + time(entry.readAt);
-          receipt.setAttribute('aria-label', receipt.title);
-          receipt.textContent = 'Read ' + when(entry.readAt);
-        }
-        stamp.append(receipt);
+        if (current.canSeeReceipts) {
+          line.dataset.sentSeq = entry.seq;
+          stamp.append(receiptLabel(entry));
+        } else stamp.append(node('span', '', 'Sent'));
       } else if (!entry.readAt && !entry.seen && !entry.acknowledged) bubble.dataset.unread = entry.id;
       if (entry.feedback && !current.announcement) bubble.append(messagePhotos(current,entry,stamp));
       if (current.allowed && current.canHeart) {
@@ -881,6 +899,22 @@ export function messages(database, { publicPage = false } = {}) {
     send.disabled = !!current.pending || !text.value.trim();
   }
 
+  // Refresh the visible older page as well as the newest page. The cursor
+  // for "Earlier messages" stays independent of these updates.
+  function visibleEarlier(current) {
+    if (!current.canSeeReceipts || !current.extended) return;
+    const bounds = history.getBoundingClientRect();
+    let high = 0;
+    for (const el of entries.querySelectorAll('[data-sent-seq]')) {
+      const seq = Number(el.dataset.sentSeq);
+      if (seq > current.latest - 40) break;
+      const rect = el.getBoundingClientRect();
+      if (rect.top >= bounds.bottom) break;
+      if (rect.bottom > bounds.top) high = seq;
+    }
+    return high ? high + 1 : undefined;
+  }
+
   async function loadThread(current, before) {
     if (chat !== current) return;
     if (current.loading) {
@@ -890,10 +924,19 @@ export function messages(database, { publicPage = false } = {}) {
     current.loading = true;
     byId('earlier').disabled = true;
     try {
-      const result = current.announcement ? await api('announcement', current.target)
-        : await api(current.group ? 'groupThread' : 'thread', { ...current.target, before });
+      const earlier = !before && visibleEarlier(current);
+      const thread = cursor => api(current.group ? 'groupThread' : 'thread', { ...current.target, before:cursor });
+      const [result, older] = await Promise.all([
+        current.announcement ? api('announcement', current.target) : thread(before),
+        earlier ? thread(earlier) : null,
+      ]);
       if (chat !== current || current.leaving) return;
       const first = !current.id;
+      if (current.announcement && current.receipts && result.receipts && current.updateReaders) {
+        current.receipts = result.receipts;
+        current.updateReaders(result.receipts);
+        return;
+      }
       // A sleeping device can miss an entire page of messages. Restore a
       // contiguous history and a working earlier-page cursor after reconnect.
       const gap = !before && current.latest && result.entries[0]?.seq > current.latest + 1;
@@ -905,10 +948,24 @@ export function messages(database, { publicPage = false } = {}) {
       current.id = result.id;
       current.allowed = !current.announcement && result.allowed;
       current.canHeart = result.canHeart === true;
-      current.exists = result.exists || current.rows.size > 0;
+      current.exists = !current.announcement && (result.exists || current.rows.size > 0);
       current.blocked = result.blocked;
       current.canNudge = result.canNudge === true;
       current.canSeeReceipts = result.canSeeReceipts === true;
+      if (!current.canSeeReceipts) {
+        for (const row of current.rows.values()) {
+          delete row.readAt;
+          delete row.readCount;
+        }
+      } else if (older?.canSeeReceipts && older.id === current.id) {
+        for (const row of older.entries) {
+          const prior = current.rows.get(row.id);
+          if (prior?.mine && row.mine) {
+            if (current.group) prior.readCount = row.readCount;
+            else prior.readAt = row.readAt;
+          }
+        }
+      }
       current.receipts = current.announcement && result.receipts;
       if (first || before || !current.extended) current.before = result.before;
       if (before) current.extended = true;
@@ -931,7 +988,7 @@ export function messages(database, { publicPage = false } = {}) {
           acknowledged: old?.acknowledged,
           nudged: entry.nudged || old?.nudged,
           nudgeStatus: entry.nudgeStatus ?? old?.nudgeStatus,
-          readAt: entry.readAt || old?.readAt,
+          readAt: entry.readAt || (current.canSeeReceipts ? old?.readAt : undefined),
         });
       }
       controls(current);

@@ -221,6 +221,65 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
     return {online:targets.map((t,i)=>allowed[i] && active.has(t.peer))};
   }
 
+  // Only resolve the latest outgoing item on the operator's current page.
+  // Recheck the sender and current grants, including for pre-existing chats.
+  // Never use the inbox preview as authorization to read a conversation.
+  async function receiptPreviews(tx, admin, threads) {
+    const uid = admin.id;
+    const outgoing = threads.filter(row => row.mine && !row.unavailable);
+    if (!outgoing.length) return;
+    const refs = new Map();
+    const need = ref => refs.set(ref.path, ref);
+    for (const row of outgoing) {
+      const root = projects.doc(row.project);
+      need(root);
+      if (row.announcement) need(root.collection('projectAnnouncements').doc(row.id));
+      else if (row.group) need(root.collection('groupThreads').doc(row.id));
+      else {
+        const {ref,block} = conversationRefs(db, row.project, uid, row.peer);
+        need(ref);
+        need(block);
+        need(admins.doc(row.peer));
+        need(profiles.doc(row.peer));
+        need(root.collection('applications').doc(row.peer));
+      }
+    }
+    const checked = await tx.getAll(...refs.values(), { fieldMask: [
+      'status','decidedAt','revokedAt','members','by','participants','sender','total',
+    ] });
+    const docs = new Map(checked.map(doc => [doc.ref.path, doc]));
+    const get = ref => docs.get(ref.path);
+    await Promise.all(outgoing.map(async row => {
+      const root = projects.doc(row.project);
+      if (get(root).get('status') !== 'active') return;
+      if (row.announcement) {
+        const notice = get(root.collection('projectAnnouncements').doc(row.id));
+        if (notice.get('sender') !== uid) return;
+        const count = await tx.get(notice.ref.collection('readers').count());
+        row.receipt = { readCount:count.data().count, total:notice.get('total') };
+        return;
+      }
+      let thread;
+      if (row.group) {
+        thread = root.collection('groupThreads').doc(row.id);
+        const stamp = 'admin-' + admin.createTime.valueOf();
+        if (!get(thread).get('participants')?.some(p => p.uid === uid && p.grant === stamp)) return;
+      } else {
+        const {key,ref,block} = conversationRefs(db, row.project, uid, row.peer);
+        if (key !== row.id || !get(ref).get('members')?.includes(uid) || get(block).get('by')?.length ||
+            !get(profiles.doc(row.peer)).exists || !(get(admins.doc(row.peer)).exists ||
+              approved(get(root.collection('applications').doc(row.peer))))) return;
+        thread = ref;
+      }
+      const last = await tx.get(thread.collection('entries').orderBy('seq','desc')
+        .select('sender','readAt','readBy').limit(1));
+      const entry = last.docs[0];
+      if (entry?.get('sender') !== uid) return;
+      row.receipt = row.group ? { readCount:entry.get('readBy').length }
+        : { readAt:entry.get('readAt')?.toMillis() ?? null };
+    }));
+  }
+
   async function conversations(tx, uid, after) {
     invalid(after === undefined || keyOK(after));
     const list = inbox(uid);
@@ -274,6 +333,10 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         if (action === 'inbox') {
           const [admin, list] = await Promise.all([tx.get(admins.doc(uid)), conversations(tx, uid, after)]);
           if (admin.exists) list.canAnnounce = list.canCreateGroup = true;
+          if (admin.get('canBrowseSiteMembers') === true) {
+            list.canPreviewReceipts = true;
+            await receiptPreviews(tx, admin, list.threads);
+          }
           return list;
         }
         if (action === 'projects') {

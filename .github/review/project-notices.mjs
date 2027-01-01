@@ -77,10 +77,12 @@ export async function projectNotice(tx, db, root, uid, input, notify) {
       // must never record that somebody saw the announcement.
       const unread = own.get('unread') === 1;
       const first = allowed && !mine && !own.get('readAt');
+      const sender = first && await tx.get(db.collection('projectAdmins').doc(notice.get('sender')));
       const at = FieldValue.serverTimestamp();
       if (unread || first) tx.update(own.ref, { unread: 0, ...(first ? { readAt: at } : {}) });
       if (unread) notify(tx, signals.doc(uid), -1);
       if (first) tx.create(readers.doc(hash(id + '/' + uid)), { uid, readAt: at });
+      if (sender?.exists) notify(tx, signals.doc(sender.id), 0);
       return { read: Number(first) };
     }
     const canSeeReaders = allowed && admin.exists && mine && own.get('mine') === true;

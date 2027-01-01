@@ -24,7 +24,7 @@ The review API verifies the presenting account for every POST to `/messages` and
 
 The client watches its own `messageSignals/{uid}` for unread totals and a refresh version. Only the service accesses its inbox subcollection, `directThreads` and entries, `directBlocks` and `messageLimits`. Each send commits the entry, both inbox rows and notifications together. Retrying an unconfirmed send reuses the same request ID. The service caps text at 1,600 UTF-16 code units and 30 sends per minute per sender.
 
-**Sent** confirms storage. Only a current admin can see **Read** on their own outgoing messages in an active conversation. Regular senders receive no timestamps, counts or refresh signals when someone opens a message. Each recipient can still clear their own unread badge. Inbox previews do not mark messages as read. The service checks sender privileges again on each page and send retry.
+**Sent** confirms storage. In either Member or Admin view, current admins see **Unread** or the first read date and time on their outgoing direct messages in active conversations. Their group messages show **Read by** starting at zero. The site operator with the directory grant also sees the latest outgoing message’s status in each inbox row. Opening a preview never marks a message as read. Ordinary senders receive no read timestamps, reader counts or opening signals. The service checks privileges again on each page and send retry. Opening an announcement for the first time refreshes the sending admin’s count without adding an unread badge.
 
 ### Group chats
 

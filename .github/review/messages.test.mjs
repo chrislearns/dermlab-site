@@ -213,6 +213,48 @@ test('only a current admin sender receives read timestamps on thread loads and r
   assert.equal((await send()).entry.readAt,undefined);
 });
 
+test('only the current operator can preview their own outgoing receipts across message types', async () => {
+  const project = 'operator-receipts', owner = 'receiptOperator', peer = 'receiptPeer';
+  const admin = db.doc('projectAdmins/' + owner);
+  await seed(project, owner, peer, 'receiptOther');
+  await admin.set({createdAt:new Date()});
+  const {entry} = await post(owner, peer, project, 'Direct');
+  const {id,entry:group} = await call(owner, 'createGroup', {project, members:[peer,'receiptOther'],
+    title:'Conversation', text:'Group', requestId:randomUUID()});
+  const draft = {project, group:'members', text:'News', requestId:randomUUID()};
+  const {confirm} = await call(owner,'previewAnnouncement',draft);
+  const notice = await call(owner,'sendAnnouncement',{...draft,confirm});
+  const receipts = async () => {
+    const {threads} = await call(owner,'inbox');
+    return threads.sort((a,b) => a.preview.localeCompare(b.preview)).map(row=>row.receipt);
+  };
+  assert.deepEqual(await receipts(),[undefined,undefined,undefined]);
+  await admin.update({canBrowseSiteMembers:true});
+  assert.deepEqual(await receipts(),[{readAt:null},{readCount:0},{readCount:0,total:2}]);
+  await call(peer,'read',{project,peer:owner,ids:[entry.id]});
+  await call(peer,'readGroup',{project,id,ids:[group.id]});
+  const prev = await signal(owner);
+  await call(peer,'readAnnouncement',{project,id:notice.id});
+  await call(peer,'readAnnouncement',{project,id:notice.id});
+  assert.deepEqual(await signal(owner),{unread:prev.unread,version:prev.version+1});
+  const at = (await call(owner,'thread',{project,peer})).entries[0].readAt;
+  assert.ok(at>0);
+  assert.deepEqual(await receipts(),[{readAt:at},{readCount:1},{readCount:1,total:2}]);
+  assert.ok((await call(peer,'inbox')).threads.every(row=>row.receipt===undefined));
+  await assert.rejects(call(peer,'inbox',{canPreviewReceipts:true}),{status:400});
+  await call(peer,'block',{project,peer:owner,blocked:true});
+  assert.equal((await receipts())[0],undefined);
+  await call(peer,'block',{project,peer:owner,blocked:false});
+  await post(peer,owner,project,'New reply');
+  assert.ok((await call(owner,'inbox')).threads.find(row=>row.peer===peer).receipt===undefined);
+  await post(owner,peer,project,'Another reply');
+  await application(project,peer).update({revokedAt:new Date()});
+  assert.equal((await receipts())[0],undefined);
+  await db.doc('projects/'+project).update({status:'archived'});
+  assert.deepEqual(await receipts(),[undefined,undefined,undefined]);
+  await admin.delete();
+});
+
 test('mutual block spans projects, removal closes sending, histories remain private', async () => {
   await seed('one', 'dee', 'em');
   await seed('two', 'dee', 'em');
