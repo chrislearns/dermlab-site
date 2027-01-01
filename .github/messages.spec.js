@@ -89,6 +89,7 @@ async function open(page) {
                 {
                   ...target,
                   mine: rows.at(-1).mine,
+                  receiptEntry: state.operator && rows.at(-1).mine ? rows.at(-1).id : undefined,
                   receipt: state.operator && rows.at(-1).mine ? {readAt:rows.at(-1).readAt} : undefined,
                   preview: rows.at(-1).text,
                   at: rows.at(-1).sentAt,
@@ -116,6 +117,7 @@ async function open(page) {
         expect(data).not.toHaveProperty('peer');
         expect(data.id).toBe('group');
         return ok({...state.chat,allowed:true,canHeart:true,exists:true,entries:state.groupEntries,before:null,canSeeReceipts:state.admin,
+          canSeeMessagePeople:state.operator,
           participants:[{name:'Alex Lee',me:true},{name:'Ana Ríos'},{name:'Cole Raí'}]});
       case 'sendGroup': {
         expect(data).not.toHaveProperty('peer');
@@ -128,6 +130,11 @@ async function open(page) {
         state.groupRead = data;
         for (const entry of state.groupEntries) if (data.ids.includes(entry.id)) entry.seen = true;
         return ok({read:data.ids.length});
+      case 'messagePeople':
+      case 'groupMessagePeople':
+        (state.lookups ??= []).push(data);
+        if (state.peopleGate) await state.peopleGate;
+        return ok(state.people || {people:['Sam Lawrence']});
       case 'heart':
       case 'heartGroup': {
         (state.hearts ??= []).push(data);
@@ -183,6 +190,7 @@ async function open(page) {
           canHeart: !state.blocked,
           canNudge:state.admin===true,
           canSeeReceipts:state.admin===true,
+          canSeeMessagePeople:state.operator && !state.blocked,
           blocked: state.blocked,
           exists: !!rows.length,
           unread: unread(),
@@ -523,7 +531,7 @@ test('operator receipts update in the inbox and direct conversation while using 
   await state.refresh();
   await expect(inbox).toHaveText(/^Read .+:/);
   await expect(stamp.locator('.dm-read')).toHaveText(await inbox.textContent());
-  await expect(stamp.locator('.dm-read')).toHaveAttribute('title',/ at /);
+  await expect(stamp.locator('.dm-read')).toHaveAttribute('aria-label',/ at /);
   await expect(page.locator('#dm-text')).toHaveValue('Keep this draft');
   expect(state.reads).toEqual([]);
   await checkLayout(page);
@@ -550,6 +558,103 @@ test('older visible outgoing messages get read updates without moving the conver
   await expect(sent.locator('.dm-read')).toBeInViewport();
   await expect(page.locator('#dm-earlier')).toBeHidden();
   await expect(page.locator('.dm-entry')).toHaveCount(46);
+});
+
+test('names popover shows direct readers and hearts without navigating or reacting',async({page,isMobile})=>{
+  const state=await open(page);
+  state.operator=state.admin=true;
+  Object.assign(state.rows[2],{mine:true,readAt:Date.now(),hearts:{mine:false,count:1,version:1}});
+  await page.locator('#open-messages').click();
+  const show = control => control[isMobile?'tap':'hover']();
+  const panel=page.locator('.dm-names');
+  const inbox=page.locator('.dm-inbox-receipt');
+  await expect(inbox).toBeVisible();
+  expect(state.lookups).toBeUndefined();
+  await show(inbox);
+  await expect(panel.locator('li')).toHaveText('Sam Lawrence');
+  expect(state.lookups).toEqual([{action:'messagePeople',project:'derm',peer:'sam',entry:'3',kind:'read'}]);
+  await expect(page.locator('#dm-chat')).toBeHidden();
+  await page.locator('#dm-list .dm-row').click();
+  const row = page.locator('#dm-entries .dm-entry').last();
+  await show(row.locator('.dm-read'));
+  await expect(panel.locator('strong')).toHaveText('Read by');
+  await expect(panel.locator('li')).toHaveText('Sam Lawrence');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('#messages')).toBeVisible();
+  await show(row.locator(isMobile?'.dm-heart-count':'.dm-heart'));
+  await expect(panel.locator('strong')).toHaveText('Hearted by');
+  await expect(panel.locator('li')).toHaveText('Sam Lawrence');
+  expect(state.lookups.at(-1)).toEqual({action:'messagePeople',project:'derm',peer:'sam',entry:'3',kind:'heart'});
+  expect(state.hearts).toBeUndefined();
+  await row.locator('.dm-heart').click();
+  await expect(panel).toHaveCount(0);
+  await expect(row.locator('.dm-heart-count')).toHaveText('2');
+  await expect.poll(()=>state.hearts?.length).toBe(1);
+  await checkLayout(page);
+});
+
+test('names popover scopes group lookups and discards stale results on loss of access',async({page,isMobile})=>{
+  const state=await open(page);
+  state.operator=state.admin=true;
+  state.chat={id:'group',project:'derm',projectName:'Derm1M Review',group:true,size:4,
+    firstName:'Team',lastName:'',mine:true,preview:'Good morning',at:Date.now(),unread:0,
+    receipt:{readCount:3},receiptEntry:'prev'};
+  state.groupEntries=[{id:'prev',seq:1,mine:true,text:'Good morning',sentAt:Date.now(),readCount:3,
+    hearts:{mine:true,count:2,version:2}}];
+  state.people={people:['Ana Ríos','Cole <img src=x>'],unavailableCount:1};
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-list .dm-row').click();
+  const panel=page.locator('.dm-names');
+  await page.locator('.dm-stamp .dm-read')[isMobile?'tap':'hover']();
+  await expect(panel.locator('li')).toHaveText(state.people.people);
+  await expect(panel.locator('img')).toHaveCount(0);
+  await expect(panel).toContainText('1 name unavailable');
+  expect(state.lookups).toEqual([{action:'groupMessagePeople',project:'derm',id:'group',entry:'prev',kind:'read'}]);
+  await page.locator('#dm-text').click();
+  await expect(panel).toHaveCount(0);
+  let resume;
+  state.peopleGate=new Promise(resolve=>{resume=resolve;});
+  await page.locator('.dm-heart-count')[isMobile?'tap':'hover']();
+  await expect.poll(()=>state.lookups.at(-1).kind).toBe('heart');
+  expect(state.lookups.at(-1)).toEqual({action:'groupMessagePeople',project:'derm',id:'group',entry:'prev',kind:'heart'});
+  state.operator=false;
+  await state.refresh();
+  await expect(page.locator('.dm-heart-count')).toHaveCount(0);
+  resume();
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('button.dm-read')).toHaveCount(0);
+  await expect(page.locator('.dm-stamp .dm-read')).toHaveText('Read by 3');
+  await expect(page.locator('.dm-heart')).toHaveText('2');
+  expect(state.hearts).toBeUndefined();
+});
+
+test('names popover pages through announcement readers and keeps the full reader list available',async({page,isMobile})=>{
+  const state=await open(page);
+  state.operator=state.admin=true;
+  state.notice={project:'derm',projectName:'Derm1M Review',announcement:true,firstName:'Announcement',lastName:'',
+    id:'announcement',mine:true,at:Date.now(),preview:'Sent to 18 people',unread:0,text:'The new photo queue is live.',
+    receipt:{readCount:2,total:18}};
+  state.receipts={read:2,total:18};
+  state.readerCalls=[];
+  state.readers=[{name:'Casey Morgan',readAt:Date.now()-60000}];
+  state.later=[{name:'Taylor Chen',readAt:Date.now()-90000}];
+  await page.locator('#open-messages').click();
+  await page.locator('.dm-inbox-receipt')[isMobile?'tap':'hover']();
+  const panel=page.locator('.dm-names');
+  await expect(panel.locator('li')).toHaveText('Casey Morgan');
+  await panel.getByText('More readers').click();
+  await expect(panel.locator('li')).toHaveText(['Casey Morgan','Taylor Chen']);
+  await page.keyboard.press('Escape');
+  await page.locator('#dm-list .dm-row').click();
+  const summary=page.locator('.dm-readers summary');
+  if (!isMobile) {
+    await summary.hover();
+    await expect(panel.locator('li')).toHaveText('Casey Morgan');
+  }
+  await summary.click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('.dm-readers li span')).toHaveText('Casey Morgan');
 });
 
 test('admin group messages show read counts starting at zero',async({page})=>{

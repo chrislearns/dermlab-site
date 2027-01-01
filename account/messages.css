@@ -42,6 +42,9 @@ body:has(#messages[open]){overflow:hidden}
 }
 #dm-list .dm-row:hover{background:#ffffff0b}
 #dm-list .dm-row[aria-current]{background:#ff795115;border-color:#ff795144}
+#dm-list .dm-row-wrap{position:relative}
+#dm-list .dm-row-wrap .dm-row{padding-bottom:37px}
+#dm-list .dm-row-wrap .dm-inbox-receipt{position:absolute;left:65px;bottom:10px;min-height:26px}
 #messages .dm-face{
  flex:none;display:grid;place-items:center;position:relative;border-radius:50%;width:40px;height:40px;
  color:#ffc7b3;background:#432920;border:1px solid #ffb29733;font-size:14px;font-weight:600;letter-spacing:.015em
@@ -94,6 +97,14 @@ body:has(#messages[open]){overflow:hidden}
 #messages .dm-heart[aria-pressed=true]::before{background:#fa616822;box-shadow:inset 0 0 0 1px #ff808247}
 #messages .dm-heart[aria-pressed=true] span{color:#ffc7c2}
 #messages .dm-heart-error{font-size:12px;color:#ffc0ac}
+#messages .dm-heart-tools{flex:none;display:flex;position:relative;isolation:isolate}
+#messages .dm-heart-tools:has(.dm-hearted)::before{
+ content:'';position:absolute;inset:6px 1px;z-index:-1;border-radius:20px;background:#ff887114
+}
+#messages .dm-heart-tools:has([aria-pressed=true])::before{background:#fa616822;box-shadow:inset 0 0 0 1px #ff808247}
+#messages .dm-heart-tools .dm-hearted{min-width:36px;padding:0 6px 0 12px}
+#messages .dm-heart-tools .dm-hearted::before{display:none}
+#messages .dm-heart-count{min-width:32px;padding:0 11px 0 4px;color:#ffc7c2;font-weight:600;font-size:13px;border-radius:20px}
 @media(hover:hover){
  #messages .dm-heart:hover{color:#ff918b}
  #messages .dm-heart:hover::before{background:#ff918b22}
@@ -113,6 +124,20 @@ body:has(#messages[open]){overflow:hidden}
 #messages .dm-read{color:#a3e6c9}
 #messages .dm-waiting{color:#f6c48f}
 #messages .dm-inbox-receipt{font-size:12px;font-weight:540;margin-top:3px}
+#messages button.dm-read{font-weight:550;text-decoration:underline dotted #a3e6c980;text-underline-offset:3px}
+#messages .dm-stamp button.dm-read{min-height:24px;margin-block:-4px}
+#messages button.dm-read:hover,#messages .dm-heart-count:hover{text-decoration:underline;text-underline-offset:3px}
+#messages .dm-names{
+ position:fixed;inset:auto;margin:0;z-index:3;box-sizing:border-box;width:min(238px,100vw - 16px);padding:12px 15px;
+ background:#262320;color:var(--ink);border:1px solid #ffffff29;border-radius:16px;box-shadow:0 12px 38px #000a;
+ font:14px/1.45 DM,Arial,sans-serif;text-align:left;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere
+}
+#messages .dm-names strong{display:block;color:#a3e6c9;font-size:13px;font-weight:600;margin-bottom:5px}
+#messages .dm-names[data-kind=heart] strong{color:#ff9b96}
+#messages .dm-names ul{padding:0;margin:0;list-style:none}
+#messages .dm-names li{padding:4px 0}
+#messages .dm-names li+li{border-top:1px solid var(--border)}
+#messages .dm-names [role=status]{color:var(--quiet);font-size:13px}
 #dm-status,#dm-alert{padding:9px 18px;text-align:center;font-size:14px;color:#ffc0a8;background:#271d19}
 #dm-status .dm-action,#dm-alert .dm-action{margin-left:12px;text-decoration:underline}
 #dm-compose{padding:12px 20px 14px;background:linear-gradient(transparent,#100f0e)}

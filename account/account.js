@@ -3,7 +3,7 @@ import { directoryPath, inAppPath, projectId, routeKey, routePath } from './proj
 import { dermLabApp } from './firebase-app.mjs?v=1';
 import { GoogleAuthProvider, getAuth, onAuthStateChanged, reload, signInWithPopup, signOut, verifyBeforeUpdateEmail } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { reviewTarget, reviewPath } from './review-link.mjs?v=3';
-import { messages } from './messages.mjs?v=15';
+import { messages } from './messages.mjs?v=16';
 import { approvalBadges } from './approval-badges.mjs?v=4';
 import { projects } from './projects.mjs?v=23';
 import { profilePhoto } from './profile-photo.mjs?v=1';

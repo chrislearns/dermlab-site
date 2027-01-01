@@ -1,6 +1,7 @@
 import { openFeedback } from './feedback.mjs?v=6';
 import { composeAnnouncement } from './announcements.mjs?v=1';
 import { composeGroup } from './group-chat.mjs?v=1';
+import { peopleDetails } from './message-people.mjs?v=1';
 import { doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const nudgeLabels = new Map([
@@ -101,16 +102,18 @@ const initials = (person) =>
 const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const date = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 const when = (ms) => (date(Date.now()) === date(ms) ? time(ms) : date(ms));
-function receiptLabel({readAt, readCount, total}) {
+function receiptLabel({readAt, readCount, total}, interactive = false) {
+  const tag = interactive ? 'button' : 'span';
   if (Number.isInteger(readCount)) {
-    return node('span',readCount ? 'dm-read' : 'dm-waiting','Read by ' + readCount.toLocaleString() +
+    return node(readCount ? tag : 'span',readCount ? 'dm-read' : 'dm-waiting','Read by ' + readCount.toLocaleString() +
       (Number.isInteger(total) ? ' of ' + total.toLocaleString() : ''));
   }
   if (!readAt) return node('span','dm-waiting','Unread');
   const today = date(readAt) === date(Date.now());
-  const receipt = node('span','dm-read','Read ' + (today ? '' : date(readAt) + ' · ') + time(readAt));
-  receipt.title = 'Read ' + date(readAt) + ' at ' + time(readAt);
-  receipt.setAttribute('aria-label', receipt.title);
+  const receipt = node(tag,'dm-read','Read ' + (today ? '' : date(readAt) + ' · ') + time(readAt));
+  const label = 'Read ' + date(readAt) + ' at ' + time(readAt);
+  if (!interactive) receipt.title = label;
+  receipt.setAttribute('aria-label', label);
   return receipt;
 }
 function node(tag, cls, value) {
@@ -144,6 +147,7 @@ export function messages(database, { publicPage = false } = {}) {
   const launcher = document.getElementById('open-messages');
   const badge = document.getElementById('inbox-count');
   const dialog = document.getElementById('messages');
+  const details = peopleDetails(dialog, api);
   const list = byId('list'),
     history = byId('history'),
     entries = byId('entries');
@@ -271,6 +275,7 @@ export function messages(database, { publicPage = false } = {}) {
   }).observe(byId('compose'));
 
   function clearChat() {
+    details.close();
     clearTimeout(readTimer);
     chat?.photos?.abort();
     clearDots();
@@ -362,6 +367,7 @@ export function messages(database, { publicPage = false } = {}) {
 
   function row(person, item) {
     const button = node('button', 'dm-row');
+    let container = button;
     const face = node('span', 'dm-face', person.group ? '#' : initials(person));
     face.setAttribute('aria-hidden', 'true');
     if (!person.announcement && !person.group) contacts.set(face,item || {peer:person.id,project:select.value});
@@ -378,9 +384,13 @@ export function messages(database, { publicPage = false } = {}) {
       const preview = item.announcement && !item.mine ? 'Project update' : item.preview;
       description.append(node('span', 'dm-preview', (item.mine ? 'You · ' : '') + preview));
       if (session.canPreviewReceipts && item.mine && item.receipt) {
-        const receipt = receiptLabel(item.receipt);
+        const receipt = receiptLabel(item.receipt, item.announcement || !!item.receiptEntry);
         receipt.classList.add('dm-inbox-receipt');
-        description.append(receipt);
+        if (receipt.tagName === 'BUTTON') {
+          container = node('div', 'dm-row-wrap');
+          container.append(button, receipt);
+          details.bind(receipt, item, item.receiptEntry, 'read');
+        } else description.append(receipt);
       }
       if (item.unread) {
         const unread = node('span', 'dm-unread', item.unread);
@@ -400,7 +410,7 @@ export function messages(database, { publicPage = false } = {}) {
           projectName: select.selectedOptions[0].textContent,
         },
       );
-    return button;
+    return container;
   }
 
   function showInbox() {
@@ -635,6 +645,7 @@ export function messages(database, { publicPage = false } = {}) {
       if (panel.open && title.textContent !== previous) load();
     };
     update(current.receipts);
+    if (session.canPreviewReceipts) details.bind(title, {...current.target, announcement:true}, null, 'read');
     async function load(after) {
       const request = ++revision;
       const active = () => chat === current && panel.open && panel.isConnected && request === revision;
@@ -737,14 +748,20 @@ export function messages(database, { publicPage = false } = {}) {
     const total = count + Number(active) - Number(mine);
     button.setAttribute('aria-pressed', String(active));
     button.setAttribute('aria-label', 'Heart reaction, ' + total + (total === 1 ? ' heart' : ' hearts'));
-    button.title = active ? 'Remove your heart' : 'Add a heart';
-    button.lastElementChild.textContent = total || '';
+    if (entry.heartCount && total) button.removeAttribute('title');
+    else button.title = active ? 'Remove your heart' : 'Add a heart';
+    if (entry.heartCount) {
+      entry.heartCount.hidden = !total;
+      entry.heartCount.textContent = total || '';
+      entry.heartCount.setAttribute('aria-label', 'Show who reacted with a heart (' + total + ')');
+    } else button.lastElementChild.textContent = total || '';
     button.classList.toggle('dm-hearted', total > 0);
   }
 
   // Apply a tap immediately and serialize writes per message. The latest
   // choice stays visible across live refreshes and rapid changes of mind.
   async function toggleHeart(current, id) {
+    details.close();
     const row = current.rows.get(id);
     if (chat !== current || !current.allowed || !current.canHeart || current.leaving || !row) return;
     row.heartButton.closest('.dm-entry')?.querySelector('.dm-heart-error')?.remove();
@@ -787,6 +804,15 @@ export function messages(database, { publicPage = false } = {}) {
     button.dataset.entry = entry.id;
     button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.9a5.6 5.6 0 0 0-8 0l-.8.9-.9-.9a5.6 5.6 0 0 0-8 8L12 21.5l8.8-8.6a5.6 5.6 0 0 0 0-8Z"/></svg><span></span>';
     button.onclick = () => toggleHeart(current, entry.id);
+    entry.heartCount = null;
+    if (current.canSeeMessagePeople) {
+      const tools = node('div','dm-heart-tools');
+      const count = entry.heartCount = node('button','dm-heart-count');
+      tools.append(button, count);
+      details.bind(count, {...current.target, group:current.group}, entry.id, 'heart', tools);
+      paintHeart(entry);
+      return tools;
+    }
     paintHeart(entry);
     return button;
   }
@@ -814,7 +840,10 @@ export function messages(database, { publicPage = false } = {}) {
       if (entry.mine) {
         if (current.canSeeReceipts) {
           line.dataset.sentSeq = entry.seq;
-          stamp.append(receiptLabel(entry));
+          const receipt = receiptLabel(entry, current.canSeeMessagePeople);
+          if (receipt.tagName === 'BUTTON')
+            details.bind(receipt, {...current.target, group:current.group}, entry.id, 'read');
+          stamp.append(receipt);
         } else stamp.append(node('span', '', 'Sent'));
       } else if (!entry.readAt && !entry.seen && !entry.acknowledged) bubble.dataset.unread = entry.id;
       if (entry.feedback && !current.announcement) bubble.append(messagePhotos(current,entry,stamp));
@@ -952,6 +981,7 @@ export function messages(database, { publicPage = false } = {}) {
       current.blocked = result.blocked;
       current.canNudge = result.canNudge === true;
       current.canSeeReceipts = result.canSeeReceipts === true;
+      current.canSeeMessagePeople = result.canSeeMessagePeople === true;
       if (!current.canSeeReceipts) {
         for (const row of current.rows.values()) {
           delete row.readAt;
@@ -1001,6 +1031,7 @@ export function messages(database, { publicPage = false } = {}) {
     } catch (error) {
       if (chat !== current) return;
       if ([401, 403, 409].includes(error.status)) {
+        details.close();
         if (current.group) clearGroupContent(current);
         current.allowed = false;
         controls(current);
@@ -1121,6 +1152,7 @@ export function messages(database, { publicPage = false } = {}) {
   }
 
   function clearGroupContent(current) {
+    details.close();
     current.rows.clear();
     current.before = null;
     entries.replaceChildren();

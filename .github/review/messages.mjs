@@ -5,7 +5,7 @@ import { conversationRefs, visibleOnline } from './activity.mjs';
 import { calendar } from './competitions.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { hash } from './policy.mjs';
-import { approved, heartSummary, idOK, invalid, keyOK, notify, sendTimes, setHeart, unavailable, validateHeart, validateSend } from './message-common.mjs';
+import { approved, heartSummary, idOK, invalid, keyOK, messagePeople, notify, sendTimes, setHeart, unavailable, validateHeart, validateSend } from './message-common.mjs';
 import { groupChat, groupFields, groupLimit, visibleGroups } from './group-messages.mjs';
 import { projectNotice } from './project-notices.mjs';
 
@@ -83,6 +83,7 @@ const fields = {
   readAnnouncement: ['project', 'id'],
   announcementReaders: ['project', 'id', 'after'],
   thread: ['project', 'peer', 'before'],
+  messagePeople: ['project', 'peer', 'entry', 'kind'],
   heart: ['project', 'peer', 'entry', 'active'],
   send: ['project', 'peer', 'text', 'requestId'],
   sendFeedback: ['project', 'peer', 'text', 'requestId', 'feedback'],
@@ -112,7 +113,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
       admins.doc(uid),
       membership(uid),
       ...(peer ? [admins.doc(peer), membership(peer)] : []),
-      { fieldMask: ['status', 'name', 'decidedAt', 'revokedAt'] },
+      { fieldMask: ['status', 'name', 'decidedAt', 'revokedAt', 'canBrowseSiteMembers'] },
     );
     return {
       allowed:
@@ -121,6 +122,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         (!peer || otherAdmin.exists || approved(otherMember)),
       name: study.get('name'),
       admin: admin.exists,
+      operator: admin.get('canBrowseSiteMembers') === true,
     };
   }
 
@@ -275,6 +277,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         .select('sender','readAt','readBy').limit(1));
       const entry = last.docs[0];
       if (entry?.get('sender') !== uid) return;
+      row.receiptEntry = entry.id;
       row.receipt = row.group ? { readCount:entry.get('readBy').length }
         : { readAt:entry.get('readAt')?.toMillis() ?? null };
     }));
@@ -419,6 +422,15 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         unavailable(current.exists || other.exists);
         const allowed = grant.allowed && other.exists && !deny.length;
         const receipts = grant.admin && allowed;
+        if (action === 'messagePeople') {
+          requireThat(grant.operator && allowed && current.exists);
+          const ids = await messagePeople(tx, messages, uid, input, peer);
+          const people = [];
+          if (ids.includes(uid)) people.push('You');
+          if (ids.includes(peer))
+            people.push([other.get('firstName'), other.get('lastName')].filter(Boolean).join(' ').trim() || 'Member');
+          return {people};
+        }
         if (action === 'heart') {
           unavailable(allowed && current.exists);
           return setHeart(tx, db, messages, uid, input, pair, clock);
@@ -475,6 +487,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
             projectName: grant.allowed ? grant.name : self.get('projectName'),
             allowed,
             canHeart: allowed,
+            ...(grant.operator && allowed ? {canSeeMessagePeople:true} : {}),
             blocked: ownBlock,
             ...(settings?.get('enabled') === true && settings.get('messageNudgesEnabled') === true
               ? { canNudge: true }
