@@ -2,13 +2,14 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { requireThat } from './batches.mjs';
 import { conversationRefs } from './activity.mjs';
 import { hash } from './policy.mjs';
-import { approved, heartSummary, idOK, invalid, keyOK, notify, sendTimes, setHeart, unavailable, validateSend } from './message-common.mjs';
+import { approved, heartSummary, idOK, invalid, keyOK, messagePeople, notify, sendTimes, setHeart, unavailable, validateSend } from './message-common.mjs';
 
 // Two writes per person (inbox and badge), plus the chat, entry and sender limit.
 export const groupLimit = 240;
 export const groupFields = {
   createGroup: ['project', 'title', 'members', 'text', 'requestId'],
   groupThread: ['project', 'id', 'before'],
+  groupMessagePeople: ['project', 'id', 'entry', 'kind'],
   heartGroup: ['project', 'id', 'entry', 'active'],
   sendGroup: ['project', 'id', 'text', 'requestId'],
   readGroup: ['project', 'id', 'ids'],
@@ -134,6 +135,22 @@ export async function groupChat(tx, db, root, uid, input, clock) {
     requireThat(me.grant === grant(admin, member) && self.get('grant') === me.grant);
   }
   unavailable(study.get('status') === 'active');
+  const operator = admin.get('canBrowseSiteMembers') === true;
+  if (action === 'groupMessagePeople') {
+    requireThat(operator);
+    const ids = new Set(await messagePeople(tx, entries, uid, input));
+    const actors = participants.filter(p => ids.has(p.uid) && p.uid !== uid);
+    // A departure, a new appointment, revoked approval or a block must not
+    // reveal an old association between a participant and a message.
+    const checks = actors.length ? await tx.getAll(...actors.flatMap(p => [
+      db.doc('projectAdmins/' + p.uid), membership(root, p.uid), conversationRefs(db, root.id, uid, p.uid).block,
+    ]), {fieldMask:['status','decidedAt','revokedAt','by']}) : [];
+    const people = actors.filter((p,i) => grant(checks[3*i], checks[3*i+1]) === p.grant &&
+      !checks[3*i+2].get('by')?.length).map(p => p.name);
+    people.sort((a,b) => a.localeCompare(b,'en',{sensitivity:'base'}));
+    if (ids.has(uid)) people.unshift('You');
+    return { people, unavailableCount: ids.size - people.length };
+  }
   if (action === 'readGroup') return acknowledge(tx, db, entries, self, uid, input.ids, participants);
   if (action === 'groupThread') {
     invalid(before === undefined || (Number.isSafeInteger(before) && before > 0));
@@ -145,6 +162,7 @@ export async function groupChat(tx, db, root, uid, input, clock) {
       participants: participants.map(p => ({ name: p.name, me: p.uid === uid })),
       allowed: participants.length > 1, exists: true, before: result.size > 40 ? rows.at(-1).get('seq') : null,
       canHeart: participants.length > 1,
+      ...(operator ? {canSeeMessagePeople:true} : {}),
       ...(admin.exists ? {canSeeReceipts:true} : {}),
       entries: rows.reverse().map(row => displayEntry(row.data(), row.id, uid, admin.exists)),
     };

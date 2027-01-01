@@ -13,7 +13,7 @@ export function notify(tx, ref, delta) {
   tx.set(ref, { version: FieldValue.increment(1), unread: FieldValue.increment(delta) }, { merge: true });
 }
 
-// Only the count and the viewer's own choice leave the service. Keep a
+// Thread loads only include the count and the viewer's own choice. Keep a
 // revision even at zero so an older thread response can't restore a heart.
 export function heartSummary({ heartBy = [], heartVersion = 0 }, uid) {
   return heartVersion ? { hearts: { count: heartBy.length, mine: heartBy.includes(uid), version: heartVersion } } : {};
@@ -21,6 +21,19 @@ export function heartSummary({ heartBy = [], heartVersion = 0 }, uid) {
 
 export function validateHeart({ entry, active }) {
   invalid(keyOK(entry) && typeof active === 'boolean');
+}
+
+// A lookup is scoped to a single authorized conversation and a single
+// existing entry. Reader identities are only available to its sender.
+export async function messagePeople(tx, entries, uid, {entry, kind}, peer) {
+  invalid(keyOK(entry) && (kind === 'read' || kind === 'heart'));
+  const [row] = await tx.getAll(entries.doc(entry),
+    {fieldMask:['sender','readAt','readBy','heartBy']});
+  unavailable(row.exists);
+  if (kind === 'heart') return row.get('heartBy') || [];
+  requireThat(row.get('sender') === uid);
+  if (peer) return row.get('readAt') ? [peer] : [];
+  return row.get('readBy') || [];
 }
 
 // Both callers supply the authorized thread and current participants. Set

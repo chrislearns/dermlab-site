@@ -255,6 +255,69 @@ test('only the current operator can preview their own outgoing receipts across m
   await admin.delete();
 });
 
+test('direct receipt and heart names require current operator access and a matching message',async()=>{
+  const project = 'direct-people', owner = 'ownerD', peer = 'peerD';
+  await seed(project,owner,peer,'thirdD');
+  const admin = db.doc('projectAdmins/'+owner);
+  await admin.set({canBrowseSiteMembers:true});
+  const {entry} = await post(owner,peer,project,'Hello');
+  const reply = await post(peer,owner,project,'Reply');
+  const args = {project,peer,entry:entry.id,kind:'read'};
+  const details = (change={})=>call(owner,'messagePeople',{...args,...change});
+  assert.equal((await call(owner,'thread',{project,peer})).canSeeMessagePeople,true);
+  assert.deepEqual(await details(),{people:[]});
+  await assert.rejects(details({entry:reply.entry.id}),{status:403});
+  await assert.rejects(details({entry:'../invalid'}),{status:400});
+  await assert.rejects(details({kind:'all'}),{status:400});
+  await assert.rejects(details({uid:peer}),{status:400});
+  await assert.rejects(details({peer:'thirdD'}),{status:403});
+  await call(peer,'read',{project,peer:owner,ids:[entry.id]});
+  await call(peer,'heart',{project,peer:owner,entry:entry.id,active:true});
+  await call(owner,'heart',{project,peer,entry:entry.id,active:true});
+  assert.deepEqual(await details(),{people:['peerD Private']});
+  assert.deepEqual(await details({kind:'heart'}),{people:['You','peerD Private']});
+  await assert.rejects(call(peer,'messagePeople',{...args,kind:'heart',peer:owner}),{status:403});
+  await call(peer,'block',{project,peer:owner,blocked:true});
+  await assert.rejects(details(),{status:403});
+  await call(peer,'block',{project,peer:owner,blocked:false});
+  await admin.update({canBrowseSiteMembers:false});
+  await assert.rejects(details({kind:'heart'}),{status:403});
+  assert.equal((await call(owner,'thread',{project,peer})).canSeeMessagePeople,undefined);
+  await admin.delete();
+});
+
+test('group details only return eligible names for readers of your own posts and hearts on visible posts',async()=>{
+  const project='group-people', owner='ownerG', members=['zaraG','adaG','bobG','deeG'];
+  await seed(project,owner,...members,'outsiderG');
+  const admin=db.doc('projectAdmins/'+owner);
+  await admin.set({canBrowseSiteMembers:true});
+  const {id,entry}=await call(owner,'createGroup',{project,members,title:'Group',text:'Hello',requestId:randomUUID()});
+  const target={project,id};
+  const args={...target,entry:entry.id,kind:'read'};
+  const details=(change={})=>call(owner,'groupMessagePeople',{...args,...change});
+  assert.equal((await call(owner,'inbox')).threads[0].receiptEntry,entry.id);
+  for(const member of members) await call(member,'readGroup',{...target,ids:[entry.id]});
+  const {entry:reply}=await call(members[0],'sendGroup',{...target,text:'Hi',requestId:randomUUID()});
+  await call(members[1],'heartGroup',{...target,entry:reply.id,active:true});
+  await call(owner,'heartGroup',{...target,entry:reply.id,active:true});
+  assert.deepEqual(await details(),{people:['adaG Private','bobG Private','deeG Private','zaraG Private'],unavailableCount:0});
+  assert.deepEqual(await details({entry:reply.id,kind:'heart'}),{people:['You','adaG Private'],unavailableCount:0});
+  await assert.rejects(details({entry:reply.id}),{status:403});
+  await assert.rejects(details({entry:'0'.repeat(64)}),{status:409});
+  await assert.rejects(call('zaraG','groupMessagePeople',{...args,kind:'heart'}),{status:403});
+  await db.doc('projectAdmins/outsiderG').set({canBrowseSiteMembers:true});
+  await assert.rejects(call('outsiderG','groupMessagePeople',args),{status:403});
+  await call('zaraG','leaveGroup',target);
+  await application(project,'deeG').update({revokedAt:new Date()});
+  await post('bobG',owner,project,'DM');
+  await call('bobG','block',{project,peer:owner,blocked:true});
+  assert.deepEqual(await details(),{people:['adaG Private'],unavailableCount:3});
+  await admin.update({canBrowseSiteMembers:false});
+  await assert.rejects(details(),{status:403});
+  await db.doc('projectAdmins/outsiderG').delete();
+  await admin.delete();
+});
+
 test('mutual block spans projects, removal closes sending, histories remain private', async () => {
   await seed('one', 'dee', 'em');
   await seed('two', 'dee', 'em');
