@@ -212,6 +212,7 @@ export function server(verify, perform, photoHandler, memberHandler, inviteHandl
       const input = await parse(req, members || directory || record || messages, members, messages);
       if (messages) {
         const result=await extras.messaging(user,input);
+        if (result.changed && ['heart','heartGroup'].includes(input.action)) await log('messageReaction',input.project);
         if (['sendFeedback','stopFeedback','createGroup','sendGroup','leaveGroup'].includes(input.action)) await log(input.action,input.project);
         res.end(JSON.stringify(result));
         return;

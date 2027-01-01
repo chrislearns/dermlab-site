@@ -702,7 +702,72 @@ export function messages(database, { publicPage = false } = {}) {
     return open;
   }
 
+  const newestHearts = (a, b) => (a?.version || 0) > (b?.version || 0) ? a : b;
+
+  function paintHeart(entry) {
+    const button = entry.heartButton;
+    if (!button) return;
+    const { count = 0, mine = false } = entry.hearts || {};
+    const active = entry.reacting?.active ?? mine;
+    const total = count + Number(active) - Number(mine);
+    button.setAttribute('aria-pressed', String(active));
+    button.setAttribute('aria-label', 'Heart reaction, ' + total + (total === 1 ? ' heart' : ' hearts'));
+    button.title = active ? 'Remove your heart' : 'Add a heart';
+    button.lastElementChild.textContent = total || '';
+    button.classList.toggle('dm-hearted', total > 0);
+  }
+
+  // Apply a tap immediately and serialize writes per message. The latest
+  // choice stays visible across live refreshes and rapid changes of mind.
+  async function toggleHeart(current, id) {
+    const row = current.rows.get(id);
+    if (chat !== current || !current.allowed || !current.canHeart || current.leaving || !row) return;
+    row.heartButton.closest('.dm-entry')?.querySelector('.dm-heart-error')?.remove();
+    if (row.reacting) {
+      row.reacting.active = !row.reacting.active;
+      paintHeart(row);
+      return;
+    }
+    const pending = row.reacting = { active: !row.hearts?.mine };
+    paintHeart(row);
+    for (;;) {
+      const active = pending.active;
+      let result, failure;
+      try {
+        result = await api(current.group ? 'heartGroup' : 'heart', { ...current.target, entry:id, active });
+      } catch (error) {
+        failure = error;
+      }
+      const saved = current.rows.get(id);
+      if (chat !== current || saved?.reacting !== pending) return;
+      if (result) saved.hearts = newestHearts(saved.hearts, result.hearts);
+      if (!failure && current.allowed && !current.leaving && active !== pending.active) continue;
+      delete saved.reacting;
+      paintHeart(saved);
+      if (failure && current.allowed) {
+        const message = failure.status === 429 ? 'Wait a minute before reacting again.'
+          : 'Couldn’t save your reaction. Try again.';
+        const error = node('span', 'dm-heart-error', message);
+        error.setAttribute('role','status');
+        saved.heartButton?.closest('.dm-entry')?.append(error);
+        if ([401,403,409].includes(failure.status)) loadThread(current);
+      }
+      return;
+    }
+  }
+
+  function reaction(current, entry) {
+    const button = entry.heartButton = node('button', 'dm-heart');
+    button.type = 'button';
+    button.dataset.entry = entry.id;
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.9a5.6 5.6 0 0 0-8 0l-.8.9-.9-.9a5.6 5.6 0 0 0-8 8L12 21.5l8.8-8.6a5.6 5.6 0 0 0 0-8Z"/></svg><span></span>';
+    button.onclick = () => toggleHeart(current, entry.id);
+    paintHeart(entry);
+    return button;
+  }
+
   function render(current, mode) {
+    const focusedHeart = document.activeElement?.closest('.dm-heart')?.dataset.entry;
     const previousHeight = history.scrollHeight;
     const scroll = history.scrollTop;
     const atBottom = previousHeight - scroll - history.clientHeight < 64;
@@ -735,7 +800,11 @@ export function messages(database, { publicPage = false } = {}) {
         stamp.append(receipt);
       } else if (!entry.readAt && !entry.seen && !entry.acknowledged) bubble.dataset.unread = entry.id;
       if (entry.feedback && !current.announcement) bubble.append(messagePhotos(current,entry,stamp));
-      line.append(bubble, stamp);
+      if (current.allowed && current.canHeart) {
+        const message = node('div', 'dm-message');
+        message.append(bubble, reaction(current, entry));
+        line.append(message, stamp);
+      } else line.append(bubble, stamp);
       if (entry.nudged && entry.mine && current.canSeeReceipts && current.allowed) {
         const state = nudgeLabels.has(entry.nudgeStatus) ? entry.nudgeStatus : 'unknown';
         const [label,description] = nudgeLabels.get(state);
@@ -780,6 +849,7 @@ export function messages(database, { publicPage = false } = {}) {
     if (!nodes.length)
       nodes.push(node('div', 'dm-empty', 'Send the first message to ' + byId('name').textContent));
     entries.replaceChildren(...nodes);
+    if (focusedHeart) current.rows.get(focusedHeart)?.heartButton?.focus({preventScroll:true});
     byId('earlier').hidden = !current.before;
     if (mode === 'earlier') history.scrollTop = scroll + history.scrollHeight - previousHeight;
     else if (mode === 'first' || mode === 'sent' || atBottom) history.scrollTop = history.scrollHeight;
@@ -834,6 +904,7 @@ export function messages(database, { publicPage = false } = {}) {
       if (!before) current.latest = result.entries.at(-1)?.seq || 0;
       current.id = result.id;
       current.allowed = !current.announcement && result.allowed;
+      current.canHeart = result.canHeart === true;
       current.exists = result.exists || current.rows.size > 0;
       current.blocked = result.blocked;
       current.canNudge = result.canNudge === true;
@@ -854,6 +925,8 @@ export function messages(database, { publicPage = false } = {}) {
         const old = current.rows.get(entry.id);
         current.rows.set(entry.id, {
           ...entry,
+          hearts: newestHearts(old?.hearts, entry.hearts),
+          reacting: old?.reacting,
           ...(old?.feedback?.stopped ? {feedback:old.feedback} : {}),
           acknowledged: old?.acknowledged,
           nudged: entry.nudged || old?.nudged,
@@ -957,7 +1030,9 @@ export function messages(database, { publicPage = false } = {}) {
       current.nudgeError = '';
       current.confirmNudge = null;
       resetComposer();
-      current.rows.set(entry.id, { ...entry, readAt: entry.readAt || current.rows.get(entry.id)?.readAt });
+      const prior = current.rows.get(entry.id);
+      current.rows.set(entry.id, { ...entry, readAt: entry.readAt || prior?.readAt,
+        hearts: newestHearts(prior?.hearts, entry.hearts), reacting: prior?.reacting });
       controls(current);
       render(current, 'sent');
       text.focus({ preventScroll: true });

@@ -2,13 +2,14 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { requireThat } from './batches.mjs';
 import { conversationRefs } from './activity.mjs';
 import { hash } from './policy.mjs';
-import { approved, idOK, invalid, keyOK, notify, sendTimes, unavailable, validateSend } from './message-common.mjs';
+import { approved, heartSummary, idOK, invalid, keyOK, notify, sendTimes, setHeart, unavailable, validateSend } from './message-common.mjs';
 
 // Two writes per person (inbox and badge), plus the chat, entry and sender limit.
 export const groupLimit = 240;
 export const groupFields = {
   createGroup: ['project', 'title', 'members', 'text', 'requestId'],
   groupThread: ['project', 'id', 'before'],
+  heartGroup: ['project', 'id', 'entry', 'active'],
   sendGroup: ['project', 'id', 'text', 'requestId'],
   readGroup: ['project', 'id', 'ids'],
   leaveGroup: ['project', 'id'],
@@ -66,6 +67,7 @@ function displayEntry(data, id, uid, admin) {
   const mine = data.sender === uid;
   return {
     id, mine, seq: data.seq, text: data.text, sentAt: data.sentAt.toMillis(),
+    ...heartSummary(data, uid),
     ...(!mine ? { author: data.author, seen: data.readBy.includes(uid) } :
       admin ? { readCount: data.readBy.length } : {}),
   };
@@ -142,26 +144,31 @@ export async function groupChat(tx, db, root, uid, input, clock) {
       id: key, group: true, projectName: study.get('name'), firstName: thread.get('title'), lastName: '',
       participants: participants.map(p => ({ name: p.name, me: p.uid === uid })),
       allowed: participants.length > 1, exists: true, before: result.size > 40 ? rows.at(-1).get('seq') : null,
+      canHeart: participants.length > 1,
       ...(admin.exists ? {canSeeReceipts:true} : {}),
       entries: rows.reverse().map(row => displayEntry(row.data(), row.id, uid, admin.exists)),
     };
   }
 
-  invalid(sending);
+  const reacting = action === 'heartGroup';
+  invalid(sending || reacting);
   const requested = creating ? [uid, ...input.members].sort() : participants.map(p => p.uid);
   const title = creating ? input.title.trim() : thread.get('title');
   const audience = creating ? digest(title, requested) : null;
-  const entry = entries.doc(digest(uid, requestId));
-  const rate = db.doc('messageLimits/' + uid);
-  const [prior, limit] = await tx.getAll(entry, rate);
-  if (prior.exists) {
-    unavailable(prior.get('sender') === uid && prior.get('text') === text.trim() &&
-      prior.get('audience') === audience);
-    return { id: key, entry: displayEntry(prior.data(), prior.id, uid, admin.exists) };
-  }
-  unavailable(!creating || !thread.exists);
+  let entry, rate, times;
   const now = clock();
-  const times = sendTimes(limit, now);
+  if (sending) {
+    entry = entries.doc(digest(uid, requestId));
+    rate = db.doc('messageLimits/' + uid);
+    const [prior, limit] = await tx.getAll(entry, rate);
+    if (prior.exists) {
+      unavailable(prior.get('sender') === uid && prior.get('text') === text.trim() &&
+        prior.get('audience') === audience);
+      return { id: key, entry: displayEntry(prior.data(), prior.id, uid, admin.exists) };
+    }
+    unavailable(!creating || !thread.exists);
+    times = sendTimes(limit, now);
+  }
   const permissions = await tx.getAll(...requested.flatMap(id => [
     db.doc('projectAdmins/' + id), membership(root, id),
   ]), grants);
@@ -180,6 +187,7 @@ export async function groupChat(tx, db, root, uid, input, clock) {
   const author = roster.find(p => p.uid === uid);
   unavailable(author && roster.length > 1);
   await checkBlocks(tx, db, root, roster.map(p => p.uid), uid, creating);
+  if (reacting) return setHeart(tx, db, entries, uid, input, roster.map(p => p.uid), clock);
   if (removed.length) {
     const stale = await tx.getAll(...removed);
     for (const pointer of stale) if (pointer.exists) removeInbox(tx, db, pointer);

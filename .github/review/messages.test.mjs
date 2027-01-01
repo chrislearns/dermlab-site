@@ -132,6 +132,67 @@ test('two-way messaging, lost acknowledgements, concurrent sends and per-message
   assert.equal((await signal('a')).unread, 1);
 });
 
+test('hearts are scoped to a conversation, retry-safe, and separate from unread counts and receipts', async () => {
+  const project = 'hearts';
+  await seed(project, 'heartA', 'heartB', 'heartC');
+  const {entry} = await post('heartA','heartB',project,'Hello');
+  const request = {project, peer:'heartA', entry:entry.id, active:true};
+  const react = (overrides={}) => call('heartB','heart',{...request,...overrides});
+  const thread = () => call('heartA','thread',{project,peer:'heartB'});
+  assert.equal((await thread()).canHeart,true);
+  for (const bad of [{peer:'../other'}, {uid:'heartA'}, {active:'true'}, {entry:'../bad'}, {count:99}])
+    await assert.rejects(react(bad),{status:400});
+  await assert.rejects(call('heartC','heart',request),{status:409});
+  await assert.rejects(react({entry:'f'.repeat(64)}),{status:409});
+  assert.deepEqual(await react({active:false}),{changed:false,hearts:{count:0,mine:false,version:0}});
+  const results = await Promise.all([react(), react()]);
+  assert.equal(results.filter(r=>r.changed).length,1);
+  for (const result of results) assert.deepEqual(result.hearts,{count:1,mine:true,version:1});
+  assert.deepEqual(await signal('heartA'),{unread:0,version:2});
+  assert.deepEqual(await signal('heartB'),{unread:1,version:2});
+  const received = (await thread()).entries[0];
+  assert.deepEqual(received.hearts,{count:1,mine:false,version:1});
+  assert.equal(received.readAt,undefined);
+  assert.equal((await call('heartB','thread',{project,peer:'heartA'})).entries[0].seen,false);
+  assert.equal((await call('heartB','inbox')).threads[0].preview,'Hello');
+  assert.deepEqual((await react({active:false})).hearts,{count:0,mine:false,version:2});
+  await db.doc('messageHeartLimits/heartB').set({times:Array(30).fill(now)});
+  await assert.rejects(react(),{status:429});
+  await post('heartB','heartA',project,'Still able to send');
+  await call('heartA','block',{project,peer:'heartB',blocked:true});
+  assert.equal((await thread()).canHeart,false);
+  await assert.rejects(react(),{status:409});
+  await call('heartA','block',{project,peer:'heartB',blocked:false});
+  await application(project,'heartA').update({revokedAt:new Date()});
+  await assert.rejects(react(),{status:409});
+});
+
+test('group hearts combine concurrent reactions without sharing identities or crossing access boundaries',async()=>{
+  const project='group-hearts';
+  const members=['reactOne','reactTwo'];
+  await seed(project,...members,'reactOutside');
+  const {id,entry}=await call('admin','createGroup',{project,members,title:'Team',text:'Welcome',requestId:randomUUID()});
+  const react=(uid,active=true)=>call(uid,'heartGroup',{project,id,entry:entry.id,active});
+  const inspect=()=>call('admin','groupThread',{project,id});
+  await assert.rejects(react('reactOutside'),{status:403});
+  await assert.rejects(call('reactOne','heartGroup',{project,id,entry:entry.id,active:1}),{status:400});
+  await Promise.all(members.map(uid=>react(uid)));
+  const group=await inspect();
+  assert.equal(group.canHeart,true);
+  assert.deepEqual(group.entries[0].hearts,{count:2,mine:false,version:2});
+  assert.equal(group.entries[0].readCount,0);
+  assert.equal((await signal('reactOne')).unread,1);
+  assert.deepEqual((await react('reactOne',false)).hearts,{count:1,mine:false,version:3});
+  await post('reactOne','reactTwo',project,'Hi');
+  await call('reactOne','block',{project,peer:'reactTwo',blocked:true});
+  await assert.rejects(react('reactTwo',false),{status:409});
+  await call('reactOne','leaveGroup',{project,id});
+  await assert.rejects(react('reactOne'),{status:403});
+  await application(project,'reactTwo').update({revokedAt:new Date()});
+  await assert.rejects(react('reactTwo',false),{status:403});
+  assert.equal((await inspect()).entries[0].hearts.count,1);
+});
+
 test('only a current admin sender receives read timestamps on thread loads and retries',async()=>{
   const project='admin-reads';
   await seed(project,'manager','reader');

@@ -113,7 +113,7 @@ async function open(page) {
       case 'groupThread':
         expect(data).not.toHaveProperty('peer');
         expect(data.id).toBe('group');
-        return ok({...state.chat,allowed:true,exists:true,entries:state.groupEntries,before:null,canSeeReceipts:state.admin,
+        return ok({...state.chat,allowed:true,canHeart:true,exists:true,entries:state.groupEntries,before:null,canSeeReceipts:state.admin,
           participants:[{name:'Alex Lee',me:true},{name:'Ana Ríos'},{name:'Cole Raí'}]});
       case 'sendGroup': {
         expect(data).not.toHaveProperty('peer');
@@ -126,6 +126,16 @@ async function open(page) {
         state.groupRead = data;
         for (const entry of state.groupEntries) if (data.ids.includes(entry.id)) entry.seen = true;
         return ok({read:data.ids.length});
+      case 'heart':
+      case 'heartGroup': {
+        (state.hearts ??= []).push(data);
+        const entry = (data.action === 'heart' ? rows : state.groupEntries).find(row => row.id === data.entry);
+        if (state.heartGate) await state.heartGate;
+        if (state.heartFail) return route.abort('failed');
+        const {count=0,mine=false,version=0} = entry.hearts || {};
+        if (data.active !== mine) entry.hearts = {mine:data.active,count:count+(data.active?1:-1),version:version+1};
+        return ok({hearts:entry.hearts});
+      }
       case 'leaveGroup':
         state.departure = data;
         delete state.chat;
@@ -168,6 +178,7 @@ async function open(page) {
           ...target,
           fullName:true,lastName:'Lawrence',
           allowed: !state.blocked,
+          canHeart: !state.blocked,
           canNudge:state.admin===true,
           canSeeReceipts:state.admin===true,
           blocked: state.blocked,
@@ -282,6 +293,52 @@ test('direct messages show only Sent for members, preserve a draft during update
   await expect(page.locator('#open-messages')).toBeHidden();
   await expect(page.locator('#dm-list')).toBeEmpty();
   expect(await page.evaluate(() => !!window.refreshMessages)).toBe(false);
+});
+
+test('message hearts respond immediately, survive refresh, preserve drafts and roll back on failure',async({page})=>{
+  const state = await open(page);
+  state.rows[1].hearts = {count:1,mine:false,version:1};
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-list .dm-row').click();
+  const buttons = page.locator('#dm-entries .dm-heart');
+  await expect(buttons).toHaveCount(3);
+  await expect(buttons.nth(1)).toHaveAccessibleName('Heart reaction, 1 heart');
+  await expect(buttons.nth(1)).toHaveAttribute('aria-pressed','false');
+  await page.locator('#dm-text').fill('My draft');
+  await expect.poll(()=>state.reads).toEqual(['3']);
+  let resume;
+  state.heartGate = new Promise(resolve=>{resume=resolve;});
+  const first = buttons.first();
+  await first.click();
+  await expect(first).toHaveAttribute('aria-pressed','true');
+  await expect(first).toHaveText('1');
+  await expect.poll(()=>state.hearts).toEqual([{action:'heart',project:'derm',peer:'sam',entry:'1',active:true}]);
+  state.rows[1].hearts = {count:0,mine:false,version:2};
+  await state.refresh();
+  await expect(buttons.nth(1)).toHaveText('');
+  await expect(first).toHaveAttribute('aria-pressed','true');
+  await first.press('Space');
+  await expect(first).toHaveAttribute('aria-pressed','false');
+  resume();
+  await expect.poll(()=>state.rows[0].hearts?.version).toBe(2);
+  await expect(first).toHaveText('');
+  expect(state.hearts[1].active).toBe(false);
+  state.heartFail = true;
+  await buttons.last().click();
+  await expect(page.locator('.dm-heart-error')).toContainText('Try again');
+  await expect(buttons.last()).toHaveAttribute('aria-pressed','false');
+  state.heartFail = false;
+  await buttons.last().click();
+  await expect.poll(()=>state.rows[2].hearts?.mine).toBe(true);
+  await expect(page.locator('.dm-heart-error')).toHaveCount(0);
+  await expect(page.locator('#dm-text')).toHaveValue('My draft');
+  expect(state.sends).toHaveLength(0);
+  await checkLayout(page);
+  expect(await page.locator('#dm-history').evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
+  await page.locator('#dm-block').click();
+  await expect(buttons).toHaveCount(0);
+  await page.locator('#dm-block').click();
+  await expect(buttons.last()).toHaveAttribute('aria-pressed','true');
 });
 
 test('chat search finds a full surname beyond page one without manually loading more',async({page})=>{
@@ -545,6 +602,7 @@ test('project announcements need a deliberate preview and send and never open a 
   await page.locator('#dm-list .dm-row').click();
   await expect(page.locator('#dm-announce')).toBeHidden();
   await expect(page.locator('#dm-entries .dm-bubble')).toHaveText('Update <img src=x> for reviewers');
+  await expect(page.locator('#dm-entries .dm-heart')).toHaveCount(0);
   await expect(page.locator('#dm-entries img')).toHaveCount(0);
   await expect(page.locator('#dm-compose')).toBeHidden();
   await expect(page.locator('#dm-block')).toBeHidden();
@@ -769,6 +827,16 @@ test('invited members can reply to a group chat, read visible entries and confir
   await expect(page.locator('#dm-entries .dm-read')).toHaveCount(0);
   await expect(page.locator('#dm-entries .dm-mine .dm-stamp')).toContainText('Sent');
   await expect.poll(() => state.groupRead?.ids).toEqual(['current']);
+  const heart = page.locator('.dm-heart').last();
+  await heart.click();
+  await expect.poll(()=>state.hearts).toEqual([{action:'heartGroup',project:'derm',id:'group',entry:'current',active:true}]);
+  await expect(heart).toHaveText('1');
+  state.groupEntries[1].hearts={mine:true,count:2,version:2};
+  await state.refresh();
+  await expect(heart).toHaveText('2');
+  await heart.click();
+  await expect(heart).toHaveAttribute('aria-pressed','false');
+  await expect(heart).toHaveText('1');
   await page.locator('#dm-text').fill('Can we meet tomorrow?');
   await page.locator('#dm-send').click();
   await expect(page.locator('#dm-entries .dm-bubble').last()).toHaveText('Can we meet tomorrow?');
