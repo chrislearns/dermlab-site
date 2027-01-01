@@ -205,3 +205,35 @@ button.stage-label:is(:hover,:focus-visible){color:var(--stage)}
  #home .screening-panel .project-actions>*{font-size:15px;height:46px}
  .screening-panel .personal-counts{margin-top:17px;padding-top:14px}
 }
+
+.contributor-maps{
+  grid-column:1/-1;min-width:0;margin-top:24px;background:#100f0f;border:1px solid #ffffff29;
+  border-radius:22px;container-type:inline-size
+}
+.map-copy{display:flex;flex-direction:column;align-items:start;gap:16px;padding:clamp(18px,4cqw,30px) clamp(18px,5cqw,34px) 0}
+.map-switch{display:inline-flex;gap:3px;padding:3px;border:1px solid var(--rule);border-radius:28px;background:#ffffff04}
+.map-choice{min-height:40px;padding:0 clamp(12px,3cqw,18px);border-radius:24px;font-size:14px;font-weight:540;color:var(--muted)}
+.map-choice:hover{color:var(--ink);background:#ffffff10}
+.map-choice[aria-pressed=true]{color:#121110;background:var(--ink)}
+.map-summaries{display:grid}
+#home .map-copy h2{grid-area:1/1;align-self:center;font-size:clamp(27px,6.8cqw,40px);font-weight:440;line-height:1.1;letter-spacing:-.037em}
+.map-summaries [aria-hidden=true]{visibility:hidden}
+.map-copy h2 span{color:#ff915f;font-weight:540}
+.map-copy time{font-size:14px;color:var(--muted);margin-top:-6px}
+.map-full{display:grid;grid-template-columns:1fr auto;gap:0;padding:10px 0 0;border-radius:20px;cursor:zoom-in}
+/* The full-size poster includes its own headline and footer. Show the map
+   between them here, with native text and controls at every screen width. */
+.map-full img{grid-column:1/-1;display:block;width:100%;height:auto;aspect-ratio:2;object-fit:cover;object-position:50% 67.5%;min-width:0}
+.map-full span{display:flex;align-items:center;gap:8px;min-height:48px;color:#ffb394;font-size:14px;font-weight:520;padding-right:clamp(16px,5cqw,34px)}
+.map-full .map-key{padding:0 0 0 clamp(16px,5cqw,34px);font-size:13px;font-weight:430;color:var(--muted)}
+.map-key:before{content:'';background:#ff956e;width:7px;height:7px;border-radius:50%;box-shadow:0 0 0 2px #ff855c22}
+.map-full:hover span:last-child{text-decoration:underline;text-underline-offset:4px}
+@container (min-width:780px){
+  .contributor-maps .map-copy{padding:0 0 0 3.5cqw;justify-content:center;gap:24px}
+  #home .map-copy h2{font-size:clamp(32px,3.35cqw,44px)}
+  .map-full{padding-top:18px}
+  .map-full span{min-height:58px}
+}
+@media(min-width:980px){
+  #home:has(>.contest:not([hidden])) .contributor-maps{display:grid;grid-template-columns:minmax(295px,32%) 1fr;align-items:center}
+}

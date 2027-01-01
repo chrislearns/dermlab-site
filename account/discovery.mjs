@@ -432,6 +432,66 @@ async function landing(api, id, account, host, current, title, signIn, openRevie
   }
 }
 
+// A dated, anonymous snapshot. Project visitors never query contributor profiles.
+function contributorMaps() {
+  const views = [
+    {
+      name: 'United States', asset: 'us', count: 45, reach: '18 states and Puerto Rico',
+      description: 'Pennsylvania 9, West Virginia 8, Illinois and Texas 4 each, Utah 3, Michigan, New Jersey and New York 2 each. ' +
+        'California, Connecticut, Florida, Hawaii, Indiana, Louisiana, Massachusetts, Nevada, Ohio, Tennessee and Puerto Rico each have one contributor.',
+    },
+    {
+      name: 'Worldwide', asset: 'world', count: 51, reach: 'five continents',
+      description: '44 contributors in U.S. states and one each in Puerto Rico, Australia, Egypt, India, Pakistan, the United Arab Emirates and the United Kingdom.',
+    },
+  ];
+  const section = el('section', '', 'contributor-maps');
+  section.setAttribute('aria-label', 'Contributor maps');
+  const copy = el('div', '', 'map-copy');
+  const date = el('time', 'As of January 1, 2027');
+  date.dateTime = '2027-01-01';
+  const summaries = el('div', '', 'map-summaries');
+  summaries.setAttribute('aria-live', 'polite');
+  summaries.setAttribute('aria-atomic', 'true');
+  const controls = el('div', '', 'map-switch');
+  controls.setAttribute('role', 'group');
+  controls.setAttribute('aria-label', 'Map area');
+  const full = link('', '', 'map-full');
+  full.target = '_blank';
+  full.rel = 'noopener noreferrer';
+  const view = el('span', 'View full size ↗');
+  const key = el('span', '1 contributor', 'map-key');
+  const choices = views.map(item => {
+    const choice = button(item.name, () => select(item), 'map-choice');
+    const heading = el('h2');
+    heading.append(el('span', String(item.count)), ' contributors across ', el('em', item.reach));
+    controls.append(choice);
+    summaries.append(heading);
+    return {item, choice, heading};
+  });
+  function select(item) {
+    for (const option of choices) {
+      option.choice.setAttribute('aria-pressed', String(option.item === item));
+      option.heading.setAttribute('aria-hidden', String(option.item !== item));
+    }
+    const image = el('img');
+    image.alt = item.description;
+    image.width = 3200;
+    image.height = 2200;
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.src = '/assets/derm1m-contributors-' + item.asset + '-' + date.dateTime + '.png';
+    full.href = image.src;
+    full.setAttribute('aria-label', 'View full size ' + item.name + ' map in a new tab');
+    full.setAttribute('aria-description', item.description);
+    full.replaceChildren(image, key, view);
+  }
+  copy.append(controls, summaries, date);
+  section.append(copy, full);
+  select(views[0]);
+  return section;
+}
+
 // Account changes invalidate all outstanding reads and application callbacks.
 export function discovery(api, signIn, openReview, members, badges) {
   const host = document.getElementById('home');
@@ -474,6 +534,7 @@ export function discovery(api, signIn, openReview, members, badges) {
         const dispose = await landing(api, id, account, host, current, title, signIn, openReview, watch, members, badges);
         if (dispose && current()) stopWatching = dispose;
         else dispose?.();
+        if (current() && id === screening.project) host.append(contributorMaps());
         return;
       }
       const mine = account ? await activity(api, account.user.uid, current) : [];
