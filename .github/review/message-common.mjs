@@ -13,6 +13,39 @@ export function notify(tx, ref, delta) {
   tx.set(ref, { version: FieldValue.increment(1), unread: FieldValue.increment(delta) }, { merge: true });
 }
 
+// Only the count and the viewer's own choice leave the service. Keep a
+// revision even at zero so an older thread response can't restore a heart.
+export function heartSummary({ heartBy = [], heartVersion = 0 }, uid) {
+  return heartVersion ? { hearts: { count: heartBy.length, mine: heartBy.includes(uid), version: heartVersion } } : {};
+}
+
+export function validateHeart({ entry, active }) {
+  invalid(keyOK(entry) && typeof active === 'boolean');
+}
+
+// Both callers supply the authorized thread and current participants. Set
+// an explicit state so duplicate taps/retries cannot create duplicate hearts.
+export async function setHeart(tx, db, entries, uid, { entry, active }, participants, clock) {
+  const limit = db.doc('messageHeartLimits/' + uid);
+  const [message, rate] = await tx.getAll(entries.doc(entry), limit,
+    { fieldMask: ['heartBy', 'heartVersion', 'times'] });
+  unavailable(message.exists);
+  const people = new Set(message.get('heartBy') || []);
+  if (people.has(uid) === active) return {
+    hearts: { count: people.size, mine: active, version: message.get('heartVersion') || 0 }, changed: false,
+  };
+  const now = clock();
+  const recent = (rate.get('times') || []).filter(at => at > now - 60000);
+  requireThat(recent.length < 30, 429, 'Please wait a minute before reacting again.');
+  if (active) people.add(uid);
+  else people.delete(uid);
+  const update = { heartBy: [...people], heartVersion: (message.get('heartVersion') || 0) + 1 };
+  tx.set(limit, { times: [...recent, now] });
+  tx.update(message.ref, update);
+  for (const who of participants) notify(tx, db.doc('messageSignals/' + who), 0);
+  return { ...heartSummary(update, uid), changed: true };
+}
+
 export function validateSend({ text, requestId }) {
   invalid(
     typeof requestId === 'string' &&

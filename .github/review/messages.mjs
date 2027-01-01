@@ -5,7 +5,7 @@ import { conversationRefs, visibleOnline } from './activity.mjs';
 import { calendar } from './competitions.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { hash } from './policy.mjs';
-import { approved, idOK, invalid, keyOK, notify, sendTimes, unavailable, validateSend } from './message-common.mjs';
+import { approved, heartSummary, idOK, invalid, keyOK, notify, sendTimes, setHeart, unavailable, validateHeart, validateSend } from './message-common.mjs';
 import { groupChat, groupFields, groupLimit, visibleGroups } from './group-messages.mjs';
 import { projectNotice } from './project-notices.mjs';
 
@@ -25,6 +25,7 @@ const name = (doc) => ({
 });
 const publicMessage = (doc, uid, receipts) => ({
   id: doc.id,
+  ...heartSummary(doc.data(), uid),
   seq: doc.get('seq'),
   mine: doc.get('sender') === uid,
   text: doc.get('text'),
@@ -82,6 +83,7 @@ const fields = {
   readAnnouncement: ['project', 'id'],
   announcementReaders: ['project', 'id', 'after'],
   thread: ['project', 'peer', 'before'],
+  heart: ['project', 'peer', 'entry', 'active'],
   send: ['project', 'peer', 'text', 'requestId'],
   sendFeedback: ['project', 'peer', 'text', 'requestId', 'feedback'],
   stopFeedback: ['project', 'peer', 'entry'],
@@ -261,7 +263,9 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         Object.hasOwn(fields, action) &&
         Object.keys(input).every((key) => key === 'action' || fields[action].includes(key)),
     );
-    const writes = ['createGroup', 'sendGroup', 'readGroup', 'leaveGroup', 'send', 'sendFeedback', 'stopFeedback', 'read', 'block', 'nudge', 'sendAnnouncement', 'readAnnouncement'].includes(action);
+    const reacting = action === 'heart' || action === 'heartGroup';
+    if (reacting) validateHeart(input);
+    const writes = reacting || ['createGroup', 'sendGroup', 'readGroup', 'leaveGroup', 'send', 'sendFeedback', 'stopFeedback', 'read', 'block', 'nudge', 'sendAnnouncement', 'readAnnouncement'].includes(action);
     const run = () => db.runTransaction(
       async (tx) => {
         const profile = await tx.get(profiles.doc(uid));
@@ -352,6 +356,10 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
         unavailable(current.exists || other.exists);
         const allowed = grant.allowed && other.exists && !deny.length;
         const receipts = grant.admin && allowed;
+        if (action === 'heart') {
+          unavailable(allowed && current.exists);
+          return setHeart(tx, db, messages, uid, input, pair, clock);
+        }
         if (action === 'nudge') {
           requireThat(grant.admin);
           invalid(keyOK(input.entry));
@@ -403,6 +411,7 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
               : self.get('person')),
             projectName: grant.allowed ? grant.name : self.get('projectName'),
             allowed,
+            canHeart: allowed,
             blocked: ownBlock,
             ...(settings?.get('enabled') === true && settings.get('messageNudgesEnabled') === true
               ? { canNudge: true }
@@ -463,9 +472,9 @@ export function messaging(db, clock = Date.now, {projects:reviewProjects=catalog
       return await run();
     } catch (error) {
       // Firestore may report a closed transaction instead of ABORTED.
-      // Only retry an idempotent send or receipt with its original key.
+      // Only retry idempotent actions with their original keys.
       if (error.code !== 3 || error.details !== 'Transaction is invalid or closed.' ||
-          !['createGroup', 'sendGroup', 'readGroup', 'leaveGroup', 'send', 'sendFeedback', 'stopFeedback', 'read', 'sendAnnouncement', 'readAnnouncement'].includes(action)) throw error;
+          !reacting && !['createGroup', 'sendGroup', 'readGroup', 'leaveGroup', 'send', 'sendFeedback', 'stopFeedback', 'read', 'sendAnnouncement', 'readAnnouncement'].includes(action)) throw error;
       return run();
     }
   };

@@ -56,7 +56,7 @@ test('only verified owners get their own message signal and no client can access
         'projects/project/projectAnnouncements/id','projects/project/projectAnnouncements/id/readers/key',
         'projects/project/memberFeedback/reader','projects/project/memberFeedback/reader/changes/change',
         'projects/project/memberTierAccess/reader','projects/project/memberTierAccess/reader/changes/change','announcementLimits/reader',
-        'directBlocks/id','messageLimits/reader','messageNudges/id','messageNudgeLimits/reader']) {
+        'directBlocks/id','messageLimits/reader','messageHeartLimits/reader','messageNudges/id','messageNudgeLimits/reader']) {
       await assertFails(getDoc(doc(db,path)));
       await assertFails(setDoc(doc(db,path),{readAt:serverTimestamp()}));
     }
