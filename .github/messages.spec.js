@@ -81,6 +81,7 @@ async function open(page) {
       case 'inbox':
         return ok({
           canAnnounce: state.canAnnounce || state.admin,
+          canPreviewReceipts: state.operator,
           canCreateGroup: state.canCreateGroup,
           threads: state.chat ? [state.chat] : state.notice ? [state.notice] : state.empty
             ? []
@@ -88,6 +89,7 @@ async function open(page) {
                 {
                   ...target,
                   mine: rows.at(-1).mine,
+                  receipt: state.operator && rows.at(-1).mine ? {readAt:rows.at(-1).readAt} : undefined,
                   preview: rows.at(-1).text,
                   at: rows.at(-1).sentAt,
                   unread: unread(),
@@ -506,6 +508,66 @@ test('message badge follows every signed-in page and leaves signed-out pages pri
   }
 });
 
+test('operator receipts update in the inbox and direct conversation while using the member page',async({page})=>{
+  const state=await open(page);
+  state.admin=state.operator=true;
+  state.rows[2].mine=true;
+  await page.locator('#open-messages').click();
+  const inbox=page.locator('#dm-list .dm-inbox-receipt');
+  await expect(inbox).toHaveText('Unread');
+  await page.locator('#dm-list .dm-row').click();
+  const stamp=page.locator('.dm-entry .dm-stamp').last();
+  await expect(stamp.locator('.dm-waiting')).toHaveText('Unread');
+  await page.locator('#dm-text').fill('Keep this draft');
+  state.rows[2].readAt=Date.now();
+  await state.refresh();
+  await expect(inbox).toHaveText(/^Read .+:/);
+  await expect(stamp.locator('.dm-read')).toHaveText(await inbox.textContent());
+  await expect(stamp.locator('.dm-read')).toHaveAttribute('title',/ at /);
+  await expect(page.locator('#dm-text')).toHaveValue('Keep this draft');
+  expect(state.reads).toEqual([]);
+  await checkLayout(page);
+  state.operator=false;
+  await state.refresh();
+  await expect(inbox).toHaveCount(0);
+  await expect(stamp.locator('.dm-read')).toBeVisible();
+});
+
+test('older visible outgoing messages get read updates without moving the conversation',async({page})=>{
+  const state=await open(page);
+  state.admin=true;
+  state.rows[1].readAt=null;
+  for(let i=4;i<=46;i++) state.rows.push({id:String(i),seq:i,text:'Hello '+i,mine:true,sentAt:Date.now(),readAt:null});
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-list .dm-row').click();
+  await page.locator('#dm-earlier').click();
+  await expect(page.locator('.dm-entry')).toHaveCount(46);
+  await page.locator('#dm-history').evaluate(el=>{el.scrollTop=0;});
+  const sent=page.locator('.dm-mine').first();
+  await expect(sent.locator('.dm-waiting')).toBeVisible();
+  state.rows[1].readAt=Date.now();
+  await state.refresh();
+  await expect(sent.locator('.dm-read')).toBeInViewport();
+  await expect(page.locator('#dm-earlier')).toBeHidden();
+  await expect(page.locator('.dm-entry')).toHaveCount(46);
+});
+
+test('admin group messages show read counts starting at zero',async({page})=>{
+  const state=await open(page);
+  state.operator=state.admin=true;
+  state.chat={id:'group',project:'derm',projectName:'Derm1M Review',group:true,size:3,
+    firstName:'Team',lastName:'',mine:true,preview:'Good morning',at:Date.now(),unread:0,receipt:{readCount:0}};
+  state.groupEntries=[{id:'prev',seq:1,mine:true,text:'Good morning',sentAt:Date.now(),readCount:0}];
+  await page.locator('#open-messages').click();
+  await page.locator('#dm-list .dm-row').click();
+  await expect(page.locator('.dm-mine .dm-stamp')).toContainText('Read by 0');
+  await expect(page.locator('.dm-inbox-receipt')).toHaveText('Read by 0');
+  state.groupEntries[0].readCount=state.chat.receipt.readCount=2;
+  await state.refresh();
+  await expect(page.locator('.dm-mine .dm-stamp')).toContainText('Read by 2');
+  await expect(page.locator('.dm-inbox-receipt')).toHaveText('Read by 2');
+});
+
 test('admin nudge requires a separate confirmation after sending and never includes the body',async({page})=>{
   const state=await open(page);
   state.admin=true;
@@ -642,6 +704,12 @@ test('a sending admin can see who opened an announcement without showing the lis
   await panel.getByText('Refresh').click();
   await expect(title).toHaveText('Read by 4 of 18');
   await expect(panel.locator('li span').first()).toHaveText('Jordan Patel');
+  state.receipts.read=5;
+  state.readers.unshift({name:'Sam Lawrence',readAt:Date.now()});
+  await state.refresh();
+  await expect(title).toHaveText('Read by 5 of 18');
+  await expect(panel.locator('li span').first()).toHaveText('Sam Lawrence');
+  await expect(panel).toHaveAttribute('open','');
   expect(state.readNotice).toBeUndefined();
   await checkLayout(page);
   await title.click();

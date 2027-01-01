@@ -2,7 +2,7 @@ import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/
 import { getFirestore } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import { dermLabApp } from './firebase-app.mjs?v=1';
 import { observePresence } from './activity.mjs?v=2';
-import { messages } from './messages.mjs?v=14';
+import { messages } from './messages.mjs?v=15';
 
 // Public content remains usable without authentication or a network connection.
 // The badge appears only after an authorized, server-confirmed signal. These
