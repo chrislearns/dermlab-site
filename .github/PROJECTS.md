@@ -87,6 +87,12 @@ Profiles require a phone number in international format. The local country picke
 
 The browser bundle in account/libphonenumber.mjs uses libphonenumber-js 1.13.19 with full metadata and the adjacent license notices. The entry exports parsePhoneNumberFromString as parse, getCountries and getCountryCallingCode from libphonenumber-js/max. Build with esbuild 0.28.2 for browser ESM and target ES2021. Refresh the numbering metadata when maintaining the form.
 
+## Derm1M contributor maps
+
+The project landing page includes the January 1, 2027 snapshot below the project details. Choose **United States** or **Worldwide** and select the map to open the original poster. The counts include each person with at least one credited review once. Puerto Rico appears separately in both views.
+
+The two public PNG files contain only regional totals. There is no live profile lookup. When refreshing the snapshot, update both dated assets, the headings and descriptions in `contributorMaps` in `account/discovery.mjs`, and the matching browser tests together. The previews use the center map area of the 3200 × 2200 posters. Boundary data comes from the 2017 U.S. Census Bureau and Natural Earth v4.1.0 via us-atlas and world-atlas. See `assets/atlas-LICENSE.txt`.
+
 ## Review leaderboards
 
 An approved reviewer sees the active contest on the project page. Desktop starts with 25 eligible reviewers. On a phone, tap the top three to expand the standings. Scroll inside the leaderboard and choose **Load more** for up to 25 additional reviewers at a time. Each page rechecks access and eligibility. If standings change between pages, the browser refreshes the displayed rows together. Signed-out previews remain limited to 25 anonymized entries. A **You** chip identifies your own row. If you fall below the first 25, the expanded list includes up to two neighbors on each side of you. The heading gives the inclusive end date. The first Derm1M contest runs from December 1, 2026 through January 31, 2027 in Eastern time. Members see first names, last initials, thumbnails or initials, scores and shared ranks. They cannot use the board to open other members' profiles.

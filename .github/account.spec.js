@@ -590,6 +590,7 @@ test('project cards separate activity and discovery with readable status and res
   await page.keyboard.press('Enter');
   await expect(page.locator('.project-about .chip')).toHaveText('Anyone');
   await expect(page.locator('.application-box')).toBeVisible();
+  await expect(page.getByRole('region', {name:'Contributor maps'})).toHaveCount(0);
   await checkLayout(page);
 });
 
@@ -1209,6 +1210,7 @@ test('member details open below actions and counts while admin details stay coll
   await expect(startReview).toHaveCSS('background-color', 'rgb(167, 231, 200)');
   await expect(page.getByRole('link',{name:'Watch tutorial'})).toHaveAttribute('href','/projects/derm1m-review/review/?task=relevance&mode=tutorial');
   await expect(page.locator('.joined-project .personal-counts strong')).toHaveText(['146','104','35','7']);
+  await expect(page.getByRole('region', {name:'Contributor maps'})).toBeVisible();
   await expect(page.locator('.project-copy')).toBeVisible();
   const position = await page.locator('.project-info').evaluate(details => {
     const top = details.getBoundingClientRect().top;
@@ -1224,6 +1226,7 @@ test('member details open below actions and counts while admin details stay coll
   await expect(page.locator('.project-copy')).toBeHidden();
   await admin.click();
   await expect(page).toHaveURL('/projects/derm1m-review/?view=admin');
+  await expect(page.getByRole('region', {name:'Contributor maps'})).toBeVisible();
   await expect(startReview).toHaveCSS('background-color', 'rgb(167, 231, 200)');
   const summary = page.locator('.batch-progress');
   await expect(page.locator('.project-completion')).toHaveCount(0);
@@ -1542,6 +1545,33 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await expect(page.locator('#heading')).toHaveText(study.name);
   await expect(page.locator('.project-copy')).toBeVisible();
   await expect(page.locator('.project-meta')).toContainText('Unlisted');
+  const maps = page.getByRole('region',{name:'Contributor maps'});
+  await expect(maps).toBeVisible();
+  await expect(maps.getByRole('heading')).toHaveText('45 contributors across 18 states and Puerto Rico');
+  await expect(maps.locator('time')).toHaveAttribute('datetime','2027-01-01');
+  const world = maps.getByRole('button',{name:'Worldwide'});
+  const us = maps.getByRole('button',{name:'United States'});
+  const full = maps.getByRole('link');
+  await expect(us).toHaveAttribute('aria-pressed','true');
+  await maps.scrollIntoViewIfNeeded();
+  await expect(maps.locator('img')).toHaveJSProperty('naturalWidth',3200);
+  await expect(full).toHaveAttribute('href',/\/assets\/derm1m-contributors-us-2027-01-01\.png$/);
+  const initialHeight = await maps.evaluate(node=>node.offsetHeight);
+  if (isMobile) await world.tap();
+  else { await world.focus(); await page.keyboard.press('Enter'); }
+  await expect(world).toHaveAttribute('aria-pressed','true');
+  await expect(us).toHaveAttribute('aria-pressed','false');
+  await expect(maps.getByRole('heading')).toHaveText('51 contributors across five continents');
+  await expect(maps.locator('img')).toHaveJSProperty('naturalWidth',3200);
+  await expect(maps.locator('img')).toHaveAttribute('alt',/44 contributors in U.S. states/);
+  expect(await maps.evaluate(node=>node.offsetHeight)).toBe(initialHeight);
+  await expect(full).toHaveAttribute('href',/\/assets\/derm1m-contributors-world-2027-01-01\.png$/);
+  await expect(full).toHaveAttribute('rel','noopener noreferrer');
+  const [poster]=await Promise.all([page.waitForEvent('popup'),full.click()]);
+  await expect(poster.locator('img')).toHaveJSProperty('naturalHeight',2200);
+  await poster.close();
+  await us.click();
+  await expect(us).toHaveAttribute('aria-pressed','true');
   const guest=page.getByRole('complementary',{name:'Leaderboard preview'});
   await expect(guest).toBeVisible();
   const panel=guest.locator(':scope > .contest-content');
@@ -1571,8 +1601,10 @@ test('unlisted Derm1M can be shared with guests and appears in signed-in discove
   await expect(page.getByRole('link',{name:'Start Reviewing'})).toHaveCount(0);
   await page.getByRole('button',{name:'Login to join project'}).click();
   await expect(page.getByRole('button',{name:'Join Project'})).toBeVisible();
+  await expect(maps).toBeVisible();
   await page.locator('#my-projects').click();
   await expect(page).toHaveURL('/projects/');
+  await expect(maps).toHaveCount(0);
   await expect(page.locator('.project-link')).toContainText(study.name);
   await expect(page.locator('.project-link')).toHaveAttribute('href','/projects/derm1m-review/');
   await checkLayout(page);
